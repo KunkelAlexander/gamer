@@ -1642,6 +1642,9 @@ void Prepare_PatchData( const int lv, const double PrepTime, real *OutputCC, rea
                   for (int i=0; i<loop[0]; i++) {
                      Dens  = IntData_CC_Ptr[ Idx2 ];
                      Phase = IntData_CC_Ptr[ Idx2 + FSize3D_CC ];
+//                   safety net against round-off-level negative densities (negative densities from the interpolation itself
+//                   are already repaired in InterpolateGhostZone()) --> avoid NaN from SQRT() of a negative number
+                     if ( Dens < (real)0.0 )   Dens = (real)0.0;
                      Amp   = SQRT( Dens );
 
                      IntData_CC_Ptr[ Idx2               ] = Amp*COS( Phase );

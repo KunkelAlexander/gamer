@@ -1809,6 +1809,74 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
                    (IntIter                 )?INT_REDUCE_MONO_COEFF:INT_FIX_MONO_COEFF,
                    CMag_CC_IntIter, FMag_CC_IntIter );
 
+//    ELBDM hybrid + spectral interpolation of density and phase (OPT__INT_PHASE off, or fluid levels):
+//    --> Int_Spectral() only applies its density floor when it interpolates unwrapped density/phase pairs (UnwrapPhase == true),
+//        which is not the case here, and the spectral interpolant is not monotonic
+//        --> it can return negative (or non-finite) densities close to steep density gradients or nodes
+//        --> the conversion density+phase --> real+imaginary parts in Prepare_PatchData() takes SQRT(density) and
+//            produces NaN, which is then spread by the wave solver (and detected much later, e.g. in Flu_FixUp_Flux())
+//    --> replace ONLY the fine cells with unphysical results (density < 0 or non-finite density/phase) by the
+//        result of a monotonic fourth-order (CQuad) interpolation of the same coarse data
+//        --> spectral accuracy is untouched everywhere else (those cells are bit-wise identical to the pure spectral result)
+#     if ( MODEL == ELBDM  &&  ELBDM_SCHEME == ELBDM_HYBRID  &&  defined SUPPORT_SPECTRAL_INT )
+      if ( IntScheme_CC == INT_SPECTRAL )
+      {
+         int vDens = -1, vPhas = -1;
+         for (int v=0; v<NVarCC_Flu; v++) {
+            if ( TVarCCIdxList_Flu[v] == DENS )   vDens = v;
+            if ( TVarCCIdxList_Flu[v] == PHAS )   vPhas = v;
+         }
+
+         if ( vDens >= 0 )
+         {
+            const real *FDens = IntData_CC + (size_t)vDens*FSize3D_CC;
+            const real *FPhas = ( vPhas >= 0 ) ? IntData_CC + (size_t)vPhas*FSize3D_CC : NULL;
+
+            bool AnyBad = false;
+            for (int t=0; t<FSize3D_CC; t++) {
+               if (  !( FDens[t] >= (real)0.0 )  ||  ( FPhas != NULL  &&  !( FPhas[t] == FPhas[t] ) )  ) { AnyBad = true; break; }
+            }
+
+            if ( AnyBad )
+            {
+               real *IntData_Fallback = new real [ (size_t)NVarCC_Flu*FSize3D_CC ];
+
+               Interpolate( CData_CC, CSize_CC, CStart_CC, CRange_CC, IntData_Fallback, FSize_CC, FStart_CC, NVarCC_Flu,
+                            INT_CQUAD, PhaseUnwrapping_No, Monotonicity_CC, INT_OPP_SIGN_0TH_ORDER,
+                            AllCons, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
+
+               const real *FDens_Fb = IntData_Fallback + (size_t)vDens*FSize3D_CC;
+               int NReplaced = 0;
+
+               for (int t=0; t<FSize3D_CC; t++)
+               {
+                  const bool Bad = (  !( FDens[t] >= (real)0.0 )  ||  ( FPhas != NULL  &&  !( FPhas[t] == FPhas[t] ) )  );
+                  if ( !Bad )   continue;
+
+//                the fallback itself must be usable: otherwise at least enforce a non-negative density
+                  for (int v=0; v<NVarCC_Flu; v++)
+                     IntData_CC[ (size_t)v*FSize3D_CC + t ] = IntData_Fallback[ (size_t)v*FSize3D_CC + t ];
+
+                  if ( !( FDens_Fb[t] >= (real)0.0 ) )   IntData_CC[ (size_t)vDens*FSize3D_CC + t ] = (real)0.0;
+                  NReplaced ++;
+               }
+
+               delete [] IntData_Fallback;
+
+//             report only the first few occurrences
+               static int NReport = 0;
+#              pragma omp critical
+               if ( NReport < 20 ) {
+                  NReport ++;
+                  Aux_Message( stderr, "WARNING : spectral ghost-zone/refinement interpolation returned %d unphysical (negative or non-finite) "
+                               "density/phase cell(s) at Lv %d (PID %d) --> replaced by CQuad interpolation%s\n",
+                               NReplaced, lv, PID, ( NReport == 20 ) ? " [further warnings suppressed]" : "" );
+               }
+            } // if ( AnyBad )
+         } // if ( vDens >= 0 )
+      } // if ( IntScheme_CC == INT_SPECTRAL )
+#     endif // #if ( MODEL == ELBDM  &&  ELBDM_SCHEME == ELBDM_HYBRID  &&  defined SUPPORT_SPECTRAL_INT )
+
       delete [] FMag_CC_IntIter;
    } // if ( IntPhase )  ||  if ( IntPhase && amr->use_wave_flag[lv] == true ) in hybrid scheme ... else ...
 

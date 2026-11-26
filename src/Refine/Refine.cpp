@@ -822,6 +822,56 @@ void Refine( const int lv, const UseLBFunc_t UseLBFunc )
             Interpolate( &Flu_CData[PHAS][0][0][0], CSize_Flu3, CStart_Flu, CRange_CC, &Flu_FData[PHAS][0][0][0],
                          FSize_CC3, FStart_CC, 1, OPT__REF_FLU_INT_SCHEME, PhaseUnwrapping_No, &Monotonicity_No,
                          IntOppSign0thOrder_No, ALL_CONS_NO, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
+
+//          spectral interpolation is not monotonic and the density floor of Int_Spectral() is not applied here
+//          --> it can return negative (or non-finite) densities, which turn into NaN in the conversion to real and
+//              imaginary parts below (SQRT of a negative density) when refining from the fluid to the wave scheme
+//          --> replace ONLY the fine cells with unphysical results by a monotonic CQuad interpolation of the same coarse data
+//              (all other cells keep the pure spectral result)
+#           ifdef SUPPORT_SPECTRAL_INT
+            if ( OPT__REF_FLU_INT_SCHEME == INT_SPECTRAL )
+            {
+               const int N3 = FSize_CC*FSize_CC*FSize_CC;
+               real *FDens  = &Flu_FData[DENS][0][0][0];
+               real *FPhas  = &Flu_FData[PHAS][0][0][0];
+
+               bool AnyBad = false;
+               for (int t=0; t<N3; t++)   if (  !( FDens[t] >= (real)0.0 )  ||  !( FPhas[t] == FPhas[t] )  ) { AnyBad = true; break; }
+
+               if ( AnyBad )
+               {
+                  real *Fb = new real [2*N3];
+
+                  Interpolate( &Flu_CData[DENS][0][0][0], CSize_Flu3, CStart_Flu, CRange_CC, Fb,
+                               FSize_CC3, FStart_CC, 1, INT_CQUAD, PhaseUnwrapping_No, &Monotonicity_Yes,
+                               IntOppSign0thOrder_No, ALL_CONS_NO, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
+                  Interpolate( &Flu_CData[PHAS][0][0][0], CSize_Flu3, CStart_Flu, CRange_CC, Fb + N3,
+                               FSize_CC3, FStart_CC, 1, INT_CQUAD, PhaseUnwrapping_No, &Monotonicity_No,
+                               IntOppSign0thOrder_No, ALL_CONS_NO, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
+
+                  int NReplaced = 0;
+                  for (int t=0; t<N3; t++)
+                  {
+                     if (  ( FDens[t] >= (real)0.0 )  &&  ( FPhas[t] == FPhas[t] )  )   continue;
+
+                     FDens[t] = ( Fb[t] >= (real)0.0 ) ? Fb[t] : (real)0.0;
+                     FPhas[t] = Fb[N3 + t];
+                     NReplaced ++;
+                  }
+
+                  delete [] Fb;
+
+                  static int NReport = 0;
+#                 pragma omp critical
+                  if ( NReport < 20 ) {
+                     NReport ++;
+                     Aux_Message( stderr, "WARNING : spectral refinement interpolation returned %d unphysical (negative or non-finite) "
+                                  "density/phase cell(s) at Lv %d (father PID %d) --> replaced by CQuad interpolation%s\n",
+                                  NReplaced, lv, PID, ( NReport == 20 ) ? " [further warnings suppressed]" : "" );
+                  }
+               } // if ( AnyBad )
+            } // if ( OPT__REF_FLU_INT_SCHEME == INT_SPECTRAL )
+#           endif // #ifdef SUPPORT_SPECTRAL_INT
          } // if ( amr->use_wave_flag[lv] ) ... else ...
 #        endif
 
@@ -874,6 +924,8 @@ void Refine( const int lv, const UseLBFunc_t UseLBFunc )
             for (int j=0; j<FSize_CC; j++) {
             for (int i=0; i<FSize_CC; i++) {
 //###REVISE: at this point, we should check whether dB wavelength is resolved after conversion to wave representation
+//                safety net: avoid NaN from SQRT() of a negative density (repaired above for spectral interpolation)
+                  if ( Flu_FData[DENS][k][j][i] < (real)0.0 )   Flu_FData[DENS][k][j][i] = (real)0.0;
                   Amp   = SQRT( Flu_FData[DENS][k][j][i] );
                   Phase =       Flu_FData[PHAS][k][j][i] ;
                   Flu_FData[REAL][k][j][i] = Amp*COS( Phase );
