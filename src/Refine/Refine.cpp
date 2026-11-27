@@ -1043,6 +1043,24 @@ void Refine( const int lv, const UseLBFunc_t UseLBFunc )
 
             }}}}
 
+//          initialize the other sandglass of the new patch as well
+//          --> amr->patch[1-FFluSg][lv+1][SonPID]->fluid[] is allocated but NOT initialized (new real[]), while
+//              amr->FluSgTime[lv+1][1-FFluSg] can already be valid (>=0) since the other patches on this level have been
+//              updated before, so that the data are regarded as valid by, e.g., temporal interpolation and by the phase
+//              matching in Flu_FixUp_Restrict() (ELBDM_MATCH_PHASE), which then reads uninitialized (NaN) phases
+//          --> use the current data (the best estimate of the data at the previous time)
+#           if ( MODEL == ELBDM )
+            if ( amr->patch[1-FFluSg][lv+1][SonPID]->fluid != NULL )
+            for (int v=0; v<NCOMP_TOTAL; v++)  {
+            for (int k=0; k<PS1; k++)  {  k_in = k + offset_in[2];
+            for (int j=0; j<PS1; j++)  {  j_in = j + offset_in[1];
+            for (int i=0; i<PS1; i++)  {  i_in = i + offset_in[0];
+
+               amr->patch[1-FFluSg][lv+1][SonPID]->fluid[v][k][j][i] = Flu_FData[v][k_in][j_in][i_in];
+
+            }}}}
+#           endif
+
 //          potential data
 #           ifdef GRAVITY
             if ( UsePot )
