@@ -1579,6 +1579,7 @@ void Aux_TakeNote()
       fprintf( Note, "OPT__INT_PHASE                 % d\n",      OPT__INT_PHASE                );
       fprintf( Note, "OPT__RES_PHASE                 % d\n",      OPT__RES_PHASE                );
       fprintf( Note, "OPT__INT_KICK_REMOVAL          % d\n",      OPT__INT_KICK_REMOVAL         );
+      fprintf( Note, "ELBDM_POT_OFFSET               % 21.14e\n", ELBDM_POT_OFFSET              );
       fprintf( Note, "OPT__ELBDM_KDK                % d\n",      OPT__ELBDM_KDK                );
 #     endif
       fprintf( Note, "OPT__FLU_INT_SCHEME             %s\n",      ( OPT__FLU_INT_SCHEME == INT_MINMOD3D ) ? "MINMOD3D" :

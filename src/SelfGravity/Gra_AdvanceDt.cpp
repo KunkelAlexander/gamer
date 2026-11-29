@@ -121,6 +121,20 @@ void Gra_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, co
                         Timer_Gra_Advance[lv],   Timing   );
 #        endif
 
+#        if ( MODEL == ELBDM )
+//       diagnostic gauge test: add a constant to the base-level potential; refined levels inherit it exactly through their
+//       Dirichlet data, and ELBDM_GetTimeStep_Gravity() subtracts it, so only the gauge changes (default 0 = off)
+         if ( OPT__SELF_GRAVITY  &&  ELBDM_POT_OFFSET != 0.0 )
+         {
+#           pragma omp parallel for schedule( runtime )
+            for (int PID=0; PID<amr->NPatchComma[0][1]; PID++)
+            for (int k=0; k<PS1; k++)
+            for (int j=0; j<PS1; j++)
+            for (int i=0; i<PS1; i++)
+               amr->patch[SaveSg_Pot][0][PID]->pot[k][j][i] += (real)ELBDM_POT_OFFSET;
+         }
+#        endif
+
          if ( OPT__EXT_POT )
          TIMING_FUNC(   CPU_ExtPotSolver_BaseLevel( CPUExtPot_Ptr, ExtPot_AuxArray_Flt, ExtPot_AuxArray_Int,
                                                     h_ExtPotTable, h_ExtPotGenePtr,

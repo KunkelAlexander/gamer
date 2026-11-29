@@ -150,7 +150,7 @@ extern bool             OPT__OUTPUT_ENTHALPY;
 #endif
 
 #elif ( MODEL == ELBDM )
-extern double           DT__PHASE, FlagTable_EngyDensity[NLEVEL-1][2];
+extern double           DT__PHASE, FlagTable_EngyDensity[NLEVEL-1][2], ELBDM_POT_OFFSET;
 extern int              OPT__FLAG_SPECTRAL_MODE;
 extern bool             OPT__FLAG_ENGY_DENSITY, OPT__INT_PHASE, OPT__RES_PHASE, OPT__INT_KICK_REMOVAL, OPT__ELBDM_KDK, ELBDM_TAYLOR3_AUTO;
 extern bool             OPT__OUTPUT_ELBDM_VEL, OPT__OUTPUT_ELBDM_Q_POT, OPT__OUTPUT_ELBDM_Q_STRESS;

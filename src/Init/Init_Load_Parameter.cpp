@@ -501,6 +501,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__RES_PHASE",             &OPT__RES_PHASE,                  false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__ELBDM_KDK",             &OPT__ELBDM_KDK,                  false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__INT_KICK_REMOVAL",      &OPT__INT_KICK_REMOVAL,           false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "ELBDM_POT_OFFSET",           &ELBDM_POT_OFFSET,                0.0,             NoMin_double,  NoMax_double   );
 #  endif
 // do not check OPT__FLU_INT_SCHEME and OPT__REF_FLU_INT_SCHEME since they may be reset by Init_ResetParameter()
    ReadPara->Add( "OPT__FLU_INT_SCHEME",        &OPT__FLU_INT_SCHEME,             INT_DEFAULT,     NoMin_int,     NoMax_int      );

@@ -127,7 +127,7 @@ real GetMaxPot( const int lv )
          PotS   = (real)0.0;
 #        endif
 
-         Pot    = FABS( PotG + PotS );    // remember to take the absolute value
+         Pot    = FABS( PotG + PotS - (real)ELBDM_POT_OFFSET );    // remember to take the absolute value; the diagnostic gauge offset is excluded so dt is unchanged
          MaxPot = MAX( MaxPot, Pot );
       }}} // k,j,i
    } // for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
