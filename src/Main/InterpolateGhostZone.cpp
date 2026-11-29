@@ -326,8 +326,10 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
 
 
 // temporal interpolation parameters
-   bool FluIntTime;
-   int  FluSg, FluSg_IntT;
+// initialised: with only _POTE requested (e.g. Gra_Prepare_Pot) the fluid block below is skipped, and the
+// kick-removal (fix G) condition further down would otherwise read these uninitialised
+   bool FluIntTime = false;
+   int  FluSg = NULL_INT, FluSg_IntT = NULL_INT;
    real FluWeighting, FluWeighting_IntT;
 
 // fluid
