@@ -28,7 +28,7 @@ void Flu_Prepare( const int lv, const double PrepTime,
                   bool h_IsCompletelyRefined[],
                   bool h_HasWaveCounterpart[][ CUBE(HYB_NXT) ],
                   const int NPG, const int *PID0_List,
-                  LB_GlobalTree* GlobalTree )
+                  LB_GlobalTree* GlobalTree, const double PreKick )
 {
 
 // check
@@ -70,6 +70,39 @@ void Flu_Prepare( const int lv, const double PrepTime,
                         FLU_GHOST_SIZE, NPG, PID0_List, _REAL|_IMAG, _NONE,
                         OPT__FLU_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, OPT__INT_PHASE,
                         OPT__BC_FLU, BC_POT_NONE, MinDens_No, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
+
+#     ifdef GRAVITY
+//    ELBDM symmetric KDK: apply the first half-kick to the drift input (interior and ghost cells) here,
+//    after the coarse-fine ghost zones have been filled, so that the stored TimeOld sandglass stays clean
+//    for coarse-fine ghost interpolation. This replaces the old in-place kick before Flu_AdvanceDt.
+      if ( PreKick != 0.0 )
+      {
+         real *Pot_Array = new real [ NPG*CUBE(FLU_NXT) ];
+
+         Prepare_PatchData( lv, PrepTime, Pot_Array, NULL,
+                            FLU_GHOST_SIZE, NPG, PID0_List, _POTE, _NONE,
+                            OPT__POT_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No,
+                            OPT__BC_FLU, OPT__BC_POT, MinDens_No, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
+
+         const real EtaPreKick = (real)( ELBDM_ETA*PreKick );
+
+#        pragma omp parallel for schedule( runtime )
+         for (int TID=0; TID<NPG; TID++)
+         for (int idx=0; idx<CUBE(FLU_NXT); idx++)
+         {
+            const real theta = EtaPreKick*Pot_Array[ TID*CUBE(FLU_NXT) + idx ];
+            const real Re    = h_Flu_Array_F_In[TID][0][idx];
+            const real Im    = h_Flu_Array_F_In[TID][1][idx];
+            const real C     = COS( theta );
+            const real S     = SIN( theta );
+
+            h_Flu_Array_F_In[TID][0][idx] = C*Re + S*Im;
+            h_Flu_Array_F_In[TID][1][idx] = C*Im - S*Re;
+         }
+
+         delete [] Pot_Array;
+      }
+#     endif // #ifdef GRAVITY
 
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    } else {

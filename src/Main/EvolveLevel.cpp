@@ -150,18 +150,13 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
       const int SaveSg_Mag = NULL_INT;
 #     endif
 
-//    2-0. ELBDM symmetric KDK: first half-kick with the potential at TimeOld (in place on the old fluid sandglass)
-//         --> together with the half-kick after the Poisson solver below, every step becomes second order for any dt sequence
-#     if ( defined GRAVITY  &&  MODEL == ELBDM )
-      if ( OPT__ELBDM_KDK  &&  UsePot )
-      {
-         if ( OPT__VERBOSE  &&  MPI_Rank == 0 )
-            Aux_Message( stdout, "   Lv %2d: Gra_AdvanceDt (KDK first half kick), counter = %8ld ... ", lv, AdvanceCounter[lv] );
-
-         Gra_AdvanceDt( lv, TimeOld, TimeOld, 0.5*dt_SubStep, amr->FluSg[lv], NULL_INT, false, true, false, false, true );
-
-         if ( OPT__VERBOSE  &&  MPI_Rank == 0 )    Aux_Message( stdout, "done\n" );
-      }
+//    2-0. ELBDM symmetric KDK: the first half-kick is folded into Flu_AdvanceDt (PreKick, applied in Flu_Prepare
+//         after ghost-zone filling) so that the stored TimeOld sandglass stays clean for coarse-fine interpolation.
+//         Together with the half-kick after the Poisson solver below, every step is second order for any dt sequence.
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+      const double PreKick = ( OPT__ELBDM_KDK  &&  UsePot ) ? 0.5*dt_SubStep : 0.0;
+#     else
+      const double PreKick = 0.0;
 #     endif
 
       if ( OPT__VERBOSE  &&  MPI_Rank == 0 )
@@ -177,7 +172,7 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 #        endif
 
 //       advance patches needed to be sent
-         TIMING_FUNC(   Flu_AdvanceDt( lv, TimeNew, TimeOld, dt_SubStep, SaveSg_Flu, SaveSg_Mag, true, true ),
+         TIMING_FUNC(   Flu_AdvanceDt( lv, TimeNew, TimeOld, dt_SubStep, SaveSg_Flu, SaveSg_Mag, true, true, PreKick ),
                         Timer_Flu_Advance[lv],   TIMER_ON   );
 
 #        pragma omp parallel sections num_threads(2)
@@ -198,7 +193,7 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 #           pragma omp section
             {
 //             advance patches not needed to be sent
-               TIMING_FUNC(   Flu_AdvanceDt( lv, TimeNew, TimeOld, dt_SubStep, SaveSg_Flu, SaveSg_Mag, true, false ),
+               TIMING_FUNC(   Flu_AdvanceDt( lv, TimeNew, TimeOld, dt_SubStep, SaveSg_Flu, SaveSg_Mag, true, false, PreKick ),
                               Timer_Flu_Advance[lv],   TIMER_ON   );
             }
          } // OpenMP parallel sections
@@ -214,7 +209,7 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
       {
          int FluStatus_AllRank;
 
-         TIMING_FUNC(   FluStatus_AllRank = Flu_AdvanceDt( lv, TimeNew, TimeOld, dt_SubStep, SaveSg_Flu, SaveSg_Mag, false, false ),
+         TIMING_FUNC(   FluStatus_AllRank = Flu_AdvanceDt( lv, TimeNew, TimeOld, dt_SubStep, SaveSg_Flu, SaveSg_Mag, false, false, PreKick ),
                         Timer_Flu_Advance[lv],   TIMER_ON   );
 
 //       do nothing if AUTO_REDUCE_DT is disabled

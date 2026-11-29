@@ -392,7 +392,7 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
    int  KickPotSgA  = NULL_INT,  KickPotSgB = NULL_INT;
    real KickEtaDt   = NULL_REAL;
 
-   if (  OPT__INT_KICK_REMOVAL  &&  OPT__SELF_GRAVITY  &&  FluIntTime  &&  !IntPhase   // patch->pot is only allocated with self-gravity (an external potential is NOT included)
+   if (  ( OPT__INT_KICK_REMOVAL  ||  OPT__ELBDM_KDK )  &&  OPT__SELF_GRAVITY  &&  FluIntTime  &&  !IntPhase   // patch->pot is only allocated with self-gravity (an external potential is NOT included)
 #        if ( ELBDM_SCHEME == ELBDM_HYBRID )
          &&  amr->use_wave_flag[lv]
 #        endif

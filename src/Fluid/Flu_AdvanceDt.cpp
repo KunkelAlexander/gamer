@@ -36,7 +36,8 @@ void Flu_InitFixUpTempArray( const int lv );
 //               --> Mainly used for the option "AUTO_REDUCE_DT"
 //-------------------------------------------------------------------------------------------------------
 int Flu_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, const double dt,
-                   const int SaveSg_Flu, const int SaveSg_Mag, const bool OverlapMPI, const bool Overlap_Sync )
+                   const int SaveSg_Flu, const int SaveSg_Mag, const bool OverlapMPI, const bool Overlap_Sync,
+                   const double PreKick )
 {
 
 // initialize flux_tmp[] (and electric_tmp[] in MHD) on the parent level for AUTO_REDUCE_DT
@@ -65,7 +66,7 @@ int Flu_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, con
    }
    else
 #  endif
-   InvokeSolver( FLUID_SOLVER, lv, TimeNew, TimeOld, dt, NULL_REAL, SaveSg_Flu, SaveSg_Mag, NULL_INT, OverlapMPI, Overlap_Sync );
+   InvokeSolver( FLUID_SOLVER, lv, TimeNew, TimeOld, dt, NULL_REAL, SaveSg_Flu, SaveSg_Mag, NULL_INT, OverlapMPI, Overlap_Sync, PreKick );
 
 
 // collect the fluid solver status from all ranks (only necessary for AUTO_REDUCE_DT)

@@ -166,7 +166,8 @@ real Hydro_Con2HTilde( const real Con[], const EoS_GUESS_t EoS_GuessHTilde, cons
                        const real *const EoS_Table[EOS_NTABLE_MAX] );
 #endif
 int Flu_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, const double dt,
-                   const int SaveSg_Flu, const int SaveSg_Mag, const bool OverlapMPI, const bool Overlap_Sync );
+                   const int SaveSg_Flu, const int SaveSg_Mag, const bool OverlapMPI, const bool Overlap_Sync,
+                   const double PreKick = 0.0 );
 void Flu_AllocateFluxArray( const int lv );
 void Flu_Close( const int lv, const int SaveSg_Flu, const int SaveSg_Mag,
                 real h_Flux_Array[][9][NFLUX_TOTAL][ SQR(PS2) ],
@@ -185,7 +186,7 @@ void Flu_Prepare( const int lv, const double PrepTime,
                   double h_Corner_Array_F[][3],
                   bool h_IsCompletelyRefined[],
                   bool h_HasWaveCounterpart[][ CUBE(HYB_NXT) ],
-                  const int NPG, const int *PID0_List, LB_GlobalTree* GlobalTree );
+                  const int NPG, const int *PID0_List, LB_GlobalTree* GlobalTree, const double PreKick = 0.0 );
 void Flu_FixUp_Flux( const int lv, const long TVar );
 void Flu_FixUp_Restrict( const int FaLv, const int SonFluSg, const int FaFluSg, const int SonMagSg, const int FaMagSg,
                          const int SonPotSg, const int FaPotSg, const long TVarCC, const long TVarFC );
@@ -214,7 +215,7 @@ void Flu_DerivedField_Mach( real Out[], const real FluIn[], const real MagIn[], 
 void EvolveLevel( const int lv, const double dTime_FaLv );
 void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, const double TimeOld, const double dt_in,
                    const double Poi_Coeff, const int SaveSg_Flu, const int SaveSg_Mag, const int SaveSg_Pot,
-                   const bool OverlapMPI, const bool Overlap_Sync );
+                   const bool OverlapMPI, const bool Overlap_Sync, const double PreKick = 0.0 );
 void Prepare_PatchData( const int lv, const double PrepTime, real *OutputCC, real *OutputFC,
                         const int GhostSize, const int NPG, const int *PID0_List, long TVarCC, long TVarFC,
                         const IntScheme_t IntScheme_CC, const IntScheme_t IntScheme_FC, const PrepUnit_t PrepUnit,
