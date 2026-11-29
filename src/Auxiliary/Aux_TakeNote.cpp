@@ -1079,6 +1079,7 @@ void Aux_TakeNote()
       fprintf( Note, "OPT__FLAG_ENGY_DENSITY         % d\n",      OPT__FLAG_ENGY_DENSITY    );
       fprintf( Note, "OPT__FLAG_SPECTRAL             % d\n",      OPT__FLAG_SPECTRAL        );
       fprintf( Note, "OPT__FLAG_SPECTRAL_N           % d\n",      OPT__FLAG_SPECTRAL_N      );
+      fprintf( Note, "OPT__FLAG_SPECTRAL_MODE        % d\n",      OPT__FLAG_SPECTRAL_MODE   );
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID )
       fprintf( Note, "OPT__FLAG_INTERFERENCE         % d\n",      OPT__FLAG_INTERFERENCE    );
 #     endif
@@ -1578,6 +1579,7 @@ void Aux_TakeNote()
       fprintf( Note, "OPT__INT_PHASE                 % d\n",      OPT__INT_PHASE                );
       fprintf( Note, "OPT__RES_PHASE                 % d\n",      OPT__RES_PHASE                );
       fprintf( Note, "OPT__INT_KICK_REMOVAL          % d\n",      OPT__INT_KICK_REMOVAL         );
+      fprintf( Note, "OPT__ELBDM_KDK                % d\n",      OPT__ELBDM_KDK                );
 #     endif
       fprintf( Note, "OPT__FLU_INT_SCHEME             %s\n",      ( OPT__FLU_INT_SCHEME == INT_MINMOD3D ) ? "MINMOD3D" :
                                                                   ( OPT__FLU_INT_SCHEME == INT_MINMOD1D ) ? "MINMOD1D" :

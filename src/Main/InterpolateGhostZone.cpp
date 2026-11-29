@@ -32,7 +32,7 @@ void SetTempIntPara( const int lv, const int Sg0, const double PrepTime, const d
 static real ELBDM_KickRemovedBlend( const bool GetReal,
                                     const real ReA, const real ImA, const real PotA,
                                     const real ReB, const real ImB, const real PotB,
-                                    const real WeightA, const real WeightB, const bool ANewer, const real EtaDt )
+                                    const real WeightA, const real WeightB, const bool ANewer, const real EtaDt, const bool KDK )
 {
    const real ReN = ANewer ? ReA : ReB,   ImN = ANewer ? ImA : ImB,   PotN = ANewer ? PotA : PotB,   wN = ANewer ? WeightA : WeightB;
    const real ReO = ANewer ? ReB : ReA,   ImO = ANewer ? ImB : ImA,   PotO = ANewer ? PotB : PotA,   wO = ANewer ? WeightB : WeightA;
@@ -45,6 +45,21 @@ static real ELBDM_KickRemovedBlend( const bool GetReal,
       const real ReP = wO*ReO + wN*ReN;
       const real ImP = wO*ImO + wN*ImN;
       return GetReal ? ReP : ImP;
+   }
+
+// symmetric KDK (OPT__ELBDM_KDK): the stored state at T0 lacks the first half-kick of the step T0->T1 and the one at T1 contains the second half-kick
+//    psi0' = exp(-i*PhiO/2)*psi0,  psi1' = exp(+i*PhiN/2)*psi1  differ only by the drift; blend them and apply
+//    exp(-i*theta(w)) with theta(w) = -PhiO/2 + PhiO*(w - w^2/2) + PhiN*w^2/2 (theta(0) = -PhiO/2 recovers psi0, theta(1) = PhiN/2 recovers psi1)
+   if ( KDK )
+   {
+      const real hO = (real)0.5*PhiO,  hN = (real)0.5*PhiN;
+      const real cO = COS( hO ),  sO = SIN( hO ),  cN = COS( hN ),  sN = SIN( hN );
+      const real ReO2 =  cO*ReO + sO*ImO,   ImO2 = cO*ImO - sO*ReO;   // exp(-i hO)
+      const real ReN2 =  cN*ReN - sN*ImN,   ImN2 = cN*ImN + sN*ReN;   // exp(+i hN)
+      const real ReWk = wO*ReO2 + wN*ReN2,  ImWk = wO*ImO2 + wN*ImN2;
+      const real th   = -hO + PhiO*( wN - (real)0.5*wN*wN ) + (real)0.5*PhiN*wN*wN;
+      const real Ck   = COS( th ),  Sk = SIN( th );
+      return GetReal ? ( Ck*ReWk + Sk*ImWk ) : ( Ck*ImWk - Sk*ReWk );
    }
 
 // undo the kick of the newer state: psi*exp(+i*PhiN)
@@ -375,7 +390,7 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
    int  KickPotSgA  = NULL_INT,  KickPotSgB = NULL_INT;
    real KickEtaDt   = NULL_REAL;
 
-   if (  OPT__INT_KICK_REMOVAL  &&  FluIntTime  &&  !IntPhase
+   if (  OPT__INT_KICK_REMOVAL  &&  OPT__SELF_GRAVITY  &&  FluIntTime  &&  !IntPhase   // patch->pot is only allocated with self-gravity (an external potential is NOT included)
 #        if ( ELBDM_SCHEME == ELBDM_HYBRID )
          &&  amr->use_wave_flag[lv]
 #        endif
@@ -463,7 +478,7 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
                                 amr->patch[FluSg_IntT][lv][PID]->fluid[REAL][k1][j1][i1],
                                 amr->patch[FluSg_IntT][lv][PID]->fluid[IMAG][k1][j1][i1],
                                 amr->patch[KickPotSgB][lv][PID]->pot[k1][j1][i1],
-                                FluWeighting, FluWeighting_IntT, KickANewer, KickEtaDt );
+                                FluWeighting, FluWeighting_IntT, KickANewer, KickEtaDt, OPT__ELBDM_KDK );
 #        endif
          Idx ++;
       }}}
@@ -928,7 +943,7 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
                                       amr->patch[FluSg_IntT][lv][SibPID]->fluid[REAL][k2][j2][i2],
                                       amr->patch[FluSg_IntT][lv][SibPID]->fluid[IMAG][k2][j2][i2],
                                       amr->patch[KickPotSgB][lv][SibPID]->pot[k2][j2][i2],
-                                      FluWeighting, FluWeighting_IntT, KickANewer, KickEtaDt );
+                                      FluWeighting, FluWeighting_IntT, KickANewer, KickEtaDt, OPT__ELBDM_KDK );
 #              endif
 
                Idx ++;

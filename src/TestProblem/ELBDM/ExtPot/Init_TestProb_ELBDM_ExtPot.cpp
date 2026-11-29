@@ -7,10 +7,17 @@
 static double ELBDM_ExtPot_Amp;     // initial wave function amplitude
        double ELBDM_ExtPot_M;       // point source mass
        double ELBDM_ExtPot_Cen[3];  // point source position
+       int    ELBDM_ExtPot_Mode;    // 0=point source (stationary Coulomb state), 1=2D harmonic oscillator coherent state (exact for all times)
+       double ELBDM_ExtPot_Omega;   // [mode 1] oscillator frequency: Phi = 0.5*Omega^2*r_xy^2
+       double ELBDM_ExtPot_PotFac;  // [mode 1,2] diagnostic multiplier of the potential strength (1 = exact problem)
+       double ELBDM_ExtPot_Dt0;     // [diagnostic] prescribed time step at t=0 (<=0: off); with OPT__DT_USER=1 dt = Dt0 + (Dt1-Dt0)*t/END_T
+       double ELBDM_ExtPot_Dt1;     // [diagnostic] prescribed time step at t=END_T
+       double ELBDM_ExtPot_X0;      // [mode 1] initial displacement of the coherent state along x
 // =======================================================================================
 
 // external potential routines
 void Init_ExtPot_ELBDM_ExtPot();
+static double GetTimeStepRamp( const int lv, const double dTime_dt );
 static void BC( real Array[], const int ArraySize[], real fluid[], const int NVar_Flu,
                 const int GhostSize, const int idx[], const double pos[], const double Time,
                 const int lv, const int TFluVarIdxList[], double AuxArray[] );
@@ -104,6 +111,12 @@ void LoadInputTestProb( const LoadParaMode_t load_mode, ReadPara_t *ReadPara, HD
    LOAD_PARA( load_mode, "ELBDM_ExtPot_Cen_X",   &ELBDM_ExtPot_Cen[0],   -1.0,          NoMin_double,     NoMax_double      );
    LOAD_PARA( load_mode, "ELBDM_ExtPot_Cen_Y",   &ELBDM_ExtPot_Cen[1],   -1.0,          NoMin_double,     NoMax_double      );
    LOAD_PARA( load_mode, "ELBDM_ExtPot_Cen_Z",   &ELBDM_ExtPot_Cen[2],   -1.0,          NoMin_double,     NoMax_double      );
+   LOAD_PARA( load_mode, "ELBDM_ExtPot_Mode",    &ELBDM_ExtPot_Mode,      0,            0,                2                 );
+   LOAD_PARA( load_mode, "ELBDM_ExtPot_Omega",   &ELBDM_ExtPot_Omega,     1.0,          Eps_double,       NoMax_double      );
+   LOAD_PARA( load_mode, "ELBDM_ExtPot_PotFac",  &ELBDM_ExtPot_PotFac,     1.0,          NoMin_double,     NoMax_double      );
+   LOAD_PARA( load_mode, "ELBDM_ExtPot_Dt0",     &ELBDM_ExtPot_Dt0,        0.0,          NoMin_double,     NoMax_double      );
+   LOAD_PARA( load_mode, "ELBDM_ExtPot_Dt1",     &ELBDM_ExtPot_Dt1,        0.0,          NoMin_double,     NoMax_double      );
+   LOAD_PARA( load_mode, "ELBDM_ExtPot_X0",      &ELBDM_ExtPot_X0,        0.0,          NoMin_double,     NoMax_double      );
 
 } // FUNCTION : LoadInputTestProb
 
@@ -206,6 +219,56 @@ void SetGridIC( real fluid[], const double x, const double y, const double z, co
                 const int lv, double AuxArray[] )
 {
 
+   if ( ELBDM_ExtPot_Mode == 2 )
+   {
+//    uniform force test: Phi = Omega*(x-cx), psi(t=0) = Amp --> psi = Amp*exp( i*(a*(x-cx) + b) ),  a = -eta*g*t,  b = -eta*g^2*t^3/6
+      const double g  = ELBDM_ExtPot_Omega;
+      const double ph = -ELBDM_ETA*g*Time*( x - ELBDM_ExtPot_Cen[0] ) - ELBDM_ETA*g*g*Time*Time*Time/6.0;
+      const double ReH = ELBDM_ExtPot_Amp*cos( ph );
+      const double ImH = ELBDM_ExtPot_Amp*sin( ph );
+
+      fluid[DENS] = SQR( ReH ) + SQR( ImH );
+#     if ( ELBDM_SCHEME == ELBDM_HYBRID )
+      if ( amr->use_wave_flag[lv] ) {
+#     endif
+      fluid[REAL] = ReH;
+      fluid[IMAG] = ImH;
+#     if ( ELBDM_SCHEME == ELBDM_HYBRID )
+      } else {
+      fluid[PHAS] = SATAN2( ImH, ReH );
+      fluid[STUB] = 0.0;
+      }
+#     endif
+      return;
+   }
+
+   if ( ELBDM_ExtPot_Mode == 1 )
+   {
+//    2D harmonic-oscillator coherent state, exact for all times (hbar=1, mass=ELBDM_ETA):
+//    psi = exp( -eta*w/2*[(x-xc)^2+(y-cy)^2] + i*eta*vc*(x-cx) ),  xc = cx + X0*cos(w t),  vc = -X0*w*sin(w t)   (z-independent)
+      const double w   = ELBDM_ExtPot_Omega;
+      const double xc  = ELBDM_ExtPot_Cen[0] + ELBDM_ExtPot_X0*cos( w*Time );
+      const double vc  = -ELBDM_ExtPot_X0*w*sin( w*Time );
+      const double env = ELBDM_ExtPot_Amp*exp( -0.5*ELBDM_ETA*w*( SQR(x-xc) + SQR(y-ELBDM_ExtPot_Cen[1]) ) );
+      const double ph  = ELBDM_ETA*vc*( x - ELBDM_ExtPot_Cen[0] );
+      const double ReH = env*cos( ph );
+      const double ImH = env*sin( ph );
+
+      fluid[DENS] = SQR( ReH ) + SQR( ImH );
+#     if ( ELBDM_SCHEME == ELBDM_HYBRID )
+      if ( amr->use_wave_flag[lv] ) {
+#     endif
+      fluid[REAL] = ReH;
+      fluid[IMAG] = ImH;
+#     if ( ELBDM_SCHEME == ELBDM_HYBRID )
+      } else {
+      fluid[PHAS] = SATAN2( ImH, ReH );
+      fluid[STUB] = 0.0;
+      }
+#     endif
+      return;
+   }
+
    const double r     = sqrt( SQR(x-ELBDM_ExtPot_Cen[0]) + SQR(y-ELBDM_ExtPot_Cen[1]) + SQR(z-ELBDM_ExtPot_Cen[2]) );
    const double Coeff = 2.0*SQR(ELBDM_ETA)*NEWTON_G*ELBDM_ExtPot_M;
    const double R     = sqrt( Coeff*r );
@@ -227,6 +290,20 @@ void SetGridIC( real fluid[], const double x, const double y, const double z, co
 #  endif
 
 } // FUNCTION : SetGridIC
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  GetTimeStepRamp
+// Description :  User-defined time-step criterion (OPT__DT_USER): dt ramps linearly from Dt0 to Dt1 over [0, END_T]
+//                --> a controlled variable-dt sequence to expose the first-order error of drift-kick vs kick-drift-kick
+//-------------------------------------------------------------------------------------------------------
+double GetTimeStepRamp( const int lv, const double dTime_dt )
+{
+   if ( ELBDM_ExtPot_Dt0 <= 0.0 )   return HUGE_NUMBER;
+   const double x = MIN( MAX( Time[lv]/END_T, 0.0 ), 1.0 );
+   return ELBDM_ExtPot_Dt0 + ( ELBDM_ExtPot_Dt1 - ELBDM_ExtPot_Dt0 )*x;
+}
 
 
 
@@ -292,6 +369,7 @@ void Init_TestProb_ELBDM_ExtPot()
    Init_Function_User_Ptr    = SetGridIC;
    BC_User_Ptr               = BC;
    Init_ExtPot_Ptr           = Init_ExtPot_ELBDM_ExtPot;
+   Mis_GetTimeStep_User_Ptr  = GetTimeStepRamp;
 #  ifdef SUPPORT_HDF5
    Output_HDF5_InputTest_Ptr = LoadInputTestProb;
 #  endif

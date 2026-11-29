@@ -150,6 +150,20 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
       const int SaveSg_Mag = NULL_INT;
 #     endif
 
+//    2-0. ELBDM symmetric KDK: first half-kick with the potential at TimeOld (in place on the old fluid sandglass)
+//         --> together with the half-kick after the Poisson solver below, every step becomes second order for any dt sequence
+#     if ( defined GRAVITY  &&  MODEL == ELBDM )
+      if ( OPT__ELBDM_KDK  &&  UsePot )
+      {
+         if ( OPT__VERBOSE  &&  MPI_Rank == 0 )
+            Aux_Message( stdout, "   Lv %2d: Gra_AdvanceDt (KDK first half kick), counter = %8ld ... ", lv, AdvanceCounter[lv] );
+
+         Gra_AdvanceDt( lv, TimeOld, TimeOld, 0.5*dt_SubStep, amr->FluSg[lv], NULL_INT, false, true, false, false, true );
+
+         if ( OPT__VERBOSE  &&  MPI_Rank == 0 )    Aux_Message( stdout, "done\n" );
+      }
+#     endif
+
       if ( OPT__VERBOSE  &&  MPI_Rank == 0 )
          Aux_Message( stdout, "   Lv %2d: Flu_AdvanceDt, counter = %8ld ... ", lv, AdvanceCounter[lv] );
 
@@ -360,12 +374,17 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 // ===============================================================================================
 #     ifdef GRAVITY
       const int SaveSg_Pot = 1 - amr->PotSg[lv];
+#     if ( MODEL == ELBDM )
+      const double dt_Kick = ( OPT__ELBDM_KDK  &&  UsePot ) ? 0.5*dt_SubStep : dt_SubStep;
+#     else
+      const double dt_Kick = dt_SubStep;
+#     endif
 
       if ( OPT__VERBOSE  &&  MPI_Rank == 0 )
          Aux_Message( stdout, "   Lv %2d: Gra_AdvanceDt, counter = %8ld ... ", lv, AdvanceCounter[lv] );
 
       if ( lv == 0 )
-         Gra_AdvanceDt( lv, TimeNew, TimeOld, dt_SubStep, SaveSg_Flu, SaveSg_Pot, UsePot, true, false, false, true );
+         Gra_AdvanceDt( lv, TimeNew, TimeOld, dt_Kick, SaveSg_Flu, SaveSg_Pot, UsePot, true, false, false, true );
 
       else // lv > 0
       {
@@ -422,7 +441,7 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
                                               _DENS, _NONE, Rho_ParaBuf, USELB_YES ),
                            Timer_GetBuf[lv][0],   TIMER_ON   );
 
-            TIMING_FUNC(   Gra_AdvanceDt( lv, TimeNew, TimeOld, dt_SubStep, SaveSg_Flu, SaveSg_Pot,
+            TIMING_FUNC(   Gra_AdvanceDt( lv, TimeNew, TimeOld, dt_Kick, SaveSg_Flu, SaveSg_Pot,
                                           UsePot, true, false, false, true ),
                            Timer_Gra_Advance[lv],   TIMER_ON   );
 

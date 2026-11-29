@@ -15,6 +15,9 @@
 #ifndef __CUDACC__
 extern double ELBDM_ExtPot_M;
 extern double ELBDM_ExtPot_Cen[3];
+extern int    ELBDM_ExtPot_Mode;
+extern double ELBDM_ExtPot_Omega;
+extern double ELBDM_ExtPot_PotFac;
 
 //-------------------------------------------------------------------------------------------------------
 // Function    :  SetExtPotAuxArray_ELBDM_ExtPot
@@ -36,6 +39,9 @@ void SetExtPotAuxArray_ELBDM_ExtPot( double AuxArray_Flt[], int AuxArray_Int[], 
    AuxArray_Flt[1] = ELBDM_ExtPot_Cen[1];
    AuxArray_Flt[2] = ELBDM_ExtPot_Cen[2];
    AuxArray_Flt[3] = ELBDM_ExtPot_M*NEWTON_G;
+   AuxArray_Flt[4] = (double)ELBDM_ExtPot_Mode;
+   AuxArray_Flt[6] = ELBDM_ExtPot_PotFac;
+   AuxArray_Flt[5] = ( ELBDM_ExtPot_Mode == 2 ) ? ELBDM_ExtPot_Omega : SQR( ELBDM_ExtPot_Omega );
 
 } // FUNCTION : SetExtPotAuxArray_ELBDM_ExtPot
 #endif // #ifndef __CUDACC__
@@ -83,6 +89,9 @@ static real ExtPot_ELBDM_ExtPot( const double x, const double y, const double z,
    const real   dx     = (real)(x - Cen[0]);
    const real   dy     = (real)(y - Cen[1]);
    const real   dz     = (real)(z - Cen[2]);
+   if ( UserArray_Flt[4] > 1.5 )   return (real)UserArray_Flt[6]*(real)UserArray_Flt[5]*dx;   // uniform force: Phi = g*(x-cx), AuxArray[5] holds g in mode 2
+   if ( UserArray_Flt[4] > 0.5 )   return (real)UserArray_Flt[6]*(real)0.5*(real)UserArray_Flt[5]*( dx*dx + dy*dy );   // 2D harmonic oscillator
+
    const real   _r     = 1.0/SQRT( dx*dx + dy*dy + dz*dz );
 
    return -GM*_r;

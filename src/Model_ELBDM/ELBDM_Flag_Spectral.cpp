@@ -106,6 +106,35 @@ void Prepare_for_Spectral_Criterion( const real *Var1D, real& Cond )
          Row[1][i] = Im1D[index];
       } // i
 
+//    OPT__FLAG_SPECTRAL_MODE 1: amplitude-independent, phase-invariant criterion
+//    --> the Gram basis is orthonormal, so the squared norm of a 14-point window equals the sum of its squared coefficients
+//    --> Cond = sqrt( sum over the NCutoff highest orders and over Re/Im of c^2 ) / sqrt( |Re|^2 + |Im|^2 over the window ),
+//        i.e. the fraction of the window's signal in the highest orders (about 0.035 at 4 points per wavelength for a plane wave)
+//    --> this removes the dependence of the enforced PPW on the density and on the phase of the wave in the window
+      if ( OPT__FLAG_SPECTRAL_MODE == 1 )
+      {
+         for (int side=0; side<2; side++)
+         {
+            const size_t Off = ( side == 0 ) ? 0 : Size1D - MaxOrder;
+            flag_spectral_float Norm2 = 0, Coeff2 = 0;
+
+            for (int t=0; t<MaxOrder; t++)   Norm2 += SQR( (flag_spectral_float)Row[0][Off+t] ) + SQR( (flag_spectral_float)Row[1][Off+t] );
+
+            if ( Norm2 <= (flag_spectral_float)1.0e-30 )    continue;
+
+            for (int i=0; i<NCutoff; ++i)
+            for (int l=0; l<NField; l++)
+            {
+               flag_spectral_float Coeff = 0;
+               for (int t=0; t<MaxOrder; t++)   Coeff += Flag_Spectral_Polynomials[ MaxOrder - NCutoff + i ][t] * Row[l][ Off + t ];
+               Coeff2 += SQR( Coeff );
+            }
+
+            Cond = MAX( Cond, (real)SQRT( Coeff2 / Norm2 ) );
+         }
+         continue;
+      }
+
 //    compute polynomial expansions of real and imaginary parts
       for (int i=0; i<NCutoff; ++i)
       {
