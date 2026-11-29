@@ -152,10 +152,14 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 
 //    2-0. ELBDM symmetric KDK: the first half-kick is folded into Flu_AdvanceDt (PreKick, applied in Flu_Prepare
 //         after ghost-zone filling) so that the stored TimeOld sandglass stays clean for coarse-fine interpolation.
+//         KDK applies to wave levels (Re/Im rotation) and to hybrid fluid levels (phase kick PHAS -= Eta*dt*Pot),
+//         because the ELBDM gravity solver couples both through a phase kick.
 //         Together with the half-kick after the Poisson solver below, every step is second order for any dt sequence.
 #     if ( MODEL == ELBDM  &&  defined GRAVITY )
-      const double PreKick = ( OPT__ELBDM_KDK  &&  UsePot ) ? 0.5*dt_SubStep : 0.0;
+      const bool UseKDK = OPT__ELBDM_KDK  &&  UsePot;
+      const double PreKick = UseKDK ? 0.5*dt_SubStep : 0.0;
 #     else
+      const bool UseKDK = false;
       const double PreKick = 0.0;
 #     endif
 
@@ -370,7 +374,7 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 #     ifdef GRAVITY
       const int SaveSg_Pot = 1 - amr->PotSg[lv];
 #     if ( MODEL == ELBDM )
-      const double dt_Kick = ( OPT__ELBDM_KDK  &&  UsePot ) ? 0.5*dt_SubStep : dt_SubStep;
+      const double dt_Kick = UseKDK ? 0.5*dt_SubStep : dt_SubStep;
 #     else
       const double dt_Kick = dt_SubStep;
 #     endif

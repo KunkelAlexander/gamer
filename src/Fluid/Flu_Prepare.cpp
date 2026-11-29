@@ -111,6 +111,30 @@ void Flu_Prepare( const int lv, const double PrepTime,
                         HYB_GHOST_SIZE, NPG, PID0_List, _DENS|_PHAS, _NONE,
                         OPT__FLU_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, OPT__INT_PHASE,
                         OPT__BC_FLU, BC_POT_NONE, MinDens,    MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
+
+#     ifdef GRAVITY
+//    ELBDM symmetric KDK on hybrid fluid levels: the gravity coupling is a phase kick (PHAS -= Eta*dt*Pot),
+//    so apply the first half-kick to the drift input here as well, after ghost-zone filling.
+      if ( PreKick != 0.0 )
+      {
+         real *Pot_Array = new real [ NPG*CUBE(HYB_NXT) ];
+
+         Prepare_PatchData( lv, PrepTime, Pot_Array, NULL,
+                            HYB_GHOST_SIZE, NPG, PID0_List, _POTE, _NONE,
+                            OPT__POT_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No,
+                            OPT__BC_FLU, OPT__BC_POT, MinDens_No, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
+
+         real (*h_Flu_HYB)[FLU_NIN][ CUBE(HYB_NXT) ] = (real (*)[FLU_NIN][ CUBE(HYB_NXT) ]) h_Flu_Array_F_In;
+         const real EtaPreKick = (real)( ELBDM_ETA*PreKick );
+
+#        pragma omp parallel for schedule( runtime )
+         for (int TID=0; TID<NPG; TID++)
+         for (int idx=0; idx<CUBE(HYB_NXT); idx++)
+            h_Flu_HYB[TID][PHAS][idx] -= EtaPreKick*Pot_Array[ TID*CUBE(HYB_NXT) + idx ];
+
+         delete [] Pot_Array;
+      }
+#     endif // #ifdef GRAVITY
    }
 #  endif
 
