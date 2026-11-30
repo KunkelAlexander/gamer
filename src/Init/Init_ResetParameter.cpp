@@ -1210,6 +1210,17 @@ void Init_ResetParameter()
       PRINT_RESET_PARA( FLAG_BUFFER_SIZE_MAXM2_LV, FORMAT_INT, "" );
    }
 
+// wave-level buffer (negative -> use the standard selection above)
+// nothing to reset; only report if it is active
+#  if ( MODEL == ELBDM )
+   if ( FLAG_BUFFER_SIZE_WAVE >= 0 )
+      Aux_Message( stdout, "NOTE : FLAG_BUFFER_SIZE_WAVE = %d overrides the standard flag buffer on wave levels !!\n",
+                   FLAG_BUFFER_SIZE_WAVE );
+
+   if ( OPT__FLAG_SPECTRAL_LOCAL  &&  !OPT__FLAG_SPECTRAL )
+      Aux_Message( stderr, "WARNING : OPT__FLAG_SPECTRAL_LOCAL is on but OPT__FLAG_SPECTRAL is off !!\n" );
+#  endif // #if ( MODEL == ELBDM )
+
 
 // Grackle options
 #  ifdef SUPPORT_GRACKLE

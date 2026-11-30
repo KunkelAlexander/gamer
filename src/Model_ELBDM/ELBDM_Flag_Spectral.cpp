@@ -155,4 +155,153 @@ void Prepare_for_Spectral_Criterion( const real *Var1D, real& Cond )
 
 
 
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  Prepare_for_Spectral_Criterion_Local
+// Description :  Local (per-row, per-cell) version of Prepare_for_Spectral_Criterion().
+//                The same 14-cell window estimator is applied to every row in all three directions at
+//                both ends, but instead of returning a single maximum, each window value is written to
+//                the physical cells covered by that window.  Each cell keeps the maximum over all
+//                windows covering it (2 sides x 3 directions).
+//
+// Note        :  1. The global maximum of Cond3D is identical to the scalar returned by
+//                   Prepare_for_Spectral_Criterion() for the same input data.
+//                2. Cond3D must have CUBE(PS2) = (2*PATCH_SIZE)^3 elements.
+//                3. The window is 14 cells long (FLAG_SPECTRAL_ORDER).  The input array includes one
+//                   ghost cell per side, so array index 1..PS2 corresponds to the physical cells.
+//
+// Parameter   :  Var1D : Array storing the input real and imaginary parts (size 2*CUBE(PS2+2))
+//                Cond3D: Output array of size CUBE(PS2)
+//
+// Return      :  Cond3D
+//-------------------------------------------------------------------------------------------------------
+void Prepare_for_Spectral_Criterion_Local( const real *Var1D, real *Cond3D )
+{
+
+   const size_t Stride    = 1;
+   const size_t GhostSize = 1;
+   const size_t Size1D    = PS2 + 2*GhostSize;
+   const size_t MaxOrder  = 14;
+   const size_t NField    = 2;
+   const size_t NCutoff   = OPT__FLAG_SPECTRAL_N;
+
+#  ifdef GAMER_DEBUG
+   if ( NCutoff < 1  ||  NCutoff > MaxOrder )
+      Aux_Error( ERROR_INFO, "OPT__FLAG_SPECTRAL_N = %d outside of valid range [1, %d] !!\n",
+                 OPT__FLAG_SPECTRAL_N, MaxOrder );
+#  endif
+
+   const real* Re1D = Var1D;
+   const real* Im1D = Var1D + CUBE(Size1D);
+
+   real Row[NField][Size1D];
+
+// initialise with 0
+   for (size_t t=0; t<CUBE(PS2); t++)   Cond3D[t] = (real)0.0;
+
+// iterate over the 3 dimensions and over all transverse rows
+   for (size_t XYZ=0; XYZ<3; ++XYZ)
+   for (size_t k=GhostSize; k<Size1D-GhostSize; k+=Stride)
+   for (size_t j=GhostSize; j<Size1D-GhostSize; j+=Stride)
+   {
+//    read one column of data from the 3D block
+      for (size_t i=0; i<Size1D; ++i) {
+         size_t index;
+
+         switch ( XYZ )
+         {
+            case 0:
+               index = IDX321( k, j, i, Size1D, Size1D );
+               break;
+            case 1:
+               index = IDX321( k, i, j, Size1D, Size1D );
+               break;
+            case 2:
+               index = IDX321( i, k, j, Size1D, Size1D );
+               break;
+         }
+
+         Row[0][i] = Re1D[index];
+         Row[1][i] = Im1D[index];
+      } // i
+
+//    evaluate both ends of the row
+      for (int side=0; side<2; side++)
+      {
+         const size_t Off = ( side == 0 ) ? 0 : Size1D - MaxOrder;
+         flag_spectral_float WindowCond = 0;
+
+         if ( OPT__FLAG_SPECTRAL_MODE == 1 )
+         {
+            flag_spectral_float Norm2 = 0, Coeff2 = 0;
+
+            for (int t=0; t<MaxOrder; t++)
+               Norm2 += SQR( (flag_spectral_float)Row[0][Off+t] ) + SQR( (flag_spectral_float)Row[1][Off+t] );
+
+            if ( Norm2 <= (flag_spectral_float)1.0e-30 )    continue;
+
+            for (int i=0; i<NCutoff; ++i)
+            for (int l=0; l<NField; l++)
+            {
+               flag_spectral_float Coeff = 0;
+               for (int t=0; t<MaxOrder; t++)   Coeff += Flag_Spectral_Polynomials[ MaxOrder - NCutoff + i ][t] * Row[l][ Off + t ];
+               Coeff2 += SQR( Coeff );
+            }
+
+            WindowCond = (flag_spectral_float)SQRT( Coeff2 / Norm2 );
+         }
+
+         else // absolute coefficient
+         {
+            for (int i=0; i<NCutoff; ++i)
+            for (int l=0; l<NField; l++)
+            {
+               flag_spectral_float Coeff = 0;
+               for (int t=0; t<MaxOrder; t++)
+                  Coeff += Flag_Spectral_Polynomials[ MaxOrder - NCutoff + i ][t] * Row[l][ Off + t ];
+               WindowCond = MAX( WindowCond, (flag_spectral_float)abs( Coeff ) );
+            }
+         }
+
+         if ( WindowCond <= (flag_spectral_float)0.0 )   continue;
+
+//       write the window value to the physical cells covered by the window
+//       --> array index 1..PS2 corresponds to the physical cells of the patch group
+         const int idx_lo = MAX( (int)Off,                 1        );
+         const int idx_hi = MIN( (int)(Off + MaxOrder - 1), (int)PS2 );
+
+         for (int ii=idx_lo; ii<=idx_hi; ii++)
+         {
+            int ix, iy, iz;
+
+            switch ( XYZ )
+            {
+               case 0:  // row along z, transverse x=k, y=j
+                  ix = (int)k - 1;
+                  iy = (int)j - 1;
+                  iz = ii        - 1;
+                  break;
+               case 1:  // row along y, transverse x=k, z=j
+                  ix = (int)k - 1;
+                  iy = ii        - 1;
+                  iz = (int)j - 1;
+                  break;
+               case 2:  // row along x, transverse y=k, z=j
+                  ix = ii        - 1;
+                  iy = (int)k - 1;
+                  iz = (int)j - 1;
+                  break;
+            }
+
+            const int idx = IDX321( ix, iy, iz, PS2, PS2 );
+            Cond3D[idx] = MAX( Cond3D[idx], (real)WindowCond );
+         } // ii
+      } // side
+   } // XYZ, k, j
+
+} // FUNCTION : Prepare_for_Spectral_Criterion_Local
+
+
+
+
 #endif // #if ( MODEL == ELBDM )

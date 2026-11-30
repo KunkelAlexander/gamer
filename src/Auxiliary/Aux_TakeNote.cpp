@@ -1056,6 +1056,7 @@ void Aux_TakeNote()
       fprintf( Note, "REGRID_COUNT                   % d\n",      REGRID_COUNT              );
       fprintf( Note, "REFINE_NLEVEL                  % d\n",      REFINE_NLEVEL             );
       fprintf( Note, "FLAG_BUFFER_SIZE               % d\n",      FLAG_BUFFER_SIZE          );
+      fprintf( Note, "FLAG_BUFFER_SIZE_WAVE          % d\n",      FLAG_BUFFER_SIZE_WAVE     );
       fprintf( Note, "FLAG_BUFFER_SIZE_MAXM1_LV      % d\n",      FLAG_BUFFER_SIZE_MAXM1_LV );
       fprintf( Note, "FLAG_BUFFER_SIZE_MAXM2_LV      % d\n",      FLAG_BUFFER_SIZE_MAXM2_LV );
       fprintf( Note, "MAX_LEVEL                      % d\n",      MAX_LEVEL                 );
@@ -1978,6 +1979,7 @@ void Aux_TakeNote()
       if ( OPT__FLAG_SPECTRAL )
       {
          fprintf( Note, "Flag Criterion (Spectral with N = %d coefficients)\n", OPT__FLAG_SPECTRAL_N );
+         fprintf( Note, "Local (per-row) criterion       % d\n", OPT__FLAG_SPECTRAL_LOCAL );
          fprintf( Note, "***********************************************************************************\n" );
          fprintf( Note, "  Level     Refinement     Derefinement\n" );
          for (int lv=0; lv<MAX_LEVEL; lv++)

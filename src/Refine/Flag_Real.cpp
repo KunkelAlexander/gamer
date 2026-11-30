@@ -5,6 +5,7 @@ void Prepare_for_Lohner( const OptLohnerForm_t Form, const real *Var1D, real *Av
 
 #if ( MODEL == ELBDM )
 void Prepare_for_Spectral_Criterion( const real *Var1D, real& Cond1D );
+void Prepare_for_Spectral_Criterion_Local( const real *Var1D, real *Cond3D );
 #endif
 
 static bool Flag_IterateCells( const int Mode, const int lv, const int PID, const real dv,
@@ -14,8 +15,9 @@ static bool Flag_IterateCells( const int Mode, const int lv, const int PID, cons
                                const real *Lohner_Var, const real *Lohner_Ave, const real *Lohner_Slope, const int Lohner_NVar,
                                const real ParCount[][PS1][PS1], const real ParDens[][PS1][PS1],
                                const real *Interf_Var, const real Spectral_Cond,
+                               const real *Spectral_Cond3D, const int Spectral_i0, const int Spectral_j0,
+                               const int Spectral_k0, const real Spectral_Thr, const bool Spectral_UseSon,
                                const int SibID_Array[][3][3], const int FlagBuf, const real JeansCoeff_Factor );
-
 
 
 
@@ -55,7 +57,8 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
    const int SibID_Array[3][3][3]       = {  { {18, 10, 19}, {14,   4, 16}, {20, 11, 21} },
                                              { { 6,  2,  7}, { 0, 999,  1}, { 8,  3,  9} },
                                              { {22, 12, 23}, {15,   5, 17}, {24, 13, 25} }  };    // sibling indices
-   const int  FlagBuf                   = ( lv == MAX_LEVEL-1 ) ? FLAG_BUFFER_SIZE_MAXM1_LV :
+   const int  FlagBuf                   = ( amr->use_wave_flag[lv]  &&  FLAG_BUFFER_SIZE_WAVE >= 0 ) ? FLAG_BUFFER_SIZE_WAVE :
+                                          ( lv == MAX_LEVEL-1 ) ? FLAG_BUFFER_SIZE_MAXM1_LV :
                                           ( lv == MAX_LEVEL-2 ) ? FLAG_BUFFER_SIZE_MAXM2_LV :
                                                                   FLAG_BUFFER_SIZE;
    const real dv                        = CUBE( amr->dh[lv] );
@@ -222,6 +225,8 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
       real *Lohner_Slope                 = NULL;   // array storing the slopes of Lohner_Var for Lohner
       real *Interf_Var                   = NULL;   // array storing the density and phase for the interference criterion
       real *Spectral_Var                 = NULL;   // array storing a patch group of real and imaginary parts for the spectral criterion
+      real *Spectral_Var_Son             = NULL;   // array storing a patch group of son data for the son-derefinement check
+      real *Spectral_Cond3D              = NULL;   // array storing the per-cell spectral condition (CUBE(PS2))
       real  Spectral_Cond                = 0.0;    // variable storing the magnitude of the largest coefficient for the spectral criterion
       real *Grackle_TCool                = NULL;   // array storing a patch group of grackle cooling time
 
@@ -260,6 +265,10 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 #     if ( MODEL == ELBDM )
       if ( Spectral_NVar > 0 )
          Spectral_Var = new real [ Spectral_NVar*CUBE(Spectral_NCell) ];   // prepare one patch group
+      if ( Spectral_NVar > 0  &&  OPT__FLAG_SPECTRAL_LOCAL )
+         Spectral_Cond3D = new real [ CUBE(PS2) ];                        // per-cell spectral condition
+      if ( Spectral_NVar > 0  &&  OPT__FLAG_SPECTRAL_LOCAL )
+         Spectral_Var_Son = new real [ Spectral_NVar*CUBE(Spectral_NCell) ]; // one son patch group
 #     endif
 
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -302,7 +311,16 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
                                MinDens, MinPres, MinTemp, MinEntr, DE_Consistency_No );
 
 //          evaluate the spectral refinement criterion
-            Prepare_for_Spectral_Criterion( Spectral_Var, Spectral_Cond );
+            if ( OPT__FLAG_SPECTRAL_LOCAL )
+            {
+               Prepare_for_Spectral_Criterion_Local( Spectral_Var, Spectral_Cond3D );
+
+//             keep the group-level maximum (it equals the scalar estimator)
+               Spectral_Cond = (real)0.0;
+               for (int t=0; t<CUBE(PS2); t++)   Spectral_Cond = MAX( Spectral_Cond, Spectral_Cond3D[t] );
+            }
+            else
+               Prepare_for_Spectral_Criterion( Spectral_Var, Spectral_Cond );
          }
 #        endif
 
@@ -333,6 +351,44 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 
 //          2. skip this patch if any refinement pre-check fails
             if (  ! Flag_Precheck( lv, PID, NoRefineBoundaryRegion )  )    continue;
+
+
+//          2-1. spectral criterion: per-patch origin and son-data keep/derefine decision
+            const int Spec_i0 = TABLE_02( LocalID, 'x', 0, PS1 );
+            const int Spec_j0 = TABLE_02( LocalID, 'y', 0, PS1 );
+            const int Spec_k0 = TABLE_02( LocalID, 'z', 0, PS1 );
+            real Spectral_Thr     = FlagTable_Spectral[lv][0];
+            real Spectral_Cond_Son = -1.0;
+            bool UseSon           = false;
+
+#           if ( MODEL == ELBDM )
+            const bool SonDerefOn = ( FlagTable_Spectral[lv][1] >= (real)0.0 );
+
+            if ( Spectral_Cond3D != NULL  &&  SonDerefOn  &&
+                 lv+1 < NLEVEL  &&  amr->patch[0][lv][PID]->son != -1  &&
+                 amr->use_wave_flag[lv]  &&  amr->use_wave_flag[lv+1] )
+            {
+               const int SonPID0 = amr->patch[0][lv][PID]->son;
+
+//             evaluate the spectral condition on the 8 son patches at the fine level
+//             --> one patch group corresponds to 8 son patches
+               Prepare_PatchData( lv+1, Time[lv+1], Spectral_Var_Son, NULL, Spectral_NGhost, 1, &SonPID0,
+                                  _REAL|_IMAG, _NONE, Spectral_IntScheme, INT_NONE, UNIT_PATCHGROUP, NSIDE_26,
+                                  IntPhase_No, OPT__BC_FLU, OPT__BC_POT, MinDens, MinPres, MinTemp, MinEntr, DE_Consistency_No );
+               Prepare_for_Spectral_Criterion( Spectral_Var_Son, Spectral_Cond_Son );
+
+//             the son decision is made for the whole patch (patches are allocated/deleted in groups of 8)
+//             --> flag the patch directly below instead of going through the cell-based flag buffer, since
+//                 a constant 8^3 fill would otherwise flag all 26 siblings for any non-zero buffer
+               Spectral_Thr = FlagTable_Spectral[lv][1];
+               UseSon       = true;
+            } // if son-data derefinement applies
+#           endif // MODEL == ELBDM
+
+
+//          son-data keep decision is patch-based: flag only this patch (no sibling buffer)
+            if ( UseSon  &&  Spectral_Cond_Son > Spectral_Thr )
+               amr->patch[0][lv][PID]->flag = true;
 
 
             Fluid = amr->patch[ amr->FluSg[lv] ][lv][PID]->fluid;
@@ -607,6 +663,7 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
                NextPatch = Flag_IterateCells( 1, lv, PID, dv, Fluid, Pot, MagCC, Vel, Pres, Lrtz, LCool, Cs2,
                                               Lohner_Var+LocalID*Lohner_Stride, Lohner_Ave, Lohner_Slope, Lohner_NVar,
                                               ParCount, ParDens, Interf_Var+LocalID*Interf_Stride, Spectral_Cond,
+                                              NULL, 0, 0, 0, Spectral_Thr, false,
                                               SibID_Array, FlagBuf, JeansCoeff_Factor );
 #           endif
 
@@ -705,6 +762,7 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
                NextPatch = Flag_IterateCells( 2, lv, PID, dv, Fluid, Pot, MagCC, Vel, Pres, Lrtz, LCool, Cs2,
                                               Lohner_Var+LocalID*Lohner_Stride, Lohner_Ave, Lohner_Slope, Lohner_NVar,
                                               ParCount, ParDens, Interf_Var+LocalID*Interf_Stride, Spectral_Cond,
+                                              Spectral_Cond3D, Spec_i0, Spec_j0, Spec_k0, Spectral_Thr, UseSon,
                                               SibID_Array, FlagBuf, JeansCoeff_Factor );
 
 
@@ -755,6 +813,8 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
       delete [] Lohner_Slope;
       delete [] Interf_Var;
       delete [] Spectral_Var;
+      delete [] Spectral_Var_Son;
+      delete [] Spectral_Cond3D;
       delete [] Grackle_TCool;
 
    } // OpenMP parallel region
@@ -1113,6 +1173,8 @@ bool Flag_IterateCells( const int Mode, const int lv, const int PID, const real 
                         const real *Lohner_Var, const real *Lohner_Ave, const real *Lohner_Slope, const int Lohner_NVar,
                         const real ParCount[][PS1][PS1], const real ParDens[][PS1][PS1],
                         const real *Interf_Var, const real Spectral_Cond,
+                        const real *Spectral_Cond3D, const int Spectral_i0, const int Spectral_j0,
+                        const int Spectral_k0, const real Spectral_Thr, const bool Spectral_UseSon,
                         const int SibID_Array[][3][3], const int FlagBuf, const real JeansCoeff_Factor )
 {
 
@@ -1163,7 +1225,8 @@ bool Flag_IterateCells( const int Mode, const int lv, const int PID, const real 
       {
          Flag = Flag_Check( lv, PID, i, j, k, dv, Fluid, Pot, MagCC, Vel, Pres, Lrtz, LCool,
                             Lohner_Var, Lohner_Ave, Lohner_Slope, Lohner_NVar,
-                            ParCount, ParDens, JeansCoeff, Spectral_Cond );
+                            ParCount, ParDens, JeansCoeff, Spectral_Cond,
+                            Spectral_Cond3D, Spectral_i0, Spectral_j0, Spectral_k0, Spectral_Thr, Spectral_UseSon );
       }
 
 

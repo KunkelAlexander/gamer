@@ -56,7 +56,9 @@ bool Flag_Check( const int lv, const int PID, const int i, const int j, const in
                  const real LCool[][PS1][PS1],
                  const real *Lohner_Var, const real *Lohner_Ave, const real *Lohner_Slope, const int Lohner_NVar,
                  const real ParCount[][PS1][PS1], const real ParDens[][PS1][PS1], const real JeansCoeff,
-                 const real Spectral_Cond )
+                 const real Spectral_Cond, const real *Spectral_Cond3D,
+                 const int Spectral_i0, const int Spectral_j0, const int Spectral_k0, const real Spectral_Thr,
+                 const bool Spectral_UseSon )
 {
 
    bool Flag = false;
@@ -246,9 +248,17 @@ bool Flag_Check( const int lv, const int PID, const int i, const int j, const in
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    if ( amr->use_wave_flag[lv] ) {
 #  endif
-   if ( OPT__FLAG_SPECTRAL )
+   if ( OPT__FLAG_SPECTRAL  &&  !Spectral_UseSon )
    {
-      Flag |= ( Spectral_Cond > FlagTable_Spectral[lv][0] );
+      if ( Spectral_Cond3D != NULL )
+      {
+//       per-cell (per-row local) condition within this patch's sub-block of the patch group
+         const int idx = IDX321( Spectral_i0 + i, Spectral_j0 + j, Spectral_k0 + k, PS2, PS2 );
+         Flag |= ( Spectral_Cond3D[idx] > Spectral_Thr );
+      }
+      else
+         Flag |= ( Spectral_Cond > FlagTable_Spectral[lv][0] );
+
       if ( Flag )    return Flag;
    }
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )

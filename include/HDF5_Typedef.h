@@ -519,6 +519,7 @@ struct InputPara_t
    int    RegridCount;
    int    RefineNLevel;
    int    FlagBufferSize;
+   int    FlagBufferSizeWave;
    int    FlagBufferSizeMaxM1Lv;
    int    FlagBufferSizeMaxM2Lv;
    int    MaxLevel;
@@ -553,6 +554,7 @@ struct InputPara_t
    int    Opt__Flag_EngyDensity;
    int    Opt__Flag_Spectral;
    int    Opt__Flag_Spectral_N;
+   int    Opt__Flag_Spectral_Local;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    int    Opt__Flag_Interference;
 #  endif
