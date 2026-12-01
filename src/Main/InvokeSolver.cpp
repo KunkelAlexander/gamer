@@ -7,6 +7,8 @@ static void Solver( const Solver_t TSolver, const int lv, const double TimeNew, 
 static void Closing_Step( const Solver_t TSolver, const int lv, const int SaveSg_Flu, const int SaveSg_Mag, const int SaveSg_Pot,
                           const int NPG, const int *PID0_List, const int ArrayID, const double dt );
 
+static const int *Abl_PID0_Cur = NULL;   // ABL: patch list of the current solver batch
+
 extern Timer_t *Timer_Pre         [NLEVEL][NSOLVER];
 extern Timer_t *Timer_Sol         [NLEVEL][NSOLVER];
 extern Timer_t *Timer_Clo         [NLEVEL][NSOLVER];
@@ -217,6 +219,7 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
 
 
 //-------------------------------------------------------------------------------------------------------------
+   Abl_PID0_Cur = PID0_List;
    TIMING_SYNC(   Solver( TSolver, lv, TimeNew, TimeOld, NPG[ArrayID], ArrayID, dt, Poi_Coeff ),
                   Timer_Sol[lv][TSolver]  );
 //-------------------------------------------------------------------------------------------------------------
@@ -248,6 +251,7 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
 
 
 //-------------------------------------------------------------------------------------------------------------
+      Abl_PID0_Cur = PID0_List+Disp;
       TIMING_SYNC(   Solver( TSolver, lv, TimeNew, TimeOld, NPG[ArrayID], ArrayID, dt, Poi_Coeff ),
                      Timer_Sol[lv][TSolver]  );
 //-------------------------------------------------------------------------------------------------------------
@@ -350,10 +354,12 @@ void Preparation_Step( const Solver_t TSolver, const int lv, const double TimeNe
          if ( OPT__SELF_GRAVITY )
          TIMING_SYNC(   Poi_Prepare_Rho( lv, TimeNew, h_Rho_Array_P[ArrayID], NPG, PID0_List ),
                         Timer_Poi_PreRho[lv]   );
+         if ( ABL_ORACLE_RHO & 2 )   Abl_OracleRhoArray( lv, TimeNew, h_Rho_Array_P[ArrayID], NPG, PID0_List );
 
          if ( OPT__SELF_GRAVITY )
          TIMING_SYNC(   Poi_Prepare_Pot( lv, TimeNew, h_Pot_Array_P_In[ArrayID], NPG, PID0_List ),
                         Timer_Poi_PrePot_C[lv]   );
+         if ( ABL_POTMASK & 2 )   Abl_OraclePotCoarseIn( lv, TimeNew, h_Pot_Array_P_In[ArrayID], NPG, PID0_List );
 
 //       use the same timer "Timer_Poi_PreRho" as Poi_Prepare_Rho()
          if ( OPT__EXT_POT )
@@ -387,10 +393,12 @@ void Preparation_Step( const Solver_t TSolver, const int lv, const double TimeNe
          if ( OPT__SELF_GRAVITY )
          TIMING_SYNC(   Poi_Prepare_Rho( lv, TimeNew, h_Rho_Array_P[ArrayID], NPG, PID0_List ),
                         Timer_Poi_PreRho[lv]   );
+         if ( ABL_ORACLE_RHO & 2 )   Abl_OracleRhoArray( lv, TimeNew, h_Rho_Array_P[ArrayID], NPG, PID0_List );
 
          if ( OPT__SELF_GRAVITY )
          TIMING_SYNC(   Poi_Prepare_Pot( lv, TimeNew, h_Pot_Array_P_In[ArrayID], NPG, PID0_List ),
                         Timer_Poi_PrePot_C[lv]   );
+         if ( ABL_POTMASK & 2 )   Abl_OraclePotCoarseIn( lv, TimeNew, h_Pot_Array_P_In[ArrayID], NPG, PID0_List );
 
          TIMING_SYNC(   Gra_Prepare_Flu( lv, h_Flu_Array_G[ArrayID], h_DE_Array_G[ArrayID], h_Emag_Array_G[ArrayID],
                                          NPG, PID0_List ),
@@ -471,6 +479,7 @@ void Solver( const Solver_t TSolver, const int lv, const double TimeNew, const d
              const int NPG, const int ArrayID, const double dt, const double Poi_Coeff )
 {
 
+   Abl_SOR_Lv = lv;  Abl_SOR_Time = TimeNew;  Abl_SOR_PID0 = Abl_PID0_Cur;
    const double dh = amr->dh[lv];
 
 #  ifdef GRAVITY
@@ -643,6 +652,7 @@ void Solver( const Solver_t TSolver, const int lv, const double TimeNew, const d
                                           OPT__SELF_GRAVITY, OPT__EXT_POT, OPT__EXT_ACC,
                                           TimeNew, TimeOld, NULL_REAL, UseWaveFlag );
 #        endif
+         if ( ABL_POTFINE(lv)  &&  lv > 0 )   Abl_OraclePotArray( lv, TimeNew, h_Pot_Array_P_Out[ArrayID], NPG, Abl_PID0_Cur );
       break;
 
 
@@ -690,6 +700,31 @@ void Solver( const Solver_t TSolver, const int lv, const double TimeNew, const d
                                           TimeNew, TimeOld, MIN_EINT,
                                           GPU_NSTREAM, UseWaveFlag );
 #        else
+         if ( ABL_POTFINE(lv) )
+         {
+         CPU_PoissonGravitySolver       ( h_Rho_Array_P[ArrayID], h_Pot_Array_P_In[ArrayID],
+                                          h_Pot_Array_P_Out[ArrayID], h_Flu_Array_G[ArrayID], h_Corner_Array_PGT[ArrayID],
+                                          h_Pot_Array_USG_G[ArrayID], h_Flu_Array_USG_G[ArrayID], h_DE_Array_G[ArrayID],
+                                          h_Emag_Array_G[ArrayID],
+                                          NPG, dt, dh, SOR_MIN_ITER, SOR_MAX_ITER,
+                                          SOR_OMEGA, MG_MAX_ITER, MG_NPRE_SMOOTH, MG_NPOST_SMOOTH,
+                                          MG_TOLERATED_ERROR, Poi_Coeff, OPT__POT_INT_SCHEME,
+                                          OPT__GRA_P5_GRADIENT, ELBDM_ETA, ELBDM_LAMBDA, POISSON_ON, GRAVITY_OFF,
+                                          OPT__SELF_GRAVITY, OPT__EXT_POT, OPT__EXT_ACC,
+                                          TimeNew, TimeOld, MIN_EINT, UseWaveFlag );
+            Abl_OraclePotArray( lv, TimeNew, h_Pot_Array_P_Out[ArrayID], NPG, Abl_PID0_Cur );
+            CPU_PoissonGravitySolver    ( NULL, NULL,
+                                          h_Pot_Array_P_Out[ArrayID], h_Flu_Array_G[ArrayID], h_Corner_Array_PGT[ArrayID],
+                                          h_Pot_Array_USG_G[ArrayID], h_Flu_Array_USG_G[ArrayID], h_DE_Array_G[ArrayID],
+                                          h_Emag_Array_G[ArrayID],
+                                          NPG, dt, dh, NULL_INT, NULL_INT,
+                                          NULL_REAL, NULL_INT, NULL_INT, NULL_INT,
+                                          NULL_REAL, NULL_REAL, (IntScheme_t)NULL_INT,
+                                          OPT__GRA_P5_GRADIENT, ELBDM_ETA, ELBDM_LAMBDA, POISSON_OFF, GRAVITY_ON,
+                                          OPT__SELF_GRAVITY, OPT__EXT_POT, OPT__EXT_ACC,
+                                          TimeNew, TimeOld, MIN_EINT, UseWaveFlag );
+         }
+         else
          CPU_PoissonGravitySolver       ( h_Rho_Array_P[ArrayID], h_Pot_Array_P_In[ArrayID],
                                           h_Pot_Array_P_Out[ArrayID], h_Flu_Array_G[ArrayID], h_Corner_Array_PGT[ArrayID],
                                           h_Pot_Array_USG_G[ArrayID], h_Flu_Array_USG_G[ArrayID], h_DE_Array_G[ArrayID],

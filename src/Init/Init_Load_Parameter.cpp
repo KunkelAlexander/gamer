@@ -504,6 +504,14 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__ELBDM_KDK",             &OPT__ELBDM_KDK,                  false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__INT_KICK_REMOVAL",      &OPT__INT_KICK_REMOVAL,           false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "ELBDM_POT_OFFSET",           &ELBDM_POT_OFFSET,                0.0,             NoMin_double,  NoMax_double   );
+   ReadPara->Add( "ABL_DT_BASE",                &ABL_DT_BASE,                     0.0,             NoMin_double,  NoMax_double   );
+   ReadPara->Add( "ABL_DT_RATIO",               &ABL_DT_RATIO,                    4.0,             1.0,           NoMax_double   );
+   ReadPara->Add( "ABL_ORACLE_POT",             &ABL_ORACLE_POT,                  0,               0,             1              );
+   ReadPara->Add( "ABL_ORACLE_GHOST",           &ABL_ORACLE_GHOST,                0,               0,             1              );
+   ReadPara->Add( "ABL_ORACLE_RESTRICT",        &ABL_ORACLE_RESTRICT,             0,               0,             1              );
+   ReadPara->Add( "ABL_POT_PARTS",              &ABL_POT_PARTS,                   0,               0,             63             );
+   ReadPara->Add( "ABL_ORACLE_RHO",             &ABL_ORACLE_RHO,                  0,               0,             3              );
+   ReadPara->Add( "ABL_DT_TABLE",               &ABL_DT_TABLE,                    0.0,             0.0,           NoMax_double   );
 #  endif
 // do not check OPT__FLU_INT_SCHEME and OPT__REF_FLU_INT_SCHEME since they may be reset by Init_ResetParameter()
    ReadPara->Add( "OPT__FLU_INT_SCHEME",        &OPT__FLU_INT_SCHEME,             INT_DEFAULT,     NoMin_int,     NoMax_int      );

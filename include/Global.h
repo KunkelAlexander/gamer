@@ -151,6 +151,11 @@ extern bool             OPT__OUTPUT_ENTHALPY;
 
 #elif ( MODEL == ELBDM )
 extern double           DT__PHASE, FlagTable_EngyDensity[NLEVEL-1][2], ELBDM_POT_OFFSET;
+extern double           ABL_DT_BASE, ABL_DT_RATIO, ABL_DT_TABLE;
+extern int              ABL_ORACLE_POT, ABL_ORACLE_GHOST, ABL_ORACLE_RESTRICT, ABL_POT_PARTS, ABL_ORACLE_RHO;
+#define ABL_POTMASK  ( ABL_ORACLE_POT ? 15 : ABL_POT_PARTS )
+extern int Abl_SOR_Lv; extern double Abl_SOR_Time; extern const int *Abl_SOR_PID0;
+#define ABL_POTFINE(lv)  ( (ABL_POTMASK & 4) || ( (ABL_POTMASK & 16) && (lv) < MAX_LEVEL ) )
 extern int              OPT__FLAG_SPECTRAL_MODE;
 extern bool             OPT__FLAG_ENGY_DENSITY, OPT__INT_PHASE, OPT__RES_PHASE, OPT__INT_KICK_REMOVAL, OPT__ELBDM_KDK, ELBDM_TAYLOR3_AUTO;
 extern bool             OPT__OUTPUT_ELBDM_VEL, OPT__OUTPUT_ELBDM_Q_POT, OPT__OUTPUT_ELBDM_Q_STRESS;

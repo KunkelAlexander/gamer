@@ -361,6 +361,9 @@ void Init_ByFile()
       Flu_FixUp_Restrict( lv, amr->FluSg[lv+1], amr->FluSg[lv], amr->MagSg[lv+1], amr->MagSg[lv], NULL_INT, NULL_INT,
                           ResVar, _MAG );
 
+//    ABL: replace the restricted coarse data by the reference
+      if ( ABL_ORACLE_RESTRICT )    Abl_OracleRestrict( lv, amr->FluSg[lv], Time[lv] );
+
 #     ifdef LOAD_BALANCE
       Buf_GetBufferData( lv, amr->FluSg[lv], amr->MagSg[lv], NULL_INT, DATA_RESTRICT, ResVar, _MAG, NULL_INT,    USELB_YES );
 

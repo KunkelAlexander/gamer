@@ -140,6 +140,8 @@ bool                 OPT__OUTPUT_ENTHALPY;
 
 #elif ( MODEL == ELBDM )
 double               DT__PHASE, FlagTable_EngyDensity[NLEVEL-1][2], ELBDM_POT_OFFSET;
+double               ABL_DT_BASE = 0.0, ABL_DT_RATIO = 4.0, ABL_DT_TABLE = 0.0;
+int                  ABL_ORACLE_POT = 0, ABL_ORACLE_GHOST = 0, ABL_ORACLE_RESTRICT = 0, ABL_POT_PARTS = 0, ABL_ORACLE_RHO = 0;
 bool                 OPT__FLAG_ENGY_DENSITY, OPT__INT_PHASE, OPT__RES_PHASE, OPT__INT_KICK_REMOVAL, OPT__ELBDM_KDK;
 bool                 OPT__OUTPUT_ELBDM_VEL, OPT__OUTPUT_ELBDM_Q_POT, OPT__OUTPUT_ELBDM_Q_STRESS;
 bool                 ELBDM_TAYLOR3_AUTO;

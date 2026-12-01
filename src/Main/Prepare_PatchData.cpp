@@ -1672,6 +1672,11 @@ void Prepare_PatchData( const int lv, const double PrepTime, real *OutputCC, rea
                   IntData_CC_Ptr += FSize[0]*FSize[1]*FSize[2];
                }
 
+//             ABL: replace the coarse-interpolated ghost cells by the reference (wave levels, Re/Im preparation only)
+               if ( ABL_ORACLE_GHOST  ||  (ABL_POTMASK & 8) )
+                  Abl_OracleGhost( lv, PID0, Data1PG_CC, NVarCC_Flu, TVarCCIdxList_Flu, NVarCC_Tot, PrepPot,
+                                   PGSize1D_CC, GhostSize, disp1, loop, PrepTime );
+
 
 //             (b2-5) copy face-centered data from IntData_FC[] to Data1PG_FC[]
 //             --> must get rid of NUseless-cell-wide useless data returned by InterpolateGhostZone()

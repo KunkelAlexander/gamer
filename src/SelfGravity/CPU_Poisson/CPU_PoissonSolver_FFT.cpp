@@ -284,6 +284,9 @@ void CPU_PoissonSolver_FFT( const real Poi_Coeff, const int SaveSg, const double
    Patch2Slab( RhoK, SendBuf, RecvBuf, SendBuf_SIdx, RecvBuf_SIdx, List_PID, List_k, List_NSend, List_NRecv, List_z_start,
                local_nz, FFT_Size, NRecvSlice, PrepTime, _TOTAL_DENS, InPlacePad, ForPoisson, OPT__GRAVITY_EXTRA_MASS );
 
+// ABL: replace the base-level density by the reference |psi|^2 (serial periodic only)
+   if ( ABL_ORACLE_RHO & 1 )  Abl_OracleRhoSlab( RhoK, PrepTime );
+
 
 // evaluate potential by FFT
    if      ( OPT__BC_POT == BC_POT_PERIODIC )

@@ -28,6 +28,18 @@ void Aux_GetCPUInfo( const char *FileName );
 void Aux_GetMemInfo();
 void Aux_Message( FILE *Type, const char *Format, ... );
 void Aux_TakeNote();
+double Abl_PrescribedDt( const int lv );
+void Abl_OracleGhost( const int lv, const int PID0, real *Data1PG, const int NVarFlu, const int *VarIdx,
+                      const int NVarTot, const bool PrepPot, const int PGSize1D, const int GhostSize, const int disp1[3], const int loop[3], const double t );
+void Abl_OracleRestrict( const int lv, const int Sg, const double t );
+#ifdef GRAVITY
+void Abl_OraclePotArray( const int lv, const double t, real (*Pot)[GRA_NXT][GRA_NXT][GRA_NXT], const int NPG, const int *PID0_List );
+void Abl_OraclePotPatches( const int lv, const int Sg, const double t );
+void Abl_OracleRhoSlab( real *RhoK, const double t );
+void Abl_OracleRhoArray( const int lv, const double t, real (*Rho)[RHO_NXT][RHO_NXT][RHO_NXT], const int NPG, const int *PID0_List );
+void Abl_OracleSORBoundary( const int P, real *PotInt );
+void Abl_OraclePotCoarseIn( const int lv, const double t, real (*PotIn)[POT_NXT][POT_NXT][POT_NXT], const int NPG, const int *PID0_List );
+#endif
 void Aux_CreateTimer();
 void Aux_DeleteTimer();
 void Aux_ResetTimer();

@@ -209,6 +209,9 @@ void CPU_PoissonSolver_SOR( const real Rho_Array    [][RHO_NXT][RHO_NXT][RHO_NXT
 
          } // switch ( IntScheme )
 
+//       ABL: replace the interpolated fine boundary (and initial guess) by the reference potential
+         if ( ABL_POTMASK & 32 )   Abl_OracleSORBoundary( P, &Pot_Array_Int[0][0][0] );
+
 
 
 //       b. use the SOR scheme to evaluate potential (store in the Pot_Array_Int array)

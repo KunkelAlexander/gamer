@@ -1581,6 +1581,10 @@ void Aux_TakeNote()
       fprintf( Note, "OPT__RES_PHASE                 % d\n",      OPT__RES_PHASE                );
       fprintf( Note, "OPT__INT_KICK_REMOVAL          % d\n",      OPT__INT_KICK_REMOVAL         );
       fprintf( Note, "ELBDM_POT_OFFSET               % 21.14e\n", ELBDM_POT_OFFSET              );
+      fprintf( Note, "ABL_DT_BASE                    % 21.14e\n", ABL_DT_BASE                   );
+      fprintf( Note, "ABL_DT_RATIO                   % 21.14e\n", ABL_DT_RATIO                  );
+      fprintf( Note, "ABL_ORACLE_POT/GHOST/RESTRICT  %d %d %d\n", ABL_ORACLE_POT, ABL_ORACLE_GHOST, ABL_ORACLE_RESTRICT );
+      fprintf( Note, "ABL_POT_PARTS                  %d\n", ABL_POT_PARTS );
       fprintf( Note, "OPT__ELBDM_KDK                % d\n",      OPT__ELBDM_KDK                );
 #     endif
       fprintf( Note, "OPT__FLU_INT_SCHEME             %s\n",      ( OPT__FLU_INT_SCHEME == INT_MINMOD3D ) ? "MINMOD3D" :

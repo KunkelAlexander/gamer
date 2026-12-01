@@ -781,6 +781,9 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
                                                NULL_INT, NULL_INT, FixUpVar_Restrict, _MAG ),
                            Timer_FixUp[lv],   TIMER_ON   );
 
+//          ABL: replace the restricted coarse data by the reference
+            if ( ABL_ORACLE_RESTRICT )    Abl_OracleRestrict( lv, amr->FluSg[lv], Time[lv] );
+
 #           ifdef LOAD_BALANCE
             TIMING_FUNC(   LB_GetBufferData( lv, amr->FluSg[lv], amr->MagSg[lv], NULL_INT, DATA_RESTRICT,
                                              FixUpVar_Restrict, _MAG, NULL_INT ),

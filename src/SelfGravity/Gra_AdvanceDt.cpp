@@ -141,6 +141,9 @@ void Gra_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, co
                                                     TimeNew, OPT__SELF_GRAVITY, SaveSg_Pot ),
                         Timer_Gra_Advance[lv],   Timing   );
 
+//       ABL: replace the base-level potential by the reference
+         if ( ABL_POTMASK & 1 )  Abl_OraclePotPatches( lv, SaveSg_Pot, TimeNew );
+
          amr->PotSg    [lv]             = SaveSg_Pot;
          amr->PotSgTime[lv][SaveSg_Pot] = TimeNew;
 

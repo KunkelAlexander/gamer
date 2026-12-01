@@ -106,7 +106,7 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
    sprintf( dTime_Name[NdTime++], "%s", "Hydro_Acc" );
 
 #  elif ( MODEL == ELBDM )
-   dTime[NdTime] = dTime_dt * ELBDM_GetTimeStep_Gravity( lv  );
+   dTime[NdTime] = ( OPT__SELF_GRAVITY || OPT__EXT_POT ) ? dTime_dt * ELBDM_GetTimeStep_Gravity( lv  ) : HUGE_NUMBER;
    sprintf( dTime_Name[NdTime++], "%s", "ELBDM_Pot" );
 
 #  else
@@ -268,6 +268,26 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
    double dTime_min = HUGE_NUMBER;
 
    for (int t=0; t<NdTime; t++)  dTime_min = fmin( dTime_min, dTime[t] );
+
+// ABL: prescribed dt (diagnostic). Report when the prescribed dt exceeds what the criteria would allow.
+   if ( ABL_DT_BASE > 0.0 )
+   {
+      double dTime_crit = HUGE_NUMBER;   // physical criteria only (exclude end time / dump time)
+      for (int t=0; t<NdTime; t++)
+         if ( strcmp( dTime_Name[t], "End_Time" ) != 0  &&  strcmp( dTime_Name[t], "Data_Dump" ) != 0 )
+            dTime_crit = fmin( dTime_crit, dTime[t] );
+      double dTime_abl = dTime_dt*Abl_PrescribedDt( lv );
+      dTime_abl = fmin( dTime_abl, END_T - Time[lv] );
+      if ( DumpByTime )   dTime_abl = fmin( dTime_abl, DumpTime - Time[lv] );
+      if ( lv > 0 )       dTime_abl = fmin( dTime_abl, dTime_SyncFaLv );
+      if ( MPI_Rank == 0 )
+         Aux_Message( stdout, "ABL_DT lv %d t %.17e dt %.17e dt_crit %.17e ratio %.4f\n",
+                      lv, Time[lv], dTime_abl, dTime_crit, dTime_dt*Abl_PrescribedDt( lv )/dTime_crit );
+      dTime_AllLv[lv] = dTime_abl;
+      delete [] dTime_Name;
+      delete [] dTime;
+      return dTime_abl;
+   }
 
 
 // 2.2 record the physical time interval
