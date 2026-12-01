@@ -149,6 +149,16 @@ Run with `uv run --project pinn-tensorflow python <script>` from the harness dir
    **potential** interpolation (not available in GAMER: CQuad/Quad are hard-coded in the SOR kernel) could gain
    another 3–9×. Unresolved or moving structure needs a coupled multilevel Poisson solve.
 
+7. **All recommended settings together** (`tool/ablation/recommended.py`): KDK + `OPT__FLU_INT_SCHEME 8` +
+   `OPT__RESTRICT_ORDER 4` + `POT_FFT_SYMBOL 1` + `POT_STENCIL_ORDER 4` + `OPT__POT_INT_SCHEME 5` (`INT_PHASE 0`,
+   `INT_TIME 1`), against production DK on 16 one-step cases and 8 four-step strong-gravity cases:
+   - no or weak gravity: error 2.4–35× lower (ψ and density);
+   - strong gravity: density 2–11× lower; ψ mixed (smooth well up to 1.4× worse, mostly a level-wide phase offset,
+     0.45–0.68× once removed); the 4-step mass change is 4–100× smaller;
+   - exception: granule k12 with strong gravity over 4 steps, no gain (1.0–1.1×);
+   - still 10–100× above the one-step all-exact floor; the rest is mostly the cascaded potential (needs new code);
+   - spectral boundary 2 is equal to 4 at k4 and loses about half the gain at k12.
+
 ## 9. Next steps
 
 10-step suite and a short halo restart with KDK + spectral ghosts + `OPT__RESTRICT_ORDER 4` + the three potential options
