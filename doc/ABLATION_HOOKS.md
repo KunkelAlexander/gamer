@@ -46,7 +46,9 @@ Run with `OMP_NUM_THREADS=1`. More threads is about 25× slower on the Mac, and 
 Existing (not new) parameters that matter for this work: `POT_FFT_SYMBOL` (0 = second-order discrete symbol, the
 **default**; 1 = exact −k²), `POT_STENCIL_ORDER` (2/4, fourth-order SOR by deferred correction),
 `OPT__POT_INT_SCHEME` (4 CQuad / 5 Quad only, hard-coded in the SOR kernel), `SPEC_INT_GHOST_BOUNDARY` (spectral
-ghost interpolation, default 4, max 4 because 6 gives Flu_ParaBuf > PATCH_SIZE), `OPT__CORR_AFTER_ALL_SYNC`.
+ghost interpolation, default 4, max 4 because 6 gives Flu_ParaBuf > PATCH_SIZE), `OPT__CORR_AFTER_ALL_SYNC`,
+`OPT__RESTRICT_ORDER` (2 = averaging, the default; 4 = fourth-order point-value restriction of wave function and density,
+one-sided at patch-group edges, from commit `1a3b60d17`; 3 = wave function only, 5 = density only, diagnostics).
 
 ## 3. Oracle tables (`./abl_tables/` in the run directory)
 
@@ -93,7 +95,7 @@ Lookups abort with a clear error if a time is not on the table grid or a cell is
 
 Scripts: `quick.py` (oracle 2³ factorial × DK/KDK), `smart_sweep.py` (option groups chosen by Shapley share; in
 context vs isolated), `pot_split.py` (bits 1/2/4/8), `tcouple.py` (subcycling ratio × depth), `cascade_fix.py`
-(remedies, 1 and 4 steps), `sorbc.py` (bit 32), `specgb.py` (spectral ghost boundary), `analyze.py` (Shapley),
+(remedies, 1 and 4 steps), `sorbc.py` (bit 32), `specgb.py` (spectral ghost boundary), `resorder.py` (`OPT__RESTRICT_ORDER` alone and with spectral ghosts), `analyze.py` (Shapley),
 `collect.py` (report data), `plots.py` (IC/output slices), `gate1.py` (validation), `refconv.py` (reference convergence).
 Run with `uv run --project pinn-tensorflow python <script>` from the harness directory. Override paths with
 `GAMER_ABL_BIN` (binaries) and `GAMER_ABL_SPECTABLES` (spectral interpolation tables).
@@ -130,7 +132,14 @@ Run with `uv run --project pinn-tensorflow python <script>` from the harness dir
 3. **Ghost:** spectral is best (17–50× isolated at ≥ 8 PPW). `SPEC_INT_GHOST_BOUNDARY 2` is enough at ≥ 8 PPW on the
    coarse side; at about 5 PPW use 3–4 (2 gives only half the gain, 1 is worse than CQuar). Same footprint as Quar (2):
    spectral 2 beats Quar except for an irregular interference field at about 5 PPW. `INT_PHASE 1` never helps.
-4. **Restriction:** no GAMER option helps; the error is the cell-average vs point-value mismatch. New code is needed.
+4. **Restriction:** averaging 2³ fine cells gives a cell average, while GramFE (and FD) treat values as cell-centre point
+   values. `RES_PHASE` and the fix-up switches do not help, but **`OPT__RESTRICT_ORDER 4` does**: it cuts the restriction
+   error 17–100× at ≥ 8 PPW and 3–20× at about 5 PPW. Order 3 (density still averaged) gains only 1.2–1.6×. Alone, order 4
+   often slightly raises the in-context error, because CQuar ghost interpolation (itself averaging) was partly cancelling
+   the restriction error. **Spectral ghosts + order 4 together** give the largest gain found: total error 2.5–30× lower
+   without gravity and 2–3× with weak gravity (ψ and density). Spectral boundary 2 is as good as 4 at k4 and worse at k12;
+   quartic + order 4 is close at k4. With strong gravity the potential dominates, so these two alone do not help there.
+   One-step mass change is comparable to averaging (1e-7 to 4e-4); long runs are not checked.
 5. **Potential:** convergence (SOR iterations, MG) and density input are not the problem. With several levels the
    **cascaded coarse potential** dominates (70–90 % isolated at 2+ levels). Adaptive subcycling adds 1.4–3.4× (moving
    structure). The time interpolation itself is small at depth.
@@ -142,6 +151,7 @@ Run with `uv run --project pinn-tensorflow python <script>` from the harness dir
 
 ## 9. Next steps
 
-10-step suite with KDK + spectral ghosts (boundary 3) + the three potential options; point-value restriction;
+10-step suite and a short halo restart with KDK + spectral ghosts + `OPT__RESTRICT_ORDER 4` + the three potential options
+(the full combination is untested, including mass conservation over long runs);
 quartic or spectral potential interpolation in `Poi_Prepare_Pot` via the generic `Interpolate()`; hybrid
 (fluid L0) tranche with vortex-free ICs; FLOAT4 tranche; a run with a real refinement criterion and regridding.
