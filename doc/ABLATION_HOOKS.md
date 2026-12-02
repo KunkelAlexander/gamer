@@ -158,6 +158,12 @@ Run with `uv run --project pinn-tensorflow python <script>` from the harness dir
    - exception: granule k12 with strong gravity over 4 steps, no gain (1.0–1.1×);
    - still 10–100× above the one-step all-exact floor; the rest is mostly the cascaded potential (needs new code);
    - spectral boundary 2 is equal to 4 at k4 and loses about half the gain at k12.
+8. **Middle case k8** (OBLIQUE (6,4,2), 4.3/8.6/17 PPW on L0/L1/L2; `ABL_KS=8` for `quick.py` / `recommended.py`):
+   - no gravity: ghost and restriction share the error as at k4/k12; totals 2–4× above k4, about half of k12;
+   - strong gravity, KDK: the potential dominates again (63–80 %, k12: 37–60 %); exact potential alone gains 1.8× (granule) and 3× (packet), against 1.15× and 1.7× at k12;
+   - recommended set: 5.5–11.5× without or with weak gravity; 4 strong-gravity steps: packet 4.9× ψ, 9.9× density; granule 2.8× density,
+     1.6–2.1× dephased ψ, 50× smaller mass change, raw ψ 0.9–1.0×; spectral boundary 2 = 4;
+   - conclusion: with ~8 PPW on the coarse side of a border the coarse-level operators work; at ~5 PPW (k12) nothing helps much.
 
 ## 9. Next steps
 

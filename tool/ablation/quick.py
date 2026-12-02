@@ -19,8 +19,10 @@ def variants(G):
             out.append(dict(name=f"{'KDK' if kdk else 'DK'}_g{g}r{r}p{p}", binary="wave_mm_sor", par=par))
     return out
 
-def cases(nsteps):
-    return [P.make_case(kind, k, th, nsteps=nsteps) for kind in ("wave", "packet", "granule") for k in (4, 12) for th in (0.0, 0.1, 0.785)]
+KS = tuple(int(x) for x in os.environ.get("ABL_KS", "4,12").split(","))   # k = 8 added 2026-12-02: ~4 PPW on L0, ~8 on L1
+
+def cases(nsteps, ks=None):
+    return [P.make_case(kind, k, th, nsteps=nsteps) for kind in ("wave", "packet", "granule") for k in (ks or KS) for th in (0.0, 0.1, 0.785)]
 
 _H = {}
 def job(arg):

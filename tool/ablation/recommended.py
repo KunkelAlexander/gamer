@@ -40,7 +40,7 @@ if __name__ == "__main__":
         if c["kind"] == "wave" and c["theta"] > 0.5: continue
         if os.path.exists(os.path.join(OUT, c["name"], "rec_gb2", "errors.json")): continue
         run(c, os.path.join(OUT, c["name"]), floor=True)
-    for kind, k, th in (("granule", 4, 0.785), ("packet", 4, 0.785), ("packet", 12, 0.785), ("granule", 12, 0.785)):
+    for kind, k, th in [(kd, k, 0.785) for k in quick.KS for kd in ("granule", "packet")]:
         for nlev in (2, 3):
             c = P.make_case(kind, k, th, nsteps=4, nlev=nlev); c["nsub"] = 2
             run(c, os.path.join(OUT, c["name"]), floor=False)
