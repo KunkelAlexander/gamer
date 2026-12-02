@@ -185,6 +185,11 @@ Run with `uv run --project pinn-tensorflow python <script>` from the harness dir
 - B (KDK oracle factorial over 10 steps): at k8 the potential share grows from 23-56 % (step 1) to 63-95 % (step 10);
   exact potential alone cuts the step-10 error 9x (packet) and 3.6x (granule). At k12 ghost stays largest (63 %), exact
   potential alone 1.2x. Floor (all exact) 3e-5..1e-4 at step 10.
+- D (`ten.py D`, recommended set + ABL_POT_PARTS 0/3/32/35/31, ABL_DT_TABLE = dt0/16, 10 steps): exact SOR boundary
+  alone (32) recovers ~all of the potential error, so 4th-order SOR is adequate and everything enters via the boundary.
+  Split at step 10 (psi): granule k8 coarse exact 4.5x, then perfect interpolation +1.22x; packet k8 coarse 1.8x,
+  interpolation +2.64x (density 2.2x); granule k12 1.1x total. => quartic/spectral SOR boundary interpolation is a
+  modest gain for halo-like structure; a coupled multilevel solve (better coarse potential) is the larger lever.
 
 ## 9. Next steps
 

@@ -128,6 +128,25 @@ if __name__ == "__main__":
             vs = [v for v in quick.variants(c["G"]) if v["name"].startswith("KDK")]
             for v in vs: v["par"]["OPT__CORR_AFTER_ALL_SYNC"] = DEFAULT["OPT__CORR_AFTER_ALL_SYNC"]
             run_case(c, vs, tables=True, nproc=nproc)
+    elif part == "D":
+        # potential split over 10 steps on top of the recommended set: how much could a better (quartic/spectral) SOR
+        # boundary interpolation gain, compared with the cascaded coarse potential?
+        import tcouple as T
+        PARTS = {"p00": 0, "p03": 3, "p32": 32, "p35": 35, "p31": 31}
+        for kind, k, th in CASES_B:
+            c = case_of(kind, k, th)
+            if only and only not in c["name"]: continue
+            cdir = os.path.join(OUT, "D_" + c["name"]); t0 = time.time()
+            abl.NWORK = 4; T.prepare(c, cdir, psi_tables=False); abl.NWORK = 1
+            print(f"== {os.path.basename(cdir)} G={c['G']:.4g} tables {time.time()-t0:.0f}s", flush=True)
+            vs = [dict(name=f"rec_{n}", binary="wave_mm_sor",
+                       par=dict(DEFAULT, **REC, SPEC_INT_GHOST_BOUNDARY=4, ABL_DT_TABLE=c["dt0"] / 4**c["nlev"], ABL_POT_PARTS=p))
+                  for n, p in PARTS.items()]
+            with Pool(nproc) as pool:
+                for res in pool.imap_unordered(job, [(c, v, cdir) for v in vs]):
+                    print("   ", *res, flush=True)
+            shutil.rmtree(os.path.join(cdir, "abl_tables"), ignore_errors=True)
+            print(f"   done {time.time()-t0:.0f}s, disk free {shutil.disk_usage(OUT).free/1e9:.1f} GB", flush=True)
     elif part == "C":
         import numpy as np, scipy.fft as F
         def ref_final(case, Nref, nsub):
