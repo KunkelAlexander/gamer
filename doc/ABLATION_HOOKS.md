@@ -123,6 +123,12 @@ Run with `uv run --project pinn-tensorflow python <script>` from the harness dir
 - Fix G (`OPT__INT_KICK_REMOVAL`) is silently inactive with `OPT__INT_PHASE 1` or without self-gravity (see the
   accuracy-campaign notes).
 
+- **Multi-step oracle runs and `OPT__CORR_AFTER_ALL_SYNC`**: the after-sync correction restricts again before every
+  dump. Until commit after 30829f8ba it had no restriction-oracle hook, so the averaging restriction leaked back in at
+  every dump and the all-exact floor jumped 20-50x after step 1. Hook added in `Flu_CorrAfterAllSync.cpp`.
+- **Strong gravity over many steps**: the potential deepens while dt is prescribed; check the `ABL_DT ... ratio`
+  log lines (prescribed / GAMER criterion) and recalibrate G (see `ten.py calibrate`).
+
 ## 8. Main results (one to four base steps, pure wave scheme, FLOAT8, 32³ + 2–3 static levels)
 
 1. **Without gravity, coarse-fine coupling sets the error.** GramFE is at 2e-8 to 1e-6; ghost interpolation and
@@ -164,6 +170,21 @@ Run with `uv run --project pinn-tensorflow python <script>` from the harness dir
    - recommended set: 5.5–11.5× without or with weak gravity; 4 strong-gravity steps: packet 4.9× ψ, 9.9× density; granule 2.8× density,
      1.6–2.1× dephased ψ, 50× smaller mass change, raw ψ 0.9–1.0×; spectral boundary 2 = 4;
    - conclusion: with ~8 PPW on the coarse side of a border the coarse-level operators work; at ~5 PPW (k12) nothing helps much.
+
+### 10-step suite (2026-12-02, `tool/ablation/ten.py`, results in `toy_models/gamer_ablation/runs_ten_c0`)
+
+- Set-up: nlev 2, dumps every base step, `OPT__CORR_AFTER_ALL_SYNC 0` (production corrects only before rare dumps;
+  correcting every step changes results < 5 %, production DK up to 25 %). Gravity recalibrated per case (`G_cal.json`,
+  bisection in G) so that theta = eta max|Phi| dt0 peaks at 0.76-0.77 over the 10 steps: with the one-step G the granule
+  collapsed (peak density 9 -> 300) and dt ended 2.8x above GAMER's limit. Reference converged to 3e-11 after 10 steps.
+- A (recommended vs production, 10 cases x 6 variants): full recommended set better than production DK in every case
+  at step 10 (psi 0.08-0.87x, density 0.13-0.85x, mass change 0-0.36x), no instability; but gains shrink over time
+  (e.g. packet k8 no gravity 0.25x at step 4 -> 0.53x at step 10). Each half alone hurts some cases (no potential
+  options: granules 1.3-2.5x worse; no spectral/order-4: packets 1.4-1.7x worse). KDK alone is worse than DK in psi for
+  most strong-gravity cases (1.1-1.9x), better in mass (3-10x). Boundary 2 = 4 at k4/k8, worse at k12.
+- B (KDK oracle factorial over 10 steps): at k8 the potential share grows from 23-56 % (step 1) to 63-95 % (step 10);
+  exact potential alone cuts the step-10 error 9x (packet) and 3.6x (granule). At k12 ghost stays largest (63 %), exact
+  potential alone 1.2x. Floor (all exact) 3e-5..1e-4 at step 10.
 
 ## 9. Next steps
 
