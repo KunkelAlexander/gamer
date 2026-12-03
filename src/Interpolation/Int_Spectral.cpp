@@ -1,7 +1,9 @@
 #include "GAMER.h"
 #include <vector>
 #include <cstdlib>
+#ifdef SPEC_INT_USE_BLAS
 #include <gsl/gsl_cblas.h>
+#endif
 
 #ifdef SUPPORT_SPECTRAL_INT
 
@@ -61,6 +63,7 @@
 // Function    :  Gemm
 // Description :  Row-major C = A*op(B) with precision-matched CBLAS (float/double)
 //-------------------------------------------------------------------------------------------------------
+#ifdef SPEC_INT_USE_BLAS
 static inline void Gemm( const CBLAS_TRANSPOSE TransB, const int M, const int N, const int K,
                          const float* A, const int lda, const float* B, const int ldb, float* C, const int ldc )
 {  cblas_sgemm( CblasRowMajor, CblasNoTrans, TransB, M, N, K, 1.0f, A, lda, B, ldb, 0.0f, C, ldc );  }
@@ -68,6 +71,7 @@ static inline void Gemm( const CBLAS_TRANSPOSE TransB, const int M, const int N,
 static inline void Gemm( const CBLAS_TRANSPOSE TransB, const int M, const int N, const int K,
                          const double* A, const int lda, const double* B, const int ldb, double* C, const int ldc )
 {  cblas_dgemm( CblasRowMajor, CblasNoTrans, TransB, M, N, K, 1.0, A, lda, B, ldb, 0.0, C, ldc );  }
+#endif
 
 
 
@@ -98,6 +102,7 @@ static void Int_Spectral_Matmul( const real CData[], const int CSize[3], const i
 
    for (int v=0; v<NComp; v++)
    {
+#     ifdef SPEC_INT_USE_BLAS
 //    x pass: TX[k] (Cs1 x O0) = C[k] (Cs1 x Cs0, row stride CSize[0]) * A0^T
       for (int k=0; k<Cs2; k++)
       {
@@ -111,6 +116,55 @@ static void Int_Spectral_Matmul( const real CData[], const int CSize[3], const i
 
 //    z pass: TF (O2 x (O1*O0)) = A2 (O2 x Cs2) * TY (Cs2 x (O1*O0))
       Gemm( CblasNoTrans, O2, O1*O0, Cs2, A[2], Cs2, &TY[0], O1*O0, &TF[0], O1*O0 );
+
+#     else // plain loops: no BLAS call overhead or library-internal locking when many threads call this concurrently
+
+//    x pass: dot products along the contiguous x direction
+      for (int k=0; k<Cs2; k++)
+      for (int j=0; j<Cs1; j++)
+      {
+         const real* Src = CData + v*CDisp + (size_t)(CStart[2]-CGhost+k)*Cdz + (size_t)(CStart[1]-CGhost+j)*Cdy + (CStart[0]-CGhost);
+         real*       Dst = &TX[ ((size_t)k*Cs1 + j)*O0 ];
+
+         for (int o=0; o<O0; o++)
+         {
+            const real* Row = A[0] + (size_t)o*Cs0;
+            real        Sum = 0.0;
+            for (int i=0; i<Cs0; i++)   Sum += Row[i]*Src[i];
+            Dst[o] = Sum;
+         }
+      }
+
+//    y pass: axpy over whole x rows
+      for (int k=0; k<Cs2; k++)
+      for (int o=0; o<O1; o++)
+      {
+         real* Dst = &TY[ ((size_t)k*O1 + o)*O0 ];
+         for (int x=0; x<O0; x++)   Dst[x] = 0.0;
+
+         for (int j=0; j<Cs1; j++)
+         {
+            const real  a   = A[1][(size_t)o*Cs1 + j];
+            const real* Src = &TX[ ((size_t)k*Cs1 + j)*O0 ];
+            for (int x=0; x<O0; x++)   Dst[x] += a*Src[x];
+         }
+      }
+
+//    z pass: axpy over whole xy planes
+      const int W = O1*O0;
+      for (int o=0; o<O2; o++)
+      {
+         real* Dst = &TF[(size_t)o*W];
+         for (int x=0; x<W; x++)   Dst[x] = 0.0;
+
+         for (int k=0; k<Cs2; k++)
+         {
+            const real  a   = A[2][(size_t)o*Cs2 + k];
+            const real* Src = &TY[(size_t)k*W];
+            for (int x=0; x<W; x++)   Dst[x] += a*Src[x];
+         }
+      }
+#     endif // #ifdef SPEC_INT_USE_BLAS ... else
 
 //    write the result into the fine-grid array
       for (int z=0; z<O2; z++)
