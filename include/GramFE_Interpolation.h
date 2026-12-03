@@ -131,6 +131,7 @@ public:
     ~PrecomputedInterpolationContext();
     size_t GetWorkspaceSize() const;
     void   InterpolateReal( const real *input, real *output, char* workspace ) const;
+    const real* GetMatrix() const;   // row-major nInterpolated x nInput matrix (contiguous)
 
 private:
     pi_gsl::matrix* interpolationMatrix;
@@ -202,6 +203,7 @@ class InterpolationHandler {
 public:
     void   AddInterpolationContext( size_t nInput, size_t nGhostBoundary );
     size_t GetWorkspaceSize( size_t nInput, size_t nGhostBoundary ) const;
+    const real* GetPrecomputedMatrix( size_t nInput ) const;   // NULL if the context of this size is not a PrecomputedInterpolationContext
     void   InterpolateReal( real* input, real* output, size_t nInput, size_t nGhostBoundary, char* workspace,
                             const bool Monotonic, const real MonoCoeff, const bool OppSign0thOrder ) const;
 

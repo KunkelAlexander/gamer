@@ -1,4 +1,7 @@
 #include "GAMER.h"
+#include <vector>
+#include <cstdlib>
+#include <gsl/gsl_cblas.h>
 
 #ifdef SUPPORT_SPECTRAL_INT
 
@@ -55,6 +58,75 @@
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  Gemm
+// Description :  Row-major C = A*op(B) with precision-matched CBLAS (float/double)
+//-------------------------------------------------------------------------------------------------------
+static inline void Gemm( const CBLAS_TRANSPOSE TransB, const int M, const int N, const int K,
+                         const float* A, const int lda, const float* B, const int ldb, float* C, const int ldc )
+{  cblas_sgemm( CblasRowMajor, CblasNoTrans, TransB, M, N, K, 1.0f, A, lda, B, ldb, 0.0f, C, ldc );  }
+
+static inline void Gemm( const CBLAS_TRANSPOSE TransB, const int M, const int N, const int K,
+                         const double* A, const int lda, const double* B, const int ldb, double* C, const int ldc )
+{  cblas_dgemm( CblasRowMajor, CblasNoTrans, TransB, M, N, K, 1.0, A, lda, B, ldb, 0.0, C, ldc );  }
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  Int_Spectral_Matmul
+// Description :  Same result as the column-by-column path of Int_Spectral() for the precomputed (nInput <= 32) interpolation
+//                without phase unwrapping, but each separable pass is done as matrix-matrix products on the native data layout
+//                (no gather/scatter, one BLAS call per plane instead of one per column)
+//
+// Note        :  1. Like the column path it ignores FStart (output block starts at the origin of FData)
+//                2. A[3] are row-major (2*CRange[d]) x (CRange[d]+2*CGhost) matrices for x, y, z
+//-------------------------------------------------------------------------------------------------------
+static void Int_Spectral_Matmul( const real CData[], const int CSize[3], const int CStart[3], const int CRange[3],
+                                 real FData[], const int FSize[3], const int NComp, const int CGhost, const real* const A[3] )
+{
+
+   const int Cs0 = CRange[0] + 2*CGhost,  Cs1 = CRange[1] + 2*CGhost,  Cs2 = CRange[2] + 2*CGhost;
+   const int O0  = 2*CRange[0],           O1  = 2*CRange[1],           O2  = 2*CRange[2];
+
+   const size_t Cdy = CSize[0],  Cdz = (size_t)CSize[0]*CSize[1];
+   const size_t Fdy = FSize[0],  Fdz = (size_t)FSize[0]*FSize[1];
+   const size_t CDisp = Cdz*CSize[2],  FDisp = Fdz*FSize[2];
+
+   static thread_local std::vector<real> TX, TY, TF;
+   TX.resize( (size_t)Cs2*Cs1*O0 );
+   TY.resize( (size_t)Cs2*O1*O0  );
+   TF.resize( (size_t)O2*O1*O0   );
+
+   for (int v=0; v<NComp; v++)
+   {
+//    x pass: TX[k] (Cs1 x O0) = C[k] (Cs1 x Cs0, row stride CSize[0]) * A0^T
+      for (int k=0; k<Cs2; k++)
+      {
+         const real* Src = CData + v*CDisp + (size_t)(CStart[2]-CGhost+k)*Cdz + (size_t)(CStart[1]-CGhost)*Cdy + (CStart[0]-CGhost);
+         Gemm( CblasTrans, Cs1, O0, Cs0, Src, (int)Cdy, A[0], Cs0, &TX[(size_t)k*Cs1*O0], O0 );
+      }
+
+//    y pass: TY[k] (O1 x O0) = A1 (O1 x Cs1) * TX[k] (Cs1 x O0)
+      for (int k=0; k<Cs2; k++)
+         Gemm( CblasNoTrans, O1, O0, Cs1, A[1], Cs1, &TX[(size_t)k*Cs1*O0], O0, &TY[(size_t)k*O1*O0], O0 );
+
+//    z pass: TF (O2 x (O1*O0)) = A2 (O2 x Cs2) * TY (Cs2 x (O1*O0))
+      Gemm( CblasNoTrans, O2, O1*O0, Cs2, A[2], Cs2, &TY[0], O1*O0, &TF[0], O1*O0 );
+
+//    write the result into the fine-grid array
+      for (int z=0; z<O2; z++)
+      for (int y=0; y<O1; y++)
+      {
+         real*       Dst = FData + v*FDisp + (size_t)z*Fdz + (size_t)y*Fdy;
+         const real* Src = &TF[ ((size_t)z*O1 + y)*O0 ];
+         for (int x=0; x<O0; x++)   Dst[x] = Src[x];
+      }
+   } // for v
+
+} // FUNCTION : Int_Spectral_Matmul
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  Int_Spectral
 // Description :  Perform spatial interpolation based on the Gram-Fourier extension method
 //
@@ -96,6 +168,25 @@ void Int_Spectral( real CData[], const int CSize[3], const int CStart[3], const 
 // add interpolation contexts (make sure that everything is thread-safe in AddInterpolationContext)
    for (size_t dim=0; dim<3; ++dim) {
       Int_InterpolationHandler.AddInterpolationContext( CRange[dim] + 2*CGhost, CGhost );
+   }
+
+// matrix-matrix path for the precomputed interpolation without phase unwrapping (set GAMER_SPEC_INT_REF to force the column path)
+   static const bool UseColumnPath = ( getenv("GAMER_SPEC_INT_REF") != NULL );
+   if ( !UnwrapPhase  &&  !UseColumnPath )
+   {
+      const real* Matrix[3];
+      bool        AllPrecomputed = true;
+
+      for (int dim=0; dim<3; ++dim) {
+         Matrix[dim] = Int_InterpolationHandler.GetPrecomputedMatrix( CRange[dim] + 2*CGhost );
+         if ( Matrix[dim] == NULL )   AllPrecomputed = false;
+      }
+
+      if ( AllPrecomputed )
+      {
+         Int_Spectral_Matmul( CData, CSize, CStart, CRange, FData, FSize, NComp, CGhost, Matrix );
+         return;
+      }
    }
 
 // determine workspace size
@@ -794,6 +885,19 @@ void PrecomputedInterpolationContext::InterpolateReal( const real *input, real *
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  PrecomputedInterpolationContext::GetMatrix
+// Description :  Return the contiguous row-major interpolation matrix (nInterpolated x nInput)
+//-------------------------------------------------------------------------------------------------------
+const real* PrecomputedInterpolationContext::GetMatrix() const
+{
+
+   return (const real*) interpolationMatrix->data;
+
+} // FUNCTION : GetMatrix
+
+
+
 // fixed interpolation constants
 const real QuarticInterpolationContext::QuarticR[5] = { +35.0/2048.0, -252.0/2048.0, +1890.0/2048.0, +420.0/2048.0, -45.0/2048.0 };
 const real QuarticInterpolationContext::QuarticL[5] = { -45.0/2048.0, +420.0/2048.0, +1890.0/2048.0, -252.0/2048.0, +35.0/2048.0 };
@@ -944,6 +1048,20 @@ void InterpolationHandler::AddInterpolationContext( size_t nInput, size_t nGhost
    }
 
 } // FUNCTION : AddInterpolationContext
+
+
+
+const real* InterpolationHandler::GetPrecomputedMatrix( size_t nInput ) const
+{
+
+   const auto it = contexts.find( nInput );
+   if ( it == contexts.end() )   return NULL;
+
+   const PrecomputedInterpolationContext* PI = dynamic_cast<const PrecomputedInterpolationContext*>( it->second.get() );
+
+   return ( PI != NULL ) ? PI->GetMatrix() : NULL;
+
+} // FUNCTION : GetPrecomputedMatrix
 
 
 
