@@ -135,6 +135,52 @@ static ExtAcc_t GPUExtAcc_Ptr = NULL;
 
 // device pointers
 extern real (*d_Flu_Array_F_In )[FLU_NIN ][ CUBE(FLU_NXT) ];
+#if ( MODEL == ELBDM )
+// ---------------------------------------------------------------------------------------------------------
+// ELBDM symmetric-KDK first half-kick on the GPU (wave levels): the potential (with ghost zones) is prepared by the CPU,
+// but the rotation psi -> exp(-i*Eta*PreKick*Pot)*psi of the drift input is applied on the device
+// (formerly a scalar cos/sin loop over every cell of every patch group on the CPU).
+//   PreKick_ArrayID  : set by Preparation_Step() so that Flu_Prepare() knows which double-buffer slot it is filling
+//   PreKick_*Pending : set by Flu_Prepare(), consumed (and cleared) by the next CUAPI_Asyn_FluidSolver() call
+// ---------------------------------------------------------------------------------------------------------
+real *h_PreKick_Pot[2]    = { NULL, NULL };
+int   PreKick_ArrayID     = -1;
+real  PreKick_EtaPending  = 0.0;
+real *PreKick_HostPending = NULL;
+static real *d_PreKick_Pot = NULL;
+
+real *PreKick_GetHostBuffer( const int ArrayID )
+{
+   extern int FLU_GPU_NPGROUP;
+   if ( d_PreKick_Pot == NULL )
+   {
+      const size_t Size = sizeof(real)*(size_t)FLU_GPU_NPGROUP*CUBE(FLU_NXT);
+      for (int t=0; t<2; t++)  CUDA_CHECK_MALLOC(  cudaMallocHost( (void**) &h_PreKick_Pot[t], Size )  );
+      CUDA_CHECK_MALLOC(  cudaMalloc( (void**) &d_PreKick_Pot, Size )  );
+   }
+   return h_PreKick_Pot[ArrayID];
+}
+
+__global__ void CUFLU_ELBDM_PreKick( real g_Fluid[][FLU_NIN][ CUBE(FLU_NXT) ], const real g_Pot[][ CUBE(FLU_NXT) ], const real EtaPreKick )
+{
+   const int pid = blockIdx.x;
+   for (int idx=threadIdx.x; idx<CUBE(FLU_NXT); idx+=blockDim.x)
+   {
+      const real theta = EtaPreKick*g_Pot[pid][idx];
+      real S, C;
+#     ifdef FLOAT8
+      sincos ( theta, &S, &C );
+#     else
+      sincosf( theta, &S, &C );
+#     endif
+      const real Re = g_Fluid[pid][0][idx];
+      const real Im = g_Fluid[pid][1][idx];
+      g_Fluid[pid][0][idx] = C*Re + S*Im;
+      g_Fluid[pid][1][idx] = C*Im - S*Re;
+   }
+}
+#endif // #if ( MODEL == ELBDM )
+
 extern real (*d_Flu_Array_F_Out)[FLU_NOUT][ CUBE(PS2) ];
 extern real (*d_Flux_Array)[9][NFLUX_TOTAL][ SQR(PS2) ];
 extern double (*d_Corner_Array_F)[3];
@@ -610,6 +656,16 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
       if ( UseWaveFlag ) {
 #     endif
 
+//    first half-kick of the symmetric KDK (prepared by Flu_Prepare)
+      if ( PreKick_HostPending != NULL )
+      {
+         const size_t PotOff = (size_t)UsedPatch[s]*CUBE(FLU_NXT);
+         CUDA_CHECK_ERROR(  cudaMemcpyAsync( d_PreKick_Pot + PotOff, PreKick_HostPending + PotOff,
+                            sizeof(real)*(size_t)NPatch_per_Stream[s]*CUBE(FLU_NXT), cudaMemcpyHostToDevice, Stream[s] )  );
+         CUFLU_ELBDM_PreKick <<< NPatch_per_Stream[s], 256, 0, Stream[s] >>>
+            ( d_Flu_Array_F_In + UsedPatch[s], (const real (*)[CUBE(FLU_NXT)])( d_PreKick_Pot + PotOff ), PreKick_EtaPending );
+      }
+
 #     if   ( WAVE_SCHEME == WAVE_FD )
 
          CUFLU_ELBDMSolver_FD <<< NPatch_per_Stream[s], BlockDim_FluidSolver, 0, Stream[s] >>>
@@ -680,6 +736,10 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
 
       CUDA_CHECK_ERROR( cudaGetLastError() );
    } // for (int s=0; s<GPU_NStream; s++)
+
+#  if ( MODEL == ELBDM )
+   PreKick_HostPending = NULL;   PreKick_EtaPending = 0.0;
+#  endif
 
 
 // c. copy data from device to host

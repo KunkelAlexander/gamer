@@ -1,4 +1,7 @@
 #include "GAMER.h"
+#if ( defined GPU  &&  MODEL == ELBDM )
+extern int PreKick_ArrayID;
+#endif
 
 static void Preparation_Step( const Solver_t TSolver, const int lv, const double TimeNew, const double TimeOld, const int NPG,
                               const int *PID0_List, const int ArrayID, LB_GlobalTree* GlobalTree, const double PreKick );
@@ -343,10 +346,16 @@ void Preparation_Step( const Solver_t TSolver, const int lv, const double TimeNe
    switch ( TSolver )
    {
       case FLUID_SOLVER :
+#        if ( defined GPU  &&  MODEL == ELBDM )
+         PreKick_ArrayID = ArrayID;
+#        endif
          Flu_Prepare( lv, TimeOld, h_Flu_Array_F_In[ArrayID], h_Mag_Array_F_In[ArrayID],
                       h_Pot_Array_USG_F[ArrayID], h_Corner_Array_F[ArrayID],
                       h_IsCompletelyRefined[ArrayID], h_HasWaveCounterpart[ArrayID],
                       NPG, PID0_List, GlobalTree, PreKick );
+#        if ( defined GPU  &&  MODEL == ELBDM )
+         PreKick_ArrayID = -1;
+#        endif
       break;
 
 #     ifdef GRAVITY

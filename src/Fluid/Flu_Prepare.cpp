@@ -1,4 +1,10 @@
 #include "GAMER.h"
+#if ( defined GPU  &&  MODEL == ELBDM )
+extern int   PreKick_ArrayID;
+extern real  PreKick_EtaPending;
+extern real *PreKick_HostPending;
+real *PreKick_GetHostBuffer( const int ArrayID );
+#endif
 
 
 
@@ -77,30 +83,53 @@ void Flu_Prepare( const int lv, const double PrepTime,
 //    for coarse-fine ghost interpolation. This replaces the old in-place kick before Flu_AdvanceDt.
       if ( PreKick != 0.0 )
       {
-         real *Pot_Array = new real [ NPG*CUBE(FLU_NXT) ];
-
-         Prepare_PatchData( lv, PrepTime, Pot_Array, NULL,
-                            FLU_GHOST_SIZE, NPG, PID0_List, _POTE, _NONE,
-                            OPT__POT_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No,
-                            OPT__BC_FLU, OPT__BC_POT, MinDens_No, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
-
-         const real EtaPreKick = (real)( ELBDM_ETA*PreKick );
-
-#        pragma omp parallel for schedule( runtime )
-         for (int TID=0; TID<NPG; TID++)
-         for (int idx=0; idx<CUBE(FLU_NXT); idx++)
+#        ifdef GPU
+//       GPU path: only fill the potential here; the rotation is applied on the device in CUAPI_Asyn_FluidSolver()
+//       (set GAMER_PREKICK_CPU in the environment to force the CPU loop below, e.g. for A/B comparisons)
+         if (  PreKick_ArrayID >= 0  &&  getenv( "GAMER_PREKICK_CPU" ) == NULL  )
          {
-            const real theta = EtaPreKick*Pot_Array[ TID*CUBE(FLU_NXT) + idx ];
-            const real Re    = h_Flu_Array_F_In[TID][0][idx];
-            const real Im    = h_Flu_Array_F_In[TID][1][idx];
-            const real C     = COS( theta );
-            const real S     = SIN( theta );
+            real *Pot_Array = PreKick_GetHostBuffer( PreKick_ArrayID );
 
-            h_Flu_Array_F_In[TID][0][idx] = C*Re + S*Im;
-            h_Flu_Array_F_In[TID][1][idx] = C*Im - S*Re;
+            Prepare_PatchData( lv, PrepTime, Pot_Array, NULL,
+                               FLU_GHOST_SIZE, NPG, PID0_List, _POTE, _NONE,
+                               OPT__POT_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No,
+                               OPT__BC_FLU, OPT__BC_POT, MinDens_No, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
+
+            PreKick_EtaPending  = (real)( ELBDM_ETA*PreKick );
+            PreKick_HostPending = Pot_Array;
          }
+         else
+#        endif
+         {
+            real *Pot_Array = new real [ NPG*CUBE(FLU_NXT) ];
 
-         delete [] Pot_Array;
+            Prepare_PatchData( lv, PrepTime, Pot_Array, NULL,
+                               FLU_GHOST_SIZE, NPG, PID0_List, _POTE, _NONE,
+                               OPT__POT_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No,
+                               OPT__BC_FLU, OPT__BC_POT, MinDens_No, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
+
+            const real EtaPreKick = (real)( ELBDM_ETA*PreKick );
+
+   #        pragma omp parallel for schedule( runtime )
+            for (int TID=0; TID<NPG; TID++)
+            for (int idx=0; idx<CUBE(FLU_NXT); idx++)
+            {
+               const real theta = EtaPreKick*Pot_Array[ TID*CUBE(FLU_NXT) + idx ];
+               const real Re    = h_Flu_Array_F_In[TID][0][idx];
+               const real Im    = h_Flu_Array_F_In[TID][1][idx];
+               real C, S;
+   #           ifdef FLOAT8
+               sincos ( theta, &S, &C );
+   #           else
+               sincosf( theta, &S, &C );
+   #           endif
+
+               h_Flu_Array_F_In[TID][0][idx] = C*Re + S*Im;
+               h_Flu_Array_F_In[TID][1][idx] = C*Im - S*Re;
+            }
+
+            delete [] Pot_Array;
+         }
       }
 #     endif // #ifdef GRAVITY
 

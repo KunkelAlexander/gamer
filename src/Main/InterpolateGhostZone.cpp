@@ -80,6 +80,68 @@ static real ELBDM_KickRemovedBlend( const bool GetReal,
    return GetReal ? ( C2*ReW + S2*ImW ) : ( C2*ImW - S2*ReW );
 
 } // FUNCTION : ELBDM_KickRemovedBlend
+
+
+#ifdef FLOAT8
+#  define KR_SINCOS( x, s, c )   sincos ( x, &(s), &(c) )
+#else
+#  define KR_SINCOS( x, s, c )   sincosf( x, &(s), &(c) )
+#endif
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_KickRemovedBlendBoth
+// Description :  Same as ELBDM_KickRemovedBlend() but returns the real and imaginary parts together, so that the
+//                trigonometric functions are evaluated once per cell rather than once per variable
+//                (sincos instead of separate sin/cos; the arithmetic is otherwise identical)
+//-------------------------------------------------------------------------------------------------------
+static void ELBDM_KickRemovedBlendBoth( real &ReOut, real &ImOut,
+                                        const real ReA, const real ImA, const real PotA,
+                                        const real ReB, const real ImB, const real PotB,
+                                        const real WeightA, const real WeightB, const bool ANewer, const real EtaDt, const bool KDK )
+{
+   const real ReN = ANewer ? ReA : ReB,   ImN = ANewer ? ImA : ImB,   PotN = ANewer ? PotA : PotB,   wN = ANewer ? WeightA : WeightB;
+   const real ReO = ANewer ? ReB : ReA,   ImO = ANewer ? ImB : ImA,   PotO = ANewer ? PotB : PotA,   wO = ANewer ? WeightB : WeightA;
+
+   const real PhiN = EtaDt*PotN;
+   const real PhiO = EtaDt*PotO;
+
+   if (  !( FABS(PhiN) < (real)10.0 )  ||  !( FABS(PhiO) < (real)10.0 )  )
+   {
+      ReOut = wO*ReO + wN*ReN;
+      ImOut = wO*ImO + wN*ImN;
+      return;
+   }
+
+   if ( KDK )
+   {
+      const real hO = (real)0.5*PhiO,  hN = (real)0.5*PhiN;
+      real cO, sO, cN, sN;
+      KR_SINCOS( hO, sO, cO );
+      KR_SINCOS( hN, sN, cN );
+      const real ReO2 =  cO*ReO + sO*ImO,   ImO2 = cO*ImO - sO*ReO;
+      const real ReN2 =  cN*ReN - sN*ImN,   ImN2 = cN*ImN + sN*ReN;
+      const real ReWk = wO*ReO2 + wN*ReN2,  ImWk = wO*ImO2 + wN*ImN2;
+      const real th   = -hO + PhiO*( wN - (real)0.5*wN*wN ) + (real)0.5*PhiN*wN*wN;
+      real Ck, Sk;
+      KR_SINCOS( th, Sk, Ck );
+      ReOut = Ck*ReWk + Sk*ImWk;
+      ImOut = Ck*ImWk - Sk*ReWk;
+      return;
+   }
+
+   real C1, S1;
+   KR_SINCOS( PhiN, S1, C1 );
+   const real ReNu = C1*ReN - S1*ImN;
+   const real ImNu = C1*ImN + S1*ReN;
+   const real ReW  = wO*ReO + wN*ReNu;
+   const real ImW  = wO*ImO + wN*ImNu;
+   const real PhiT = wN*( wO*PhiO + wN*PhiN );
+   real C2, S2;
+   KR_SINCOS( PhiT, S2, C2 );
+   ReOut = C2*ReW + S2*ImW;
+   ImOut = C2*ImW - S2*ReW;
+
+} // FUNCTION : ELBDM_KickRemovedBlendBoth
 #endif // #if ( MODEL == ELBDM  &&  defined GRAVITY )
 
 
@@ -388,6 +450,8 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
 #  if ( MODEL == ELBDM  &&  defined GRAVITY )
 // potential sandglass matching the two stored fluid sandglass, for the kick-removed temporal interpolation of the wave function
    bool KickRemoval = false;
+   bool BlendPair   = false;   // REAL and IMAG both requested --> compute both parts of the kick-removed blend at once
+   real *BlendRe = NULL, *BlendIm = NULL;   char *BlendValid = NULL;
    bool KickANewer  = false;
    int  KickPotSgA  = NULL_INT,  KickPotSgB = NULL_INT;
    real KickEtaDt   = NULL_REAL;
@@ -418,6 +482,20 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
          if ( KickPotSgB == NULL_INT )   KickPotSgB = KickPotSgA;
 
          KickRemoval = true;
+
+         {
+            bool HasRe = false, HasIm = false;
+            for (int v=0; v<NVarCC_Flu; v++) {  if ( TVarCCIdxList_Flu[v] == REAL )  HasRe = true;
+                                                if ( TVarCCIdxList_Flu[v] == IMAG )  HasIm = true; }
+            BlendPair = ( HasRe  &&  HasIm );
+            if ( BlendPair )
+            {
+               BlendRe    = new real [CSize3D_CC];
+               BlendIm    = new real [CSize3D_CC];
+               BlendValid = new char [CSize3D_CC];
+               memset( BlendValid, 0, CSize3D_CC*sizeof(char) );
+            }
+         }
          KickEtaDt   = ELBDM_ETA*Mis_dTime2dt( MIN(TimeA, TimeB), fabs(TimeA - TimeB) );
       }
    }
@@ -473,7 +551,18 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
 #        if ( MODEL == ELBDM  &&  defined GRAVITY )
 //       temporal interpolation with the kick removed (overwrites the plain Re/Im blend above)
          if (  KickRemoval  &&  ( TVarCCIdx_Flu == REAL  ||  TVarCCIdx_Flu == IMAG )  )
-         CData_CC_Ptr[Idx] = ELBDM_KickRemovedBlend( TVarCCIdx_Flu == REAL,
+         {
+            if ( BlendPair )
+            {
+               if ( BlendValid[Idx] )
+               {
+                  CData_CC_Ptr[Idx] = ( TVarCCIdx_Flu == REAL ) ? BlendRe[Idx] : BlendIm[Idx];
+                  BlendValid[Idx]   = 0;
+               }
+               else
+               {
+                  real BlendR, BlendI;
+                  ELBDM_KickRemovedBlendBoth( BlendR, BlendI,
                                 amr->patch[FluSg    ][lv][PID]->fluid[REAL][k1][j1][i1],
                                 amr->patch[FluSg    ][lv][PID]->fluid[IMAG][k1][j1][i1],
                                 amr->patch[KickPotSgA][lv][PID]->pot[k1][j1][i1],
@@ -481,6 +570,20 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
                                 amr->patch[FluSg_IntT][lv][PID]->fluid[IMAG][k1][j1][i1],
                                 amr->patch[KickPotSgB][lv][PID]->pot[k1][j1][i1],
                                 FluWeighting, FluWeighting_IntT, KickANewer, KickEtaDt, OPT__ELBDM_KDK );
+                  BlendRe[Idx] = BlendR;   BlendIm[Idx] = BlendI;   BlendValid[Idx] = 1;
+                  CData_CC_Ptr[Idx] = ( TVarCCIdx_Flu == REAL ) ? BlendR : BlendI;
+               }
+            }
+            else
+            CData_CC_Ptr[Idx] = ELBDM_KickRemovedBlend( TVarCCIdx_Flu == REAL,
+                                amr->patch[FluSg    ][lv][PID]->fluid[REAL][k1][j1][i1],
+                                amr->patch[FluSg    ][lv][PID]->fluid[IMAG][k1][j1][i1],
+                                amr->patch[KickPotSgA][lv][PID]->pot[k1][j1][i1],
+                                amr->patch[FluSg_IntT][lv][PID]->fluid[REAL][k1][j1][i1],
+                                amr->patch[FluSg_IntT][lv][PID]->fluid[IMAG][k1][j1][i1],
+                                amr->patch[KickPotSgB][lv][PID]->pot[k1][j1][i1],
+                                FluWeighting, FluWeighting_IntT, KickANewer, KickEtaDt, OPT__ELBDM_KDK );
+         }
 #        endif
          Idx ++;
       }}}
@@ -938,7 +1041,18 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
 #              if ( MODEL == ELBDM  &&  defined GRAVITY )
 //             temporal interpolation with the kick removed (overwrites the plain Re/Im blend above)
                if (  KickRemoval  &&  ( TVarCCIdx_Flu == REAL  ||  TVarCCIdx_Flu == IMAG )  )
-               CData_CC_Ptr[Idx] = ELBDM_KickRemovedBlend( TVarCCIdx_Flu == REAL,
+               {
+                  if ( BlendPair )
+                  {
+                     if ( BlendValid[Idx] )
+                     {
+                        CData_CC_Ptr[Idx] = ( TVarCCIdx_Flu == REAL ) ? BlendRe[Idx] : BlendIm[Idx];
+                        BlendValid[Idx]   = 0;
+                     }
+                     else
+                     {
+                        real BlendR, BlendI;
+                        ELBDM_KickRemovedBlendBoth( BlendR, BlendI,
                                       amr->patch[FluSg    ][lv][SibPID]->fluid[REAL][k2][j2][i2],
                                       amr->patch[FluSg    ][lv][SibPID]->fluid[IMAG][k2][j2][i2],
                                       amr->patch[KickPotSgA][lv][SibPID]->pot[k2][j2][i2],
@@ -946,6 +1060,20 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
                                       amr->patch[FluSg_IntT][lv][SibPID]->fluid[IMAG][k2][j2][i2],
                                       amr->patch[KickPotSgB][lv][SibPID]->pot[k2][j2][i2],
                                       FluWeighting, FluWeighting_IntT, KickANewer, KickEtaDt, OPT__ELBDM_KDK );
+                        BlendRe[Idx] = BlendR;   BlendIm[Idx] = BlendI;   BlendValid[Idx] = 1;
+                        CData_CC_Ptr[Idx] = ( TVarCCIdx_Flu == REAL ) ? BlendR : BlendI;
+                     }
+                  }
+                  else
+                  CData_CC_Ptr[Idx] = ELBDM_KickRemovedBlend( TVarCCIdx_Flu == REAL,
+                                      amr->patch[FluSg    ][lv][SibPID]->fluid[REAL][k2][j2][i2],
+                                      amr->patch[FluSg    ][lv][SibPID]->fluid[IMAG][k2][j2][i2],
+                                      amr->patch[KickPotSgA][lv][SibPID]->pot[k2][j2][i2],
+                                      amr->patch[FluSg_IntT][lv][SibPID]->fluid[REAL][k2][j2][i2],
+                                      amr->patch[FluSg_IntT][lv][SibPID]->fluid[IMAG][k2][j2][i2],
+                                      amr->patch[KickPotSgB][lv][SibPID]->pot[k2][j2][i2],
+                                      FluWeighting, FluWeighting_IntT, KickANewer, KickEtaDt, OPT__ELBDM_KDK );
+               }
 #              endif
 
                Idx ++;
@@ -2135,6 +2263,9 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
 
 // free memory
    delete [] CData_CC;
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   delete [] BlendRe;   delete [] BlendIm;   delete [] BlendValid;
+#  endif
    for (int v=0; v<NVarFC_Tot; v++)    delete [] CData_FC[v];
    delete [] CData_FC;
 
