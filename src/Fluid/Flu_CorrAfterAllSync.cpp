@@ -69,6 +69,13 @@ void Flu_CorrAfterAllSync()
 #  endif
 
 
+// 1b. ELBDM: opt-in weighted correction of the wave-level mass (GAMER_RESCALE_WAVE_MASS)
+//     --> before restricting data and recalculating the potential so that both use the corrected data
+#  if ( MODEL == ELBDM )
+   ELBDM_RescaleWaveMass();
+#  endif
+
+
 // 2. restrict data
    if ( OPT__FIXUP_RESTRICT ) {
    for (int lv=MAX_LEVEL-1; lv>=0; lv--)

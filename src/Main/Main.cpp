@@ -719,6 +719,13 @@ int main( int argc, char *argv[] )
 
 
 
+// opt-in mass corrections (environment variables; no-ops unless enabled)
+#  if ( MODEL == ELBDM )
+   ELBDM_RescaleWaveMass_Init();
+   ELBDM_RefineMass_Init();
+#  endif
+
+
 // main loop
 // ======================================================================================================
    MPI_Barrier( MPI_COMM_WORLD );

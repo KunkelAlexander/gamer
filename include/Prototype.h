@@ -650,6 +650,17 @@ real   ELBDM_SetTaylor3Coeff( const real dt, const real dh, const real Eta );
 void   ELBDM_RemoveMotionCM();
 void   ELBDM_DerivedField( real Out[], const real In[], const int FieldID, const int Dir, const int NGhost, const real dh );
 void   ELBDM_RescaleMassError();
+bool   ELBDM_EnvSwitch( const char *Name );
+double ELBDM_EnvDouble( const char *Name, const double Default );
+bool   ELBDM_IsWaveLevel( const int lv );
+void   ELBDM_RescaleWaveMass_Init();
+void   ELBDM_RescaleWaveMass();
+void   ELBDM_RefineMass_Init();
+void   ELBDM_RefineMass_Begin( const int FaLv );
+bool   ELBDM_RefineMass_Active();
+void   ELBDM_RefineMass_NewSons( const int FaLv, const double FaDensSum, real *FData );
+void   ELBDM_RefineMass_RemoveSons( const int FaLv, const int FaPID, const int SonPID0 );
+void   ELBDM_RefineMass_End( const int FaLv );
 #ifdef SUPPORT_FFTW
 void   CPU_ELBDMSolver_FFT( const real dt, const double PrepTime, const int SaveSg );
 #endif

@@ -794,6 +794,19 @@ int AllocateSonPatch( const int FaLv, const int *Cr, const int PScale, const int
    }
 
 
+// ELBDM: father mass for GAMER_RESCALE_REFINE_MASS (CData stores the fluid data first; valid for home and away fathers)
+#  if ( MODEL == ELBDM )
+   double FaDensSum = 0.0;
+   if ( ELBDM_RefineMass_Active() )
+   {
+      for (int k=CGhost_Flu; k<CGhost_Flu+PS1; k++)
+      for (int j=CGhost_Flu; j<CGhost_Flu+PS1; j++)
+      for (int i=CGhost_Flu; i<CGhost_Flu+PS1; i++)
+         FaDensSum += (double)CData[ DENS*CUBE(CSize_Flu) + IDX321( i, j, k, CSize_Flu, CSize_Flu ) ];
+   }
+#  endif
+
+
 // 3.2 perform spatial interpolation
 // 3.2.1 determine which variables require **monotonic** interpolation
    const bool PhaseUnwrapping_Yes   = true;
@@ -1142,6 +1155,12 @@ int AllocateSonPatch( const int FaLv, const int *Cr, const int PScale, const int
 #  endif // #if ( MODEL == HYDRO  ||  MODEL == ELBDM )
 
 
+// 3.2.4 ELBDM: opt-in mass conservation of the newly interpolated patches (GAMER_RESCALE_REFINE_MASS)
+#  if ( MODEL == ELBDM )
+   ELBDM_RefineMass_NewSons( FaLv, FaDensSum, &FData_Flu[0][0][0][0] );
+#  endif
+
+
 // 3.3 copy data from FData_XXX to patch pointers
    int offset_in[3], i_in, j_in, k_in;
 
@@ -1324,6 +1343,12 @@ void DeallocateSonPatch( const int FaLv, const int FaPID, const int NNew_Real0, 
       RefineS2F_Send_PIDList[ RefineS2F_Send_NPatchTotal ++ ] = FaPID;
    }
 #  endif // #ifdef PARTICLE
+
+
+// ELBDM: record the mass of the sons before removing them (GAMER_RESCALE_REFINE_MASS; no-op unless enabled)
+#  if ( MODEL == ELBDM )
+   ELBDM_RefineMass_RemoveSons( FaLv, FaPID, SonPID0 );
+#  endif
 
 
 // deallocate the unflagged child patches and reset sibling indices to -1

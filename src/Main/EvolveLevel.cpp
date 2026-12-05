@@ -921,6 +921,11 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
             const bool old_wave_flag = amr->use_wave_flag[ lv_refine + 1 ];
 #           endif
 
+//          opt-in local mass conservation at (de)refinement (no-ops unless enabled)
+#           if ( MODEL == ELBDM )
+            ELBDM_RefineMass_Begin( lv_refine );
+#           endif
+
             TIMING_FUNC(   Refine( lv_refine, USELB_YES ),
                            Timer_Refine[lv_refine],   TIMER_ON   );
 
@@ -979,6 +984,11 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
             }
 #           endif
 #           endif // #ifdef LOAD_BALANCE
+
+//          must be called after the buffer exchanges above since it may exchange the data on lv_refine again
+#           if ( MODEL == ELBDM )
+            TIMING_FUNC(   ELBDM_RefineMass_End( lv_refine ),   Timer_Refine[lv_refine],   TIMER_ON   );
+#           endif
 
             if ( OPT__VERBOSE  &&  MPI_Rank == 0 )    Aux_Message( stdout, "done\n" );
 

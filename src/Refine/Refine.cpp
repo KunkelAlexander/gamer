@@ -1024,6 +1024,20 @@ void Refine( const int lv, const UseLBFunc_t UseLBFunc )
 #        endif // #if ( MODEL == HYDRO  ||  MODEL == ELBDM )
 
 
+//       (c1.3.4.5) ELBDM: opt-in mass conservation of the newly interpolated patches (GAMER_RESCALE_REFINE_MASS)
+#        if ( MODEL == ELBDM )
+         if ( ELBDM_RefineMass_Active() )
+         {
+            double FaDensSum = 0.0;
+            for (int k=0; k<PS1; k++)
+            for (int j=0; j<PS1; j++)
+            for (int i=0; i<PS1; i++)  FaDensSum += (double)amr->patch[CFluSg][lv][PID]->fluid[DENS][k][j][i];
+
+            ELBDM_RefineMass_NewSons( lv, FaDensSum, &Flu_FData[0][0][0][0] );
+         }
+#        endif
+
+
 //       (c1.3.5) copy data from XXX_FData[] to patch pointers
          for (int LocalID=0; LocalID<8; LocalID++)
          {
@@ -1166,6 +1180,10 @@ void Refine( const int lv, const UseLBFunc_t UseLBFunc )
          const int SonPID0 = Pedigree->son;
          const int NewPID0 = SonPID0;
          const int OldPID0 = amr->num[lv+1] - 8;
+
+#        if ( MODEL == ELBDM )
+         ELBDM_RefineMass_RemoveSons( lv, PID, SonPID0 );
+#        endif
 
          for (int SonPID=SonPID0; SonPID<SonPID0+8; SonPID++)     amr->pdelete( lv+1, SonPID, OPT__REUSE_MEMORY );
 
