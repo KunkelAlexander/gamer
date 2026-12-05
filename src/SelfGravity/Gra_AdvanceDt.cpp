@@ -127,7 +127,7 @@ void Gra_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, co
       {
          const double tL = amr->PotSgTime[lv][SgOld], tO = amr->PotSgTime[lv][SaveSg_Pot];
          const double dtp = tL - tO, dtn = TimeNew - tL;
-         if ( dtp > 0.2*dtn  &&  dtp < 5.0*dtn  &&  dtn > 0.0 )  ExtR = dtn / dtp;
+         if ( dtp > 0.5*dtn  &&  dtp < 5.0*dtn  &&  dtn > 0.0 )  ExtR = dtn / dtp;   // extrapolate by at most 2x the last interval, else freeze
       }
       long nFall = 0, nExt = 0;
 #     pragma omp parallel for schedule( runtime ) reduction(+:nFall,nExt)
