@@ -113,6 +113,37 @@ static real Restrict4_BoxAverage( const real Src[PS2][PS2][PS2], const int i, co
    return (real)0.125*Sum;
 
 } // FUNCTION : Restrict4_BoxAverage
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  Restrict4_VortexNearby
+// Description :  Vortex detection for the phase restriction of cell (i,j,k) of the father patch (OPT__RES_PHASE_VORTEX)
+//
+// Note        :  1. Same criterion as the vortex switch of the spectral interpolation (Int_Spectral.cpp):
+//                   the second difference of the continuously unwrapped phase along x, y, or z exceeds SPEC_INT_VORTEX_THRESHOLD
+//                2. Checked at the child cells 2i, 2i+1 (and likewise in y, z) that the fourth-order stencil of the
+//                   father cell is centered on, using their direct neighbors inside the PS2^3 block
+//                3. "Phase" must already be unwrapped over the whole block
+//-------------------------------------------------------------------------------------------------------
+static bool Restrict4_VortexNearby( const real Phase[PS2][PS2][PS2], const int i, const int j, const int k )
+{
+   const real Thr = (real)SPEC_INT_VORTEX_THRESHOLD;
+
+   for (int dk=0; dk<2; dk++)  {  const int kc = 2*k + dk;
+   for (int dj=0; dj<2; dj++)  {  const int jc = 2*j + dj;
+   for (int di=0; di<2; di++)  {  const int ic = 2*i + di;
+
+      const real P = Phase[kc][jc][ic];
+
+      if ( ic > 0  &&  ic < PS2-1  &&  FABS( Phase[kc][jc][ic+1] - (real)2.0*P + Phase[kc][jc][ic-1] ) > Thr )   return true;
+      if ( jc > 0  &&  jc < PS2-1  &&  FABS( Phase[kc][jc+1][ic] - (real)2.0*P + Phase[kc][jc-1][ic] ) > Thr )   return true;
+      if ( kc > 0  &&  kc < PS2-1  &&  FABS( Phase[kc+1][jc][ic] - (real)2.0*P + Phase[kc-1][jc][ic] ) > Thr )   return true;
+   }}}
+
+   return false;
+
+} // FUNCTION : Restrict4_VortexNearby
 #endif // #if ( MODEL == ELBDM )
 
 
@@ -350,6 +381,25 @@ void Flu_FixUp_Restrict( const int FaLv, const int SonFluSg, const int FaFluSg, 
             for (int k=0; k<PS1; k++)
             for (int j=0; j<PS1; j++)
             for (int i=0; i<PS1; i++)   DstP[k][j][i] = Restrict4_BoxAverage( BlkA, i, j, k );
+
+//          vortex switch: near a vortex the unwrapped phase is ambiguous (2*pi winding) and the polynomial restriction of it is unreliable
+//          --> use the phase of the box-averaged wave function, atan2(<Im>,<Re>), which is well defined at the vortex
+//          --> density is untouched, so mass conservation is unchanged
+//          --> BlkA (unwrapped phase) is no longer needed after the detection, BlkB/BlkC still hold Re/Im
+            if ( OPT__RES_PHASE_VORTEX )
+            for (int k=0; k<PS1; k++)
+            for (int j=0; j<PS1; j++)
+            for (int i=0; i<PS1; i++)
+            {
+               if ( !Restrict4_VortexNearby( BlkA, i, j, k ) )   continue;
+
+               const real AvgRe = Restrict4_BoxAverage( BlkB, i, j, k );
+               const real AvgIm = Restrict4_BoxAverage( BlkC, i, j, k );
+               const real PhaBox = SATAN2( AvgIm, AvgRe );
+
+//             keep the result consistent with the continuous unwrapped branch of the block (matters for the fluid-wave matching below)
+               DstP[k][j][i] = ELBDM_UnwrapPhase( Restrict4_BoxAverage( BlkA, i, j, k ), PhaBox );
+            }
 
             real (*DFaPtr)[PS1][PS1] = amr->patch[FaFluSg][FaLv][FaPID]->fluid[DENS];
             real (*RFaPtr)[PS1][PS1] = amr->patch[FaFluSg][FaLv][FaPID]->fluid[REAL];

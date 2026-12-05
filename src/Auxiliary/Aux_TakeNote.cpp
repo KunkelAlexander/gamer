@@ -1579,6 +1579,7 @@ void Aux_TakeNote()
 #     if ( MODEL == ELBDM )
       fprintf( Note, "OPT__INT_PHASE                 % d\n",      OPT__INT_PHASE                );
       fprintf( Note, "OPT__RES_PHASE                 % d\n",      OPT__RES_PHASE                );
+      fprintf( Note, "OPT__RES_PHASE_VORTEX          % d\n",      OPT__RES_PHASE_VORTEX         );
       fprintf( Note, "OPT__INT_KICK_REMOVAL          % d\n",      OPT__INT_KICK_REMOVAL         );
       fprintf( Note, "ELBDM_POT_OFFSET               % 21.14e\n", ELBDM_POT_OFFSET              );
       fprintf( Note, "ABL_DT_BASE                    % 21.14e\n", ABL_DT_BASE                   );

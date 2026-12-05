@@ -20,6 +20,7 @@ Parameters described on this page:
 [ELBDM_RESCALE_MASS_STEPS](#ELBDM_RESCALE_MASS_STEPS), &nbsp;
 [OPT__INT_PHASE](#OPT__INT_PHASE), &nbsp;
 [OPT__RES_PHASE](#OPT__RES_PHASE), &nbsp;
+[OPT__RES_PHASE_VORTEX](#OPT__RES_PHASE_VORTEX), &nbsp;
 [SPEC_INT_TABLE_PATH](#SPEC_INT_TABLE_PATH), &nbsp;
 [SPEC_INT_XY_INSTEAD_DEPHA](#SPEC_INT_XY_INSTEAD_DEPHA), &nbsp;
 [SPEC_INT_VORTEX_THRESHOLD](#SPEC_INT_VORTEX_THRESHOLD), &nbsp;
@@ -156,6 +157,18 @@ Perform data restriction on the phase field rather than the wave function itself
 when both the parent and child patches are on wave levels.
 See also [OPT__INT_PHASE](#OPT__INT_PHASE).
     * **Restriction:**
+
+<a name="OPT__RES_PHASE_VORTEX"></a>
+* #### `OPT__RES_PHASE_VORTEX` &ensp; (0=off, 1=on) &ensp; [0]
+    * **Description:**
+Vortex switch for the phase restriction (fourth-order, `OPT__RESTRICT_ORDER` 3 or 4, with phase restriction active).
+For each coarse cell, the second difference of the continuously unwrapped child phase along x, y, or z
+is compared with [SPEC_INT_VORTEX_THRESHOLD](#SPEC_INT_VORTEX_THRESHOLD) (same criterion as the spectral interpolation)
+at the child cells its stencil is centered on.
+If exceeded, the restricted phase is replaced by the phase of the box-averaged wave function, atan2(<Im>,<Re>).
+The restricted density is not changed.
+    * **Restriction:**
+Requires `OPT__RESTRICT_ORDER` >= 3. Not written to the HDF5 snapshot header.
 
 <a name="SPEC_INT_TABLE_PATH"></a>
 * #### `SPEC_INT_TABLE_PATH` &ensp; (none) &ensp; [none]

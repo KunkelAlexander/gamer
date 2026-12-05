@@ -501,6 +501,7 @@ void Init_Load_Parameter()
 #  if ( MODEL == ELBDM )
    ReadPara->Add( "OPT__INT_PHASE",             &OPT__INT_PHASE,                  true,            Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__RES_PHASE",             &OPT__RES_PHASE,                  false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__RES_PHASE_VORTEX",      &OPT__RES_PHASE_VORTEX,           false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__ELBDM_KDK",             &OPT__ELBDM_KDK,                  false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__INT_KICK_REMOVAL",      &OPT__INT_KICK_REMOVAL,           false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "ELBDM_POT_OFFSET",           &ELBDM_POT_OFFSET,                0.0,             NoMin_double,  NoMax_double   );
