@@ -115,10 +115,15 @@ void Gra_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, co
 //   GAMER_FREEZEPOT : skip that solve and reuse the last synchronised potential for the second half-kick and the children's boundary data
 //   GAMER_EXTRAPOT  : same, but linearly extrapolate the last two synchronised potentials to TimeNew (falls back to the frozen
 //                     value per patch when the previous potential is invalid or the extrapolation is implausibly large)
-//   The post-step sync (Flu_CorrAfterAllSync) recomputes the potential from the restricted density, so dumps are unaffected.
+//   REQUIRES OPT__CORR_AFTER_ALL_SYNC = 1: Flu_CorrAfterAllSync then recomputes the potential from the restricted density every step.
+//   EXTRAPOT caveat: on levels with several substeps per root step the older slot may hold an extrapolated value; prefer FREEZEPOT.
    if (  (getenv("GAMER_FREEZEPOT") != NULL || getenv("GAMER_EXTRAPOT") != NULL)  &&  UsePot  &&  Poisson  &&  Gravity  &&  OPT__SELF_GRAVITY  &&  lv < MAX_LEVEL
          &&  amr->NPatchComma[lv+1][1] > 0  )
    {
+//    without a synchronised potential after EVERY step the levels with children would never solve Poisson between dumps (runaway)
+      if ( OPT__CORR_AFTER_ALL_SYNC != CORR_AFTER_SYNC_EVERY_STEP )
+         Aux_Error( ERROR_INFO, "GAMER_FREEZEPOT/GAMER_EXTRAPOT require OPT__CORR_AFTER_ALL_SYNC = 1 !!\n" );
+
       const int SgOld = amr->PotSg[lv];
 //    EXTRAPOT: linear extrapolation of the two last synchronised potentials to TimeNew (falls back to the frozen value when the
 //    previous potential is missing/invalid or the extrapolation is implausibly large)
