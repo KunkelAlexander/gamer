@@ -109,6 +109,75 @@ void Gra_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, co
                      Timer_Gra_Advance[lv],   ( Timing && lv == 0 )   );
 
 
+// Fix for the in-step coarse potential (opt-in via environment variables, default OFF):
+//   levels that have children advance before their children, so their density lacks the restricted child data and the in-step Poisson
+//   solve gives a too shallow potential, which the finest level then inherits as boundary data (~5% kick deficit in the halo core).
+//   GAMER_FREEZEPOT : skip that solve and reuse the last synchronised potential for the second half-kick and the children's boundary data
+//   GAMER_EXTRAPOT  : same, but linearly extrapolate the last two synchronised potentials to TimeNew (falls back to the frozen
+//                     value per patch when the previous potential is invalid or the extrapolation is implausibly large)
+//   The post-step sync (Flu_CorrAfterAllSync) recomputes the potential from the restricted density, so dumps are unaffected.
+   if (  (getenv("GAMER_FREEZEPOT") != NULL || getenv("GAMER_EXTRAPOT") != NULL)  &&  UsePot  &&  Poisson  &&  Gravity  &&  OPT__SELF_GRAVITY  &&  lv < MAX_LEVEL
+         &&  amr->NPatchComma[lv+1][1] > 0  )
+   {
+      const int SgOld = amr->PotSg[lv];
+//    EXTRAPOT: linear extrapolation of the two last synchronised potentials to TimeNew (falls back to the frozen value when the
+//    previous potential is missing/invalid or the extrapolation is implausibly large)
+      double ExtR = 0.0;
+      if ( getenv("GAMER_EXTRAPOT") != NULL )
+      {
+         const double tL = amr->PotSgTime[lv][SgOld], tO = amr->PotSgTime[lv][SaveSg_Pot];
+         const double dtp = tL - tO, dtn = TimeNew - tL;
+         if ( dtp > 0.2*dtn  &&  dtp < 5.0*dtn  &&  dtn > 0.0 )  ExtR = dtn / dtp;
+      }
+      long nFall = 0, nExt = 0;
+#     pragma omp parallel for schedule( runtime ) reduction(+:nFall,nExt)
+      for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
+      {
+         if ( amr->patch[SgOld][lv][PID]->pot == NULL  ||  amr->patch[SaveSg_Pot][lv][PID]->pot == NULL )
+            Aux_Error( ERROR_INFO, "FREEZEPOT: pot array missing (lv %d PID %d)\n", lv, PID );
+         bool use = ( ExtR > 0.0 );
+         if ( use )
+         {
+            real mx = 0.0, md = 0.0;
+            for (int k=0; k<PS1; k++)  for (int j=0; j<PS1; j++)  for (int i=0; i<PS1; i++)
+            {
+               const real a = amr->patch[SgOld][lv][PID]->pot[k][j][i], b = amr->patch[SaveSg_Pot][lv][PID]->pot[k][j][i];
+               const real d = a - b;
+               if ( FABS(a) > mx )  mx = FABS(a);
+               if ( FABS(d) > md )  md = FABS(d);
+               if ( d != d )  md = (real)1e30;
+            }
+            if ( md > 0.25*mx )  use = false;   // implausible (e.g. newly refined patch)
+         }
+         if ( use )
+         {
+            nExt++;
+            for (int k=0; k<PS1; k++)  for (int j=0; j<PS1; j++)  for (int i=0; i<PS1; i++)
+            {
+               const real a = amr->patch[SgOld][lv][PID]->pot[k][j][i], b = amr->patch[SaveSg_Pot][lv][PID]->pot[k][j][i];
+               amr->patch[SaveSg_Pot][lv][PID]->pot[k][j][i] = a + (a-b)*(real)ExtR;
+            }
+         }
+         else
+         {
+            nFall++;
+            for (int k=0; k<PS1; k++)  for (int j=0; j<PS1; j++)  for (int i=0; i<PS1; i++)
+               amr->patch[SaveSg_Pot][lv][PID]->pot[k][j][i] = amr->patch[SgOld][lv][PID]->pot[k][j][i];
+         }
+      }
+      if ( getenv("GAMER_EXTRAPOT") != NULL  &&  MPI_Rank == 0 )
+         fprintf( stderr, "EXTRAPOT lv %d r=%.4f patches: extrapolated %ld fallback %ld\n", lv, ExtR, nExt, nFall );
+      amr->PotSg    [lv]             = SaveSg_Pot;
+      amr->PotSgTime[lv][SaveSg_Pot] = TimeNew;
+      Buf_GetBufferData( lv, NULL_INT, NULL_INT, SaveSg_Pot, POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES );
+#     ifdef STORE_POT_GHOST
+      Poi_StorePotWithGhostZone( lv, SaveSg_Pot, true );
+#     endif
+      InvokeSolver( GRAVITY_SOLVER, lv, TimeNew, TimeOld, dt, NULL_REAL, SaveSg_Flu, NULL_INT, NULL_INT, false, false );
+      if ( lv == 0 )  amr->FluSg[0] = SaveSg_Flu;
+      return;
+   }
+
 // the base-level Poisson solver is implemented using the FFTW library (with CPUs only)
    if ( lv == 0 )
    {
