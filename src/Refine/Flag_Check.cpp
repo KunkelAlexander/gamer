@@ -45,6 +45,8 @@ static bool Check_Radial( const int i, const int j, const int k, const int lv, c
 //                JeansCoeff    : Pi*GAMMA/(SafetyFactor^2*G), where SafetyFactor = FlagTable_Jeans[lv]
 //                                --> Flag if dh^2 > JeansCoeff*Pres/Dens^2
 //                                --> When COMOVING is on, G has been replaced by a*G, where a is the scale factor
+//                JeansKj_Factor: Precomputed factor for the ELBDM quantum-Jeans criterion
+//                                (k_J^4 = JeansKj_Factor*rho = 16*pi*G*a*rho*eta^2, NULL_REAL otherwise)
 //                Spectral_Cond : Input variable storing the spectral refinement condition
 //
 // Return      :  "true"  if any  of the refinement criteria is satisfied
@@ -56,7 +58,7 @@ bool Flag_Check( const int lv, const int PID, const int i, const int j, const in
                  const real LCool[][PS1][PS1],
                  const real *Lohner_Var, const real *Lohner_Ave, const real *Lohner_Slope, const int Lohner_NVar,
                  const real ParCount[][PS1][PS1], const real ParDens[][PS1][PS1], const real JeansCoeff,
-                 const real Spectral_Cond, const real *Spectral_Cond3D,
+                 const double JeansKj_Factor, const real Spectral_Cond, const real *Spectral_Cond3D,
                  const int Spectral_i0, const int Spectral_j0, const int Spectral_k0, const real Spectral_Thr,
                  const bool Spectral_UseSon )
 {
@@ -219,6 +221,20 @@ bool Flag_Check( const int lv, const int PID, const int i, const int j, const in
       const real Pres_1Cell = Pres       [k][j][i];
 
       Flag |= (  SQR(amr->dh[lv]) > JeansCoeff*Pres_1Cell/SQR( Dens_1Cell )  );
+      if ( Flag )    return Flag;
+   }
+#  endif
+
+
+// check quantum-Jeans length on ELBDM fluid levels
+// ===========================================================================================
+#  if ( MODEL == ELBDM  &&  ELBDM_SCHEME == ELBDM_HYBRID  &&  defined GRAVITY )
+   if ( OPT__FLAG_JEANS  &&  !amr->use_wave_flag[lv]  &&  lv+1 < ELBDM_FIRST_WAVE_LEVEL )
+   {
+      const double rho = MAX( (double)Fluid[DENS][k][j][i], (double)TINY_NUMBER );
+      const double kJ  = pow( JeansKj_Factor*rho, 0.25 );       // k_J^4 = JeansKj_Factor*rho = 16*pi*G*a*rho*eta^2
+      const double NJ  = 2.0*M_PI/( kJ*amr->dh[lv] );           // cells per quantum-Jeans length
+      Flag |= ( NJ < FlagTable_Jeans[lv] );
       if ( Flag )    return Flag;
    }
 #  endif

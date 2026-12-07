@@ -917,7 +917,7 @@ void Init_ResetParameter()
 
 
 // disable the refinement flag of Jeans length if GRAVITY is disabled
-#  if ( MODEL == HYDRO  &&  !defined GRAVITY )
+#  if ( ( MODEL == HYDRO  ||  ( MODEL == ELBDM && ELBDM_SCHEME == ELBDM_HYBRID ) )  &&  !defined GRAVITY )
    if ( OPT__FLAG_JEANS )
    {
       OPT__FLAG_JEANS = false;

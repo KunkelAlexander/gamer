@@ -17,7 +17,8 @@ static bool Flag_IterateCells( const int Mode, const int lv, const int PID, cons
                                const real *Interf_Var, const real Spectral_Cond,
                                const real *Spectral_Cond3D, const int Spectral_i0, const int Spectral_j0,
                                const int Spectral_k0, const real Spectral_Thr, const bool Spectral_UseSon,
-                               const int SibID_Array[][3][3], const int FlagBuf, const real JeansCoeff_Factor );
+                               const int SibID_Array[][3][3], const int FlagBuf, const real JeansCoeff_Factor,
+                               const double JeansKj_Factor );
 
 
 
@@ -96,6 +97,17 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 #  else
    const real JeansCoeff_Factor       = NULL_REAL;
 #  endif // #if ( MODEL == HYDRO  &&  defined GRAVITY ) ... else ...
+
+// factor for the ELBDM quantum-Jeans criterion on fluid levels: k_J^4 = JeansKj_Factor*rho = 16*pi*G*a*rho*eta^2
+#  if ( MODEL == ELBDM  &&  ELBDM_SCHEME == ELBDM_HYBRID  &&  defined GRAVITY )
+#  ifdef COMOVING
+   const double JeansKj_Factor       = 16.0*M_PI*NEWTON_G*Time[lv]*SQR(ELBDM_ETA);
+#  else
+   const double JeansKj_Factor       = 16.0*M_PI*NEWTON_G*SQR(ELBDM_ETA);
+#  endif
+#  else
+   const double JeansKj_Factor       = NULL_REAL;
+#  endif // #if ( MODEL == ELBDM  &&  ELBDM_SCHEME == ELBDM_HYBRID  &&  defined GRAVITY ) ... else ...
 #  ifndef GRAVITY
    const OptPotBC_t OPT__BC_POT       = BC_POT_NONE;
 #  endif
@@ -664,7 +676,7 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
                                               Lohner_Var+LocalID*Lohner_Stride, Lohner_Ave, Lohner_Slope, Lohner_NVar,
                                               ParCount, ParDens, Interf_Var+LocalID*Interf_Stride, Spectral_Cond,
                                               NULL, 0, 0, 0, Spectral_Thr, false,
-                                              SibID_Array, FlagBuf, JeansCoeff_Factor );
+                                              SibID_Array, FlagBuf, JeansCoeff_Factor, JeansKj_Factor );
 #           endif
 
 
@@ -763,7 +775,7 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
                                               Lohner_Var+LocalID*Lohner_Stride, Lohner_Ave, Lohner_Slope, Lohner_NVar,
                                               ParCount, ParDens, Interf_Var+LocalID*Interf_Stride, Spectral_Cond,
                                               Spectral_Cond3D, Spec_i0, Spec_j0, Spec_k0, Spectral_Thr, UseSon,
-                                              SibID_Array, FlagBuf, JeansCoeff_Factor );
+                                              SibID_Array, FlagBuf, JeansCoeff_Factor, JeansKj_Factor );
 
 
 //          5. check the derefinement criterion of Lohner if required
@@ -1175,7 +1187,8 @@ bool Flag_IterateCells( const int Mode, const int lv, const int PID, const real 
                         const real *Interf_Var, const real Spectral_Cond,
                         const real *Spectral_Cond3D, const int Spectral_i0, const int Spectral_j0,
                         const int Spectral_k0, const real Spectral_Thr, const bool Spectral_UseSon,
-                        const int SibID_Array[][3][3], const int FlagBuf, const real JeansCoeff_Factor )
+                        const int SibID_Array[][3][3], const int FlagBuf, const real JeansCoeff_Factor,
+                        const double JeansKj_Factor )
 {
 
    if ( Mode != 1  &&  Mode != 2 )  Aux_Error( ERROR_INFO, "unsupported Mode = %d !!\n", Mode );
@@ -1225,7 +1238,7 @@ bool Flag_IterateCells( const int Mode, const int lv, const int PID, const real 
       {
          Flag = Flag_Check( lv, PID, i, j, k, dv, Fluid, Pot, MagCC, Vel, Pres, Lrtz, LCool,
                             Lohner_Var, Lohner_Ave, Lohner_Slope, Lohner_NVar,
-                            ParCount, ParDens, JeansCoeff, Spectral_Cond,
+                            ParCount, ParDens, JeansCoeff, JeansKj_Factor, Spectral_Cond,
                             Spectral_Cond3D, Spectral_i0, Spectral_j0, Spectral_k0, Spectral_Thr, Spectral_UseSon );
       }
 

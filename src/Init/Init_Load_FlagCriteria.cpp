@@ -22,8 +22,10 @@ void Init_Load_FlagCriteria()
    const bool OPT__FLAG_VORTICITY     = false;
    double *FlagTable_Vorticity        = NULL;
 
+#  if ( MODEL != ELBDM  ||  ELBDM_SCHEME != ELBDM_HYBRID )
    const bool OPT__FLAG_JEANS         = false;
    double *FlagTable_Jeans            = NULL;
+#  endif
 #  endif
 
 #  ifndef MHD
@@ -161,6 +163,7 @@ void Init_Load_FlagCriteria()
       }
 
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID )
+      FlagTable_Jeans       [lv]    = -1.0;
       for (int t=0; t<4; t++) {
       FlagTable_Interference[lv][t] = -1.0;
       }

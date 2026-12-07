@@ -169,6 +169,8 @@ extern double           FlagTable_Interference[NLEVEL-1][4];
 extern double           DT__HYBRID_CFL, DT__HYBRID_CFL_INIT, DT__HYBRID_VELOCITY, DT__HYBRID_VELOCITY_INIT;
 extern bool             ELBDM_MATCH_PHASE;
 extern int              ELBDM_FIRST_WAVE_LEVEL;
+extern bool             OPT__FLAG_JEANS;                        // quantum-Jeans refinement on fluid levels (requires GRAVITY)
+extern double           FlagTable_Jeans[NLEVEL-1];              // per-level threshold N_J = 2*pi/(k_J*dh)
 #endif // # if ( ELBDM_SCHEME == ELBDM_HYBRID )
 
 extern bool             OPT__FLAG_SPECTRAL;

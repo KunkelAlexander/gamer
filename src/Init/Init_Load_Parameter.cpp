@@ -198,6 +198,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__FLAG_SPECTRAL_LOCAL",   &OPT__FLAG_SPECTRAL_LOCAL,        false,           Useless_bool,  Useless_bool   );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    ReadPara->Add( "OPT__FLAG_INTERFERENCE",     &OPT__FLAG_INTERFERENCE,          false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__FLAG_JEANS",            &OPT__FLAG_JEANS,                 false,           Useless_bool,  Useless_bool   );
 #  endif
 #  endif // #if ( MODEL == ELBDM )
    ReadPara->Add( "OPT__FLAG_LOHNER_FORM",      &OPT__FLAG_LOHNER_FORM,           LOHNER_FLASH2,   1,             4              );
