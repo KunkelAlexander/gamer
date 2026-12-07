@@ -3,6 +3,7 @@
 #if ( MODEL == ELBDM )
 
 #include <complex.h>
+#include <cmath>
 
 #define flag_spectral_float double
 typedef std::complex<real>                complex_type;
@@ -30,6 +31,128 @@ const static flag_spectral_float  Flag_Spectral_Polynomials[FLAG_SPECTRAL_ORDER]
 {0.0015503894602372355823738381275234132772311568260192871093750000, -0.0170542840626095905387504814143539988435804843902587890625000000, 0.0837210308528107266523576868166856002062559127807617187500000000, -0.2387599768765342744814006437081843614578247070312500000000000000, 0.4263571015652398155104663146630628034472465515136718750000000000, -0.4604656696904589896490733735845424234867095947265625000000000000, 0.2046514087513151003427935847867047414183616638183593750000000000, 0.2046514087513151003427935847867047414183616638183593750000000000, -0.4604656696904589896490733735845424234867095947265625000000000000, 0.4263571015652398155104663146630628034472465515136718750000000000, -0.2387599768765342744814006437081843614578247070312500000000000000, 0.0837210308528107266523576868166856002062559127807617187500000000, -0.0170542840626095905387504814143539988435804843902587890625000000, 0.0015503894602372355823738381275234132772311568260192871093750000},
 {-0.0003100778920474471056327459006496383153717033565044403076171875, 0.0040310125966168128611166743269222934031859040260314941406250000, -0.0241860755797008754319765699847266660071909427642822265625000000, 0.0886822771255698777403964072618691716343164443969726562500000000, -0.2217056928139246874120971142474445514380931854248046875000000000, 0.3990702470650644428928899287711828947067260742187500000000000000, -0.5320936627534192941979540592001285403966903686523437500000000000, 0.5320936627534192941979540592001285403966903686523437500000000000, -0.3990702470650644428928899287711828947067260742187500000000000000, 0.2217056928139246874120971142474445514380931854248046875000000000, -0.0886822771255698777403964072618691716343164443969726562500000000, 0.0241860755797008754319765699847266660071909427642822265625000000, -0.0040310125966168128611166743269222934031859040260314941406250000, 0.0003100778920474471056327459006496383153717033565044403076171875},
 };
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// OPT__FLAG_SPECTRAL_MODE 2: resolution criterion in units of the local phase advance per cell
+//
+// Idea        :  For every window of FLAG_SPECTRAL_M2_NWIN consecutive cells along a row, take the
+//                per-edge phase advance  theta_e = | arg( psi_{t+1} conj(psi_t) ) |  (radians per cell, = k dx
+//                for a plane wave, i.e. 2*pi/PPW) with the energy weight  w_e = ( |psi_t|^2 + |psi_{t+1}|^2 ) / 2 .
+//                The window value is the energy-weighted upper quantile of theta_e: the largest theta such that
+//                at least a fraction FLAG_SPECTRAL_M2_QFRAC of the window energy sits on edges with an advance
+//                >= theta.  A cell keeps the maximum over all windows (3 directions) that cover it.
+//                --> the value is the local k dx in radians and does not depend on the wave amplitude, on the
+//                    phase, on the level or on a low-level broadband noise floor; the threshold has the same
+//                    meaning on every level:  threshold = 2*pi/PPW_min  (1.40 <-> 4.5 PPW, pi/2 <-> 4 PPW)
+//                --> edges where |psi| is small carry little weight, so nodes/vortex cores do not trigger it
+//
+// Note        :  Window length 8 and quantile 0.25 were tuned offline on a halo snapshot (see REPORT.md)
+//-------------------------------------------------------------------------------------------------------
+#define FLAG_SPECTRAL_M2_NWIN    8
+#define FLAG_SPECTRAL_M2_QFRAC   0.25
+
+static void Prepare_for_Spectral_Criterion_Mode2( const real *Var1D, real *Cond3D )
+{
+
+   const int  GhostSize = 1;
+   const int  Size1D    = PS2 + 2*GhostSize;
+   const int  NWin      = FLAG_SPECTRAL_M2_NWIN;
+   const int  NEdge     = NWin - 1;
+   const int  NRowEdge  = Size1D - 1;
+
+   const real* Re1D = Var1D;
+   const real* Im1D = Var1D + CUBE(Size1D);
+
+   flag_spectral_float Th[Size1D], Wt[Size1D];     // per-edge phase advance and energy weight of one row
+
+   for (int t=0; t<CUBE(PS2); t++)   Cond3D[t] = (real)0.0;
+
+   for (int XYZ=0; XYZ<3; ++XYZ)
+   for (int k=GhostSize; k<Size1D-GhostSize; k++)
+   for (int j=GhostSize; j<Size1D-GhostSize; j++)
+   {
+//    1. edge quantities of this row (same indexing convention as the other modes)
+      flag_spectral_float ReP=0, ImP=0;
+
+      for (int i=0; i<Size1D; i++)
+      {
+         int index;
+
+         switch ( XYZ )
+         {
+            case 0:  index = IDX321( k, j, i, Size1D, Size1D );   break;
+            case 1:  index = IDX321( k, i, j, Size1D, Size1D );   break;
+            default: index = IDX321( i, k, j, Size1D, Size1D );   break;
+         }
+
+         const flag_spectral_float Re = Re1D[index];
+         const flag_spectral_float Im = Im1D[index];
+
+         if ( i > 0 )
+         {
+//          psi_i * conj(psi_{i-1})
+            const flag_spectral_float ZRe = Re*ReP + Im*ImP;
+            const flag_spectral_float ZIm = Im*ReP - Re*ImP;
+            Th[i-1] = fabs( atan2( ZIm, ZRe ) );
+            Wt[i-1] = (flag_spectral_float)0.5*( Re*Re + Im*Im + ReP*ReP + ImP*ImP );
+         }
+
+         ReP = Re;   ImP = Im;
+      } // i
+
+
+//    2. all windows of this row (stride 1)
+      for (int s=0; s<=Size1D-NWin; s++)
+      {
+         flag_spectral_float th[FLAG_SPECTRAL_M2_NWIN-1], wt[FLAG_SPECTRAL_M2_NWIN-1], Tot = 0;
+
+//       insertion sort of the NEdge edges in descending order of the phase advance
+         for (int e=0; e<NEdge; e++)
+         {
+            const flag_spectral_float t0 = Th[s+e], w0 = Wt[s+e];
+            int m = e;
+            while ( m > 0  &&  th[m-1] < t0 )   {  th[m] = th[m-1];  wt[m] = wt[m-1];  m--;  }
+            th[m] = t0;   wt[m] = w0;
+            Tot  += w0;
+         }
+
+         if ( Tot <= (flag_spectral_float)1.0e-30 )   continue;
+
+         const flag_spectral_float Target = (flag_spectral_float)FLAG_SPECTRAL_M2_QFRAC * Tot;
+         flag_spectral_float Cum = 0, WindowCond = th[NEdge-1];
+
+         for (int e=0; e<NEdge; e++)
+         {
+            Cum += wt[e];
+            if ( Cum >= Target )   {  WindowCond = th[e];  break;  }
+         }
+
+         if ( WindowCond <= (flag_spectral_float)0.0 )   continue;
+
+//       3. write the window value to the physical cells covered by the window (array index 1..PS2)
+         const int idx_lo = MAX( s,            1   );
+         const int idx_hi = MIN( s + NWin - 1, PS2 );
+
+         for (int ii=idx_lo; ii<=idx_hi; ii++)
+         {
+            int ix, iy, iz;
+
+            switch ( XYZ )
+            {
+               case 0:  ix = k - 1;   iy = j - 1;    iz = ii - 1;   break;
+               case 1:  ix = k - 1;   iy = ii - 1;   iz = j - 1;    break;
+               default: ix = ii - 1;  iy = k - 1;    iz = j - 1;    break;
+            }
+
+            const int idx = IDX321( ix, iy, iz, PS2, PS2 );
+            Cond3D[idx] = MAX( Cond3D[idx], (real)WindowCond );
+         } // ii
+      } // s
+   } // XYZ, k, j
+
+} // FUNCTION : Prepare_for_Spectral_Criterion_Mode2
 
 
 
@@ -71,6 +194,19 @@ void Prepare_for_Spectral_Criterion( const real *Var1D, real& Cond )
       Aux_Error( ERROR_INFO, "OPT__FLAG_SPECTRAL_N = %d outside of valid range [1, %d] !!\n",
                  OPT__FLAG_SPECTRAL_N, MaxOrder );
 #  endif
+
+// OPT__FLAG_SPECTRAL_MODE 2: scalar condition = maximum of the per-cell condition (identical to the Local version)
+   if ( OPT__FLAG_SPECTRAL_MODE == 2 )
+   {
+      real Cond3D_M2[CUBE(PS2)];
+
+      Prepare_for_Spectral_Criterion_Mode2( Var1D, Cond3D_M2 );
+
+      Cond = (real)0.0;
+      for (size_t t=0; t<CUBE(PS2); t++)   Cond = MAX( Cond, Cond3D_M2[t] );
+
+      return;
+   }
 
    const real* Re1D = Var1D;
    const real* Im1D = Var1D + CUBE(Size1D);
@@ -190,6 +326,12 @@ void Prepare_for_Spectral_Criterion_Local( const real *Var1D, real *Cond3D )
       Aux_Error( ERROR_INFO, "OPT__FLAG_SPECTRAL_N = %d outside of valid range [1, %d] !!\n",
                  OPT__FLAG_SPECTRAL_N, MaxOrder );
 #  endif
+
+   if ( OPT__FLAG_SPECTRAL_MODE == 2 )
+   {
+      Prepare_for_Spectral_Criterion_Mode2( Var1D, Cond3D );
+      return;
+   }
 
    const real* Re1D = Var1D;
    const real* Im1D = Var1D + CUBE(Size1D);
