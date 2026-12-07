@@ -95,8 +95,12 @@ void ELBDM_GramFE_ComputeTimeEvolutionMatrix( gramfe_matmul_float (*output)[2 * 
    long double K, Filter, Coeff;
    gramfe_evo_complex_type ExpCoeff;
 
-   const long double filterDecay  = (long double) 16.0 * (long double) 2.302585092994046; // decay of k-space filter ( 16 * log(10) )
-   const long double filterDegree = (long double) 50;                                     // degree of k-space filter
+// k-space filter exp( -filterDecay*|k/kmax|^(2*filterDegree) - filterTail*|k/kmax|^32 ) with a time-step dependent strength
+// filterDecay = max( FloorA, min( 16*log(10), CoeffA*theta^PowA ) ), theta = dt/(2*Eta*dh^2)   (round 4: constants per candidate K1/K2/K3)
+   const long double theta        = fabsl( (long double)0.5*dt / ( (long double)Eta*SQR((long double)dh) ) );
+   const long double CoeffA = (long double)10.5, PowA = (long double)2.72, FloorA = (long double)1.17e-4, filterTail = (long double)0.0089;   // K1
+   const long double filterDecay  = fmaxl( FloorA, fminl( (long double)16.0*(long double)2.302585092994046, CoeffA*powl( theta, PowA ) ) );
+   const long double filterDegree = (long double) 8;                                      // degree of k-space filter
    const long double kmax         = (long double) M_PI / dh;                              // maximum value of k
    const long double dk           = (long double) + 2.0 * kmax / GRAMFE_FLU_NXT;          // k steps in k-space
    const long double dT           = (long double) - 0.5 * dt / Eta;                       // coefficient in time evolution operator
@@ -122,7 +126,7 @@ void ELBDM_GramFE_ComputeTimeEvolutionMatrix( gramfe_matmul_float (*output)[2 * 
    for (int i=0; i<GRAMFE_FLU_NXT; i++)
    {
       K        = ( i <= GRAMFE_FLU_NXT/2 ) ? dk*i : dk*( i-GRAMFE_FLU_NXT );
-      Filter   = exp( - filterDecay * pow( abs(K/kmax), 2*filterDegree) );
+      Filter   = exp( - filterDecay * pow( abs(K/kmax), 2*filterDegree) - filterTail * pow( abs(K/kmax), 32 ) );
       Coeff    = SQR(K)*dT;
       ExpCoeff = gramfe_evo_complex_type( (gramfe_evo_float) CosineTaylorExpansion(Coeff, cosineNTerms),
                                           (gramfe_evo_float) SineTaylorExpansion(Coeff, sineNTerms) ) * (gramfe_evo_float) Filter;
