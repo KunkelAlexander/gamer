@@ -195,7 +195,7 @@ at the child cells its stencil is centered on.
 If exceeded, the restricted phase is replaced by the phase of the box-averaged wave function, atan2(<Im>,<Re>).
 The restricted density is not changed.
     * **Restriction:**
-Requires `OPT__RESTRICT_ORDER` >= 3. Not written to the HDF5 snapshot header.
+Requires `OPT__RESTRICT_ORDER` >= 3.
 
 <a name="OPT__RESTRICT_GHOST"></a>
 * #### `OPT__RESTRICT_GHOST` &ensp; (0=off, 1=on) &ensp; [0]

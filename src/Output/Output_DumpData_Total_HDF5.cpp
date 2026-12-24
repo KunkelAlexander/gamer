@@ -79,7 +79,7 @@ Procedure for outputting new variables:
 
 
 //-------------------------------------------------------------------------------------------------------
-// Function    :  Output_DumpData_Total_HDF5 (FormatVersion = 2518)
+// Function    :  Output_DumpData_Total_HDF5 (FormatVersion = 2519)
 // Description :  Output all simulation data in the HDF5 format, which can be used as a restart file
 //                or loaded by YT
 //
@@ -298,6 +298,9 @@ Procedure for outputting new variables:
 //                                             SF_CREATE_STAR_MAX_GAS_TEMP, SF_CREATE_STAR_MAX_GAS_JEANSL
 //                2517 : 2026/10/11 --> output INIT_T
 //                2518 : 2026/11/30 --> output FLAG_BUFFER_SIZE_WAVE and OPT__FLAG_SPECTRAL_LOCAL
+//                2519 : 2026/12/24 --> output OPT__DT_EQUAL_SUBSTEP, OPT__RESTRICT_ORDER, OPT__RESTRICT_GHOST, OPT__RES_PHASE_VORTEX,
+//                                             OPT__GRAMFE_UNITARY, GRAMFE_UNITARY_TABLE, OPT__ELBDM_KDK, OPT__INT_KICK_REMOVAL,
+//                                             OPT__FLAG_SPECTRAL_MODE, POT_STENCIL_ORDER, POT_FFT_SYMBOL
 //-------------------------------------------------------------------------------------------------------
 void Output_DumpData_Total_HDF5( const char *FileName )
 {
@@ -1884,7 +1887,7 @@ void FillIn_KeyInfo( KeyInfo_t &KeyInfo, const int NFieldStored )
 
    const time_t CalTime = time( NULL );   // calendar time
 
-   KeyInfo.FormatVersion        = 2518;
+   KeyInfo.FormatVersion        = 2519;
    KeyInfo.Model                = MODEL;
    KeyInfo.NLevel               = NLEVEL;
    KeyInfo.NCompFluid           = NCOMP_FLUID;
@@ -2713,6 +2716,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Dt__SyncChildrenLv      = DT__SYNC_CHILDREN_LV;
    InputPara.Opt__DtUser             = OPT__DT_USER;
    InputPara.Opt__DtLevel            = OPT__DT_LEVEL;
+   InputPara.Opt__Dt_EqualSubstep        = OPT__DT_EQUAL_SUBSTEP;
    InputPara.Opt__RecordDt           = OPT__RECORD_DT;
    InputPara.AutoReduceDt            = AUTO_REDUCE_DT;
    InputPara.AutoReduceDtFactor      = AUTO_REDUCE_DT_FACTOR;
@@ -2764,6 +2768,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__Flag_EngyDensity   = OPT__FLAG_ENGY_DENSITY;
    InputPara.Opt__Flag_Spectral      = OPT__FLAG_SPECTRAL;
    InputPara.Opt__Flag_Spectral_N    = OPT__FLAG_SPECTRAL_N;
+   InputPara.Opt__Flag_Spectral_Mode     = OPT__FLAG_SPECTRAL_MODE;
    InputPara.Opt__Flag_Spectral_Local= OPT__FLAG_SPECTRAL_LOCAL;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    InputPara.Opt__Flag_Interference  = OPT__FLAG_INTERFERENCE;
@@ -2841,6 +2846,10 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.ELBDM_RescaleMassError  = ELBDM_RESCALE_MASS_ERROR;
    InputPara.ELBDM_RescaleMassSteps  = ELBDM_RESCALE_MASS_STEPS;
    InputPara.ELBDM_BaseSpectral      = ELBDM_BASE_SPECTRAL;
+#  if ( WAVE_SCHEME == WAVE_GRAMFE  &&  GRAMFE_SCHEME == GRAMFE_MATMUL )
+   InputPara.Opt__GramFE_Unitary         = OPT__GRAMFE_UNITARY;
+   InputPara.GramFE_UnitaryTable         = GRAMFE_UNITARY_TABLE;
+#  endif
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    InputPara.ELBDM_FirstWaveLevel    = ELBDM_FIRST_WAVE_LEVEL;
 #  endif
@@ -2855,6 +2864,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__FixUp_Electric     = OPT__FIXUP_ELECTRIC;
 #  endif
    InputPara.Opt__FixUp_Restrict     = OPT__FIXUP_RESTRICT;
+   InputPara.Opt__Restrict_Order         = OPT__RESTRICT_ORDER;
    InputPara.FixUpRestrict_Var       = FixUpVar_Restrict;
    InputPara.Opt__CorrAfterAllSync   = OPT__CORR_AFTER_ALL_SYNC;
    InputPara.PassiveFloor_Var        = PassiveFloorMask;
@@ -2915,6 +2925,8 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Pot_GPU_NPGroup         = POT_GPU_NPGROUP;
    InputPara.Opt__GraP5Gradient      = OPT__GRA_P5_GRADIENT;
    InputPara.Opt__SelfGravity        = OPT__SELF_GRAVITY;
+   InputPara.Pot_StencilOrder            = POT_STENCIL_ORDER;
+   InputPara.Pot_FFT_Symbol              = POT_FFT_SYMBOL;
    InputPara.Opt__ExtAcc             = OPT__EXT_ACC;
    InputPara.Opt__ExtPot             = OPT__EXT_POT;
    InputPara.ExtPotTable_Name        = EXT_POT_TABLE_NAME;
@@ -3051,6 +3063,10 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
 #  if ( MODEL == ELBDM )
    InputPara.Opt__Int_Phase              = OPT__INT_PHASE;
    InputPara.Opt__Res_Phase              = OPT__RES_PHASE;
+   InputPara.Opt__Res_Phase_Vortex       = OPT__RES_PHASE_VORTEX;
+   InputPara.Opt__Restrict_Ghost         = OPT__RESTRICT_GHOST;
+   InputPara.Opt__ELBDM_KDK              = OPT__ELBDM_KDK;
+   InputPara.Opt__Int_KickRemoval        = OPT__INT_KICK_REMOVAL;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    InputPara.Opt__Hybrid_Match_Phase     = ELBDM_MATCH_PHASE;
 #  endif
@@ -3830,6 +3846,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Dt__SyncChildrenLv",      HOFFSET(InputPara_t,Dt__SyncChildrenLv     ), H5T_NATIVE_DOUBLE  );
    H5Tinsert( H5_TypeID, "Opt__DtUser",             HOFFSET(InputPara_t,Opt__DtUser            ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__DtLevel",            HOFFSET(InputPara_t,Opt__DtLevel           ), H5T_NATIVE_INT     );
+   H5Tinsert( H5_TypeID, "Opt__Dt_EqualSubstep",    HOFFSET(InputPara_t,Opt__Dt_EqualSubstep  ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__RecordDt",           HOFFSET(InputPara_t,Opt__RecordDt          ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "AutoReduceDt",            HOFFSET(InputPara_t,AutoReduceDt           ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "AutoReduceDtFactor",      HOFFSET(InputPara_t,AutoReduceDtFactor     ), H5T_NATIVE_DOUBLE  );
@@ -3873,6 +3890,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__Flag_EngyDensity",   HOFFSET(InputPara_t,Opt__Flag_EngyDensity  ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__Flag_Spectral",      HOFFSET(InputPara_t,Opt__Flag_Spectral     ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__Flag_Spectral_N",    HOFFSET(InputPara_t,Opt__Flag_Spectral_N   ), H5T_NATIVE_INT     );
+   H5Tinsert( H5_TypeID, "Opt__Flag_Spectral_Mode", HOFFSET(InputPara_t,Opt__Flag_Spectral_Mode), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Flag_Spectral_Local",HOFFSET(InputPara_t,Opt__Flag_Spectral_Local),H5T_NATIVE_INT    );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    H5Tinsert( H5_TypeID, "Opt__Flag_Interference",  HOFFSET(InputPara_t,Opt__Flag_Interference ), H5T_NATIVE_INT     );
@@ -3958,6 +3976,10 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "ELBDM_RescaleMassError",  HOFFSET(InputPara_t,ELBDM_RescaleMassError ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "ELBDM_RescaleMassSteps",  HOFFSET(InputPara_t,ELBDM_RescaleMassSteps ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "ELBDM_BaseSpectral",      HOFFSET(InputPara_t,ELBDM_BaseSpectral     ), H5T_NATIVE_INT     );
+#  if ( WAVE_SCHEME == WAVE_GRAMFE  &&  GRAMFE_SCHEME == GRAMFE_MATMUL )
+   H5Tinsert( H5_TypeID, "Opt__GramFE_Unitary",     HOFFSET(InputPara_t,Opt__GramFE_Unitary   ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "GramFE_UnitaryTable",     HOFFSET(InputPara_t,GramFE_UnitaryTable   ), H5_TypeID_VarStr            );
+#  endif
 
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    H5Tinsert( H5_TypeID, "ELBDM_FirstWaveLevel",    HOFFSET(InputPara_t,ELBDM_FirstWaveLevel   ), H5T_NATIVE_INT     );
@@ -3973,6 +3995,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__FixUp_Electric",     HOFFSET(InputPara_t,Opt__FixUp_Electric    ), H5T_NATIVE_INT     );
 #  endif
    H5Tinsert( H5_TypeID, "Opt__FixUp_Restrict",     HOFFSET(InputPara_t,Opt__FixUp_Restrict    ), H5T_NATIVE_INT     );
+   H5Tinsert( H5_TypeID, "Opt__Restrict_Order",     HOFFSET(InputPara_t,Opt__Restrict_Order   ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "FixUpRestrict_Var",       HOFFSET(InputPara_t,FixUpRestrict_Var      ), H5T_NATIVE_LONG    );
    H5Tinsert( H5_TypeID, "Opt__CorrAfterAllSync",   HOFFSET(InputPara_t,Opt__CorrAfterAllSync  ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "PassiveFloor_Var",        HOFFSET(InputPara_t,PassiveFloor_Var       ), H5T_NATIVE_LONG    );
@@ -4043,6 +4066,8 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Pot_GPU_NPGroup",         HOFFSET(InputPara_t,Pot_GPU_NPGroup        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__GraP5Gradient",      HOFFSET(InputPara_t,Opt__GraP5Gradient     ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__SelfGravity",        HOFFSET(InputPara_t,Opt__SelfGravity       ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Pot_StencilOrder",        HOFFSET(InputPara_t,Pot_StencilOrder      ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Pot_FFT_Symbol",          HOFFSET(InputPara_t,Pot_FFT_Symbol        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ExtAcc",             HOFFSET(InputPara_t,Opt__ExtAcc            ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ExtPot",             HOFFSET(InputPara_t,Opt__ExtPot            ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "ExtPotTable_Name",        HOFFSET(InputPara_t,ExtPotTable_Name       ), H5_TypeID_VarStr            );
@@ -4159,6 +4184,10 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
 #  if ( MODEL == ELBDM )
    H5Tinsert( H5_TypeID, "Opt__Int_Phase",          HOFFSET(InputPara_t,Opt__Int_Phase         ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Res_Phase",          HOFFSET(InputPara_t,Opt__Res_Phase         ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__Res_Phase_Vortex",   HOFFSET(InputPara_t,Opt__Res_Phase_Vortex ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__Restrict_Ghost",     HOFFSET(InputPara_t,Opt__Restrict_Ghost   ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__ELBDM_KDK",          HOFFSET(InputPara_t,Opt__ELBDM_KDK        ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__Int_KickRemoval",    HOFFSET(InputPara_t,Opt__Int_KickRemoval  ), H5T_NATIVE_INT              );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    H5Tinsert( H5_TypeID, "Opt__Hybrid_Match_Phase", HOFFSET(InputPara_t,Opt__Hybrid_Match_Phase), H5T_NATIVE_INT              );
 #  endif

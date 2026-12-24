@@ -504,6 +504,7 @@ struct InputPara_t
    double Dt__SyncChildrenLv;
    int    Opt__DtUser;
    int    Opt__DtLevel;
+   int    Opt__Dt_EqualSubstep;
    int    Opt__RecordDt;
    int    AutoReduceDt;
    double AutoReduceDtFactor;
@@ -554,6 +555,7 @@ struct InputPara_t
    int    Opt__Flag_EngyDensity;
    int    Opt__Flag_Spectral;
    int    Opt__Flag_Spectral_N;
+   int    Opt__Flag_Spectral_Mode;
    int    Opt__Flag_Spectral_Local;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    int    Opt__Flag_Interference;
@@ -631,6 +633,10 @@ struct InputPara_t
    int    ELBDM_RescaleMassError;
    int    ELBDM_RescaleMassSteps;
    int    ELBDM_BaseSpectral;
+#  if ( WAVE_SCHEME == WAVE_GRAMFE  &&  GRAMFE_SCHEME == GRAMFE_MATMUL )
+   int    Opt__GramFE_Unitary;
+   char  *GramFE_UnitaryTable;
+#  endif
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    int    ELBDM_FirstWaveLevel;
 #  endif
@@ -645,6 +651,7 @@ struct InputPara_t
    int    Opt__FixUp_Electric;
 #  endif
    int    Opt__FixUp_Restrict;
+   int    Opt__Restrict_Order;
    long   FixUpRestrict_Var;
    int    Opt__CorrAfterAllSync;
    long   PassiveFloor_Var;
@@ -693,6 +700,8 @@ struct InputPara_t
    int    Pot_GPU_NPGroup;
    int    Opt__GraP5Gradient;
    int    Opt__SelfGravity;
+   int    Pot_StencilOrder;
+   int    Pot_FFT_Symbol;
    int    Opt__ExtAcc;
    int    Opt__ExtPot;
    char  *ExtPotTable_Name;
@@ -809,6 +818,10 @@ struct InputPara_t
 #  if ( MODEL == ELBDM )
    int    Opt__Int_Phase;
    int    Opt__Res_Phase;
+   int    Opt__Res_Phase_Vortex;
+   int    Opt__Restrict_Ghost;
+   int    Opt__ELBDM_KDK;
+   int    Opt__Int_KickRemoval;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    int    Opt__Hybrid_Match_Phase;
 #  endif

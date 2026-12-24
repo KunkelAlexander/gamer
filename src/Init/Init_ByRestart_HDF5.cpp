@@ -2091,6 +2091,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Dt__SyncChildrenLv",      &RS.Dt__SyncChildrenLv,      SID, TID, NonFatal, &RT.Dt__SyncChildrenLv,       1, NonFatal );
    LoadField( "Opt__DtUser",             &RS.Opt__DtUser,             SID, TID, NonFatal, &RT.Opt__DtUser,              1, NonFatal );
    LoadField( "Opt__DtLevel",            &RS.Opt__DtLevel,            SID, TID, NonFatal, &RT.Opt__DtLevel,             1, NonFatal );
+   LoadField( "Opt__Dt_EqualSubstep",    &RS.Opt__Dt_EqualSubstep,    SID, TID, NonFatal, &RT.Opt__Dt_EqualSubstep,    1, NonFatal );
    LoadField( "Opt__RecordDt",           &RS.Opt__RecordDt,           SID, TID, NonFatal, &RT.Opt__RecordDt,            1, NonFatal );
    LoadField( "AutoReduceDt",            &RS.AutoReduceDt,            SID, TID, NonFatal, &RT.AutoReduceDt,             1, NonFatal );
    LoadField( "AutoReduceDtFactor",      &RS.AutoReduceDtFactor,      SID, TID, NonFatal, &RT.AutoReduceDtFactor,       1, NonFatal );
@@ -2137,6 +2138,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__Flag_Spectral",      &RS.Opt__Flag_Spectral,      SID, TID, NonFatal, &RT.Opt__Flag_Spectral,       1, NonFatal );
    LoadField( "Opt__Flag_Spectral_Local",&RS.Opt__Flag_Spectral_Local,SID,TID,NonFatal, &RT.Opt__Flag_Spectral_Local, 1, NonFatal );
    LoadField( "Opt__Flag_Spectral_N",    &RS.Opt__Flag_Spectral_N,    SID, TID, NonFatal, &RT.Opt__Flag_Spectral_N,     1, NonFatal );
+   LoadField( "Opt__Flag_Spectral_Mode", &RS.Opt__Flag_Spectral_Mode, SID, TID, NonFatal, &RT.Opt__Flag_Spectral_Mode, 1, NonFatal );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    LoadField( "Opt__Flag_Interference",  &RS.Opt__Flag_Interference,  SID, TID, NonFatal, &RT.Opt__Flag_Interference,   1, NonFatal );
 #  endif
@@ -2213,6 +2215,10 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "ELBDM_RescaleMassError",  &RS.ELBDM_RescaleMassError,  SID, TID, NonFatal, &RT.ELBDM_RescaleMassError,   1, NonFatal );
    LoadField( "ELBDM_RescaleMassSteps",  &RS.ELBDM_RescaleMassSteps,  SID, TID, NonFatal, &RT.ELBDM_RescaleMassSteps,   1, NonFatal );
    LoadField( "ELBDM_BaseSpectral",      &RS.ELBDM_BaseSpectral,      SID, TID, NonFatal, &RT.ELBDM_BaseSpectral,       1, NonFatal );
+#  if ( WAVE_SCHEME == WAVE_GRAMFE  &&  GRAMFE_SCHEME == GRAMFE_MATMUL )
+   LoadField( "Opt__GramFE_Unitary",     &RS.Opt__GramFE_Unitary,     SID, TID, NonFatal, &RT.Opt__GramFE_Unitary,     1, NonFatal );
+   LoadField( "GramFE_UnitaryTable",     &RS.GramFE_UnitaryTable,     SID, TID, NonFatal,  RT.GramFE_UnitaryTable,     1, NonFatal );
+#  endif
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
 // ELBDM_FIRST_WAVE_LEVEL currently cannot be changed upon restart because the code cannot robustly handle the conversion
 // from Re/Im to Dens/Phase due to the phase ambiguity introduced by vortices
@@ -2229,6 +2235,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__FixUp_Electric",     &RS.Opt__FixUp_Electric,     SID, TID, NonFatal, &RT.Opt__FixUp_Electric,      1, NonFatal );
 #  endif
    LoadField( "Opt__FixUp_Restrict",     &RS.Opt__FixUp_Restrict,     SID, TID, NonFatal, &RT.Opt__FixUp_Restrict,      1, NonFatal );
+   LoadField( "Opt__Restrict_Order",     &RS.Opt__Restrict_Order,     SID, TID, NonFatal, &RT.Opt__Restrict_Order,     1, NonFatal );
    LoadField( "FixUpRestrict_Var",       &RS.FixUpRestrict_Var,       SID, TID, NonFatal, &RT.FixUpRestrict_Var,        1, NonFatal );
    LoadField( "Opt__CorrAfterAllSync",   &RS.Opt__CorrAfterAllSync,   SID, TID, NonFatal, &RT.Opt__CorrAfterAllSync,    1, NonFatal );
    LoadField( "PassiveFloor_Var",        &RS.PassiveFloor_Var,        SID, TID, NonFatal, &RT.PassiveFloor_Var,         1, NonFatal );
@@ -2273,6 +2280,8 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Pot_GPU_NPGroup",         &RS.Pot_GPU_NPGroup,         SID, TID, NonFatal, &RT.Pot_GPU_NPGroup,          1, NonFatal );
    LoadField( "Opt__GraP5Gradient",      &RS.Opt__GraP5Gradient,      SID, TID, NonFatal, &RT.Opt__GraP5Gradient,       1, NonFatal );
    LoadField( "Opt__SelfGravity",        &RS.Opt__SelfGravity,        SID, TID, NonFatal, &RT.Opt__SelfGravity,         1, NonFatal );
+   LoadField( "Pot_StencilOrder",        &RS.Pot_StencilOrder,        SID, TID, NonFatal, &RT.Pot_StencilOrder,        1, NonFatal );
+   LoadField( "Pot_FFT_Symbol",          &RS.Pot_FFT_Symbol,          SID, TID, NonFatal, &RT.Pot_FFT_Symbol,          1, NonFatal );
    LoadField( "Opt__ExtAcc",             &RS.Opt__ExtAcc,             SID, TID, NonFatal, &RT.Opt__ExtAcc,              1, NonFatal );
    LoadField( "Opt__ExtPot",             &RS.Opt__ExtPot,             SID, TID, NonFatal, &RT.Opt__ExtPot,              1, NonFatal );
    LoadField( "ExtPotTable_Name",        &RS.ExtPotTable_Name,        SID, TID, NonFatal,  RT.ExtPotTable_Name,         1, NonFatal );
@@ -2386,6 +2395,10 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
 #  if ( MODEL == ELBDM )
    LoadField( "Opt__Int_Phase",          &RS.Opt__Int_Phase,          SID, TID, NonFatal, &RT.Opt__Int_Phase,           1, NonFatal );
    LoadField( "Opt__Res_Phase",          &RS.Opt__Res_Phase,          SID, TID, NonFatal, &RT.Opt__Res_Phase,           1, NonFatal );
+   LoadField( "Opt__Res_Phase_Vortex",   &RS.Opt__Res_Phase_Vortex,   SID, TID, NonFatal, &RT.Opt__Res_Phase_Vortex,   1, NonFatal );
+   LoadField( "Opt__Restrict_Ghost",     &RS.Opt__Restrict_Ghost,     SID, TID, NonFatal, &RT.Opt__Restrict_Ghost,     1, NonFatal );
+   LoadField( "Opt__ELBDM_KDK",          &RS.Opt__ELBDM_KDK,          SID, TID, NonFatal, &RT.Opt__ELBDM_KDK,          1, NonFatal );
+   LoadField( "Opt__Int_KickRemoval",    &RS.Opt__Int_KickRemoval,    SID, TID, NonFatal, &RT.Opt__Int_KickRemoval,    1, NonFatal );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    LoadField( "Opt__Hybrid_Match_Phase", &RS.Opt__Hybrid_Match_Phase, SID, TID, NonFatal, &RT.Opt__Hybrid_Match_Phase,  1, NonFatal );
 #  endif
