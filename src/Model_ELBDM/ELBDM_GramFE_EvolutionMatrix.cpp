@@ -21,9 +21,8 @@ using gramfe_evo_complex_type    = std::complex<gramfe_evo_float>;
 
 
 // unitary factors of the evolution matrix for the current time-step (for OPT__GRAMFE_UNITARY)
-// --> also used by CPU_ELBDMSolver_GramFE_MATMUL() to compute the exact mass transfer across patch boundaries
-std::complex<double> GramFE_Unitary_W[PS2][PS2];
-std::complex<double> GramFE_Unitary_V[PS2][PS2];
+static std::complex<double> GramFE_Unitary_W[PS2][PS2];
+static std::complex<double> GramFE_Unitary_V[PS2][PS2];
 
 // table of the unitary factors
 static int                   UniTab_NNode  = 0;       // number of nodes
@@ -286,6 +285,16 @@ void ELBDM_GramFE_ComputeTimeEvolutionMatrix( gramfe_matmul_float (*output)[2 * 
             Matrix[i][j].real( (gramfe_matmul_float) Row[j].real() );
             Matrix[i][j].imag( (gramfe_matmul_float) Row[j].imag() );
          }
+      }
+
+//    append the first layer, which is required for computing the mass transfer across the patch boundaries
+      gramfe_matmul_complex_type *Layer1 = Matrix[PS2];
+
+      for (int i=0; i<PS2; i++)
+      for (int j=0; j<PS2; j++)
+      {
+         Layer1[ i*PS2 + j ].real( (gramfe_matmul_float) GramFE_Unitary_W[i][j].real() );
+         Layer1[ i*PS2 + j ].imag( (gramfe_matmul_float) GramFE_Unitary_W[i][j].imag() );
       }
 
 #     ifdef GPU

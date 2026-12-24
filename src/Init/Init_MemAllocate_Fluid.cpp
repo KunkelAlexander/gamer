@@ -100,7 +100,7 @@ void Init_MemAllocate_Fluid( const int Flu_NPatchGroup, const int Pot_NPatchGrou
 #  endif
 #  endif // FLU_SCHEME
 #  if ( GRAMFE_SCHEME == GRAMFE_MATMUL )
-   h_GramFE_TimeEvo = new gramfe_matmul_float [PS2][ 2*FLU_NXT ];
+   h_GramFE_TimeEvo = new gramfe_matmul_float [GRAMFE_TIMEEVO_NROW][ 2*FLU_NXT ];
 #  endif
 
 } // FUNCTION : Init_MemAllocate_Fluid

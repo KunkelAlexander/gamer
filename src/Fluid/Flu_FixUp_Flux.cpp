@@ -75,7 +75,7 @@ void Flu_FixUp_Flux( const int lv, const long TVar )
 #  endif
 
 #  if ( WAVE_SCHEME == WAVE_GRAMFE )
-   if ( lv != TOP_LEVEL  &&  amr->use_wave_flag[lv+1]  &&  !( OPT__GRAMFE_UNITARY && amr->use_wave_flag[lv] ) )
+   if ( lv != TOP_LEVEL  &&  amr->use_wave_flag[lv+1]  &&  !OPT__GRAMFE_UNITARY )
       Aux_Error( ERROR_INFO, "WAVE_GRAMFE does not support the option OPT__FIXUP_FLUX !!\n" );
 #  endif
 
@@ -120,11 +120,13 @@ void Flu_FixUp_Flux( const int lv, const long TVar )
 
 
 //       local spectral method: distribute the correction over all PS1 cells of the column normal to the face
-//       --> rescale the wave function by one factor per column, which leaves the phase unchanged
+//       --> rescale the density (and the wave function on wave levels) by one factor per column, which leaves the phase unchanged
 //       --> correcting only the cell adjacent to the face would introduce small-scale noise
 #        if ( MODEL == ELBDM  &&  WAVE_SCHEME == WAVE_GRAMFE )
-         if ( OPT__GRAMFE_UNITARY  &&  amr->use_wave_flag[lv] )
+//       --> apply to all faces next to wave levels, including the faces of patches on a fluid level (ELBDM_HYBRID)
+         if ( OPT__GRAMFE_UNITARY  &&  lv < TOP_LEVEL  &&  amr->use_wave_flag[lv+1] )
          {
+            const bool FaIsWave   = amr->use_wave_flag[lv];
             const int didx_normal = ( s/2 == 0 ) ? 1 : ( s/2 == 1 ) ? PS1 : SQR(PS1);
             const int didx_m      = didx[s/2][1];
             const int didx_n      = didx[s/2][0];
@@ -152,14 +154,20 @@ void Flu_FixUp_Flux( const int lv, const long TVar )
                {
                   const int Idx = Idx0 + t*didx_normal;
 
-                  Real[Idx] *= Rescale;
-                  Imag[Idx] *= Rescale;
-                  Dens[Idx]  = SQR( Real[Idx] ) + SQR( Imag[Idx] );
+                  if ( FaIsWave )
+                  {
+                     Real[Idx] *= Rescale;
+                     Imag[Idx] *= Rescale;
+                     Dens[Idx]  = SQR( Real[Idx] ) + SQR( Imag[Idx] );
+                  }
+
+                  else
+                     Dens[Idx] *= Factor;
                }
             }
 
             continue;
-         } // if ( OPT__GRAMFE_UNITARY  &&  amr->use_wave_flag[lv] )
+         } // if ( OPT__GRAMFE_UNITARY  &&  lv < TOP_LEVEL  &&  amr->use_wave_flag[lv+1] )
 #        endif // #if ( MODEL == ELBDM  &&  WAVE_SCHEME == WAVE_GRAMFE )
 
 

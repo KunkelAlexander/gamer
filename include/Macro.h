@@ -790,6 +790,10 @@
 //  total size of extended region
 #   define GRAMFE_FLU_NXT     ( FLU_NXT + GRAMFE_ND )
 
+//  number of rows of the time evolution array for GRAMFE_MATMUL
+//  --> PS2 x FLU_NXT evolution matrix followed by the PS2 x PS2 matrix of the first unitary layer (for OPT__GRAMFE_UNITARY)
+#   define GRAMFE_TIMEEVO_NROW   ( PS2 + ( SQR(PS2) + FLU_NXT - 1 )/FLU_NXT )
+
 # endif // # if ( MODEL == ELBDM  &&  WAVE_SCHEME == WAVE_GRAMFE )
 
 

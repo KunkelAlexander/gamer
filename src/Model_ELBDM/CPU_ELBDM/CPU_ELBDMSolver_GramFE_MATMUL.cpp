@@ -64,10 +64,14 @@ namespace gramfe_matmul_gsl = gsl_double_precision;
 namespace gramfe_matmul_gsl = gsl_single_precision;
 #endif
 
-// unitary factors of the evolution matrix for the current time-step (for OPT__GRAMFE_UNITARY)
-extern std::complex<double> GramFE_Unitary_W[PS2][PS2];
-
 #endif // #ifdef __CUDACC__ ... else ...
+
+// precision for summing up the mass transfer across patch boundaries (for OPT__GRAMFE_UNITARY)
+#ifdef __CUDACC__
+using gramfe_flux_float = gramfe_matmul_float;
+#else
+using gramfe_flux_float = double;
+#endif
 
 #ifdef __CUDACC__
 # define CGPU_FLU_BLOCK_SIZE_X FLU_BLOCK_SIZE_X
@@ -124,7 +128,8 @@ static void CUFLU_Advance( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
                            gramfe_input_complex_type s_Out      [][PS2],
                            gramfe_matmul_complex_type* s_TimeEvo,
                            const bool FinalOut, const int XYZ, const real MinDens,
-                           real g_Flux[][9][NFLUX_TOTAL][ SQR(PS2) ], const bool StoreUnitaryFlux, const real dh_dt );
+                           real g_Flux[][9][NFLUX_TOTAL][ SQR(PS2) ], const bool StoreFlux, const real dh_dt,
+                           gramfe_matmul_complex_type *s_Layer1, gramfe_flux_float s_dMass[][3*PS1] );
 
 
 
@@ -137,16 +142,17 @@ static void CUFLU_Advance( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
 // Note        :  1. The three-dimensional evolution is achieved by applying x, y, and z operators successively.
 //                2. With OPT__GRAMFE_UNITARY, the evolution matrix conserves mass and the exact mass transfer across the
 //                   patch boundaries is stored in g_Flux[] for the flux fix-up operation
-//                   --> Not supported by GPU yet
 //
 // Parameter   :  g_Fluid_In  : Array storing the input variables (only REAL/IMAG)
 //                g_Fluid_Out : Array to store the output variables (DENS/REAL/IMAG)
-//                g_Flux      : Array to store the output fluxes (CPU only and only for OPT__GRAMFE_UNITARY)
+//                g_Flux      : Array to store the output fluxes (only for OPT__GRAMFE_UNITARY)
 //                g_TimeEvo   : Array to store complex PS2 * FLU_NXT matrix that evolves wave function in time
+//                              --> Followed by the complex PS2 * PS2 matrix of the first unitary layer (only for StoreFlux)
 //                NPatchGroup : Number of patch groups to be evaluated
 //                dt          : Time interval to advance solution
 //                dh          : Grid size
 //                Eta         : Particle mass / Planck constant
+//                StoreFlux   : true --> store the mass transfer across the patch boundaries (only for OPT__GRAMFE_UNITARY)
 //                XYZ         : true  : x->y->z ( forward sweep)
 //                              false : z->y->x (backward sweep)
 //                              --> Meaningless since the operators along different directions
@@ -175,6 +181,7 @@ void CPU_ELBDMSolver_GramFE_MATMUL(   real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT
 // create memories for columns of input field
    __shared__ gramfe_input_complex_type s_In [FLU_BLOCK_SIZE_Y][FLU_NXT];
    __shared__ gramfe_input_complex_type s_Out[FLU_BLOCK_SIZE_Y][PS2];
+   __shared__ gramfe_flux_float s_dMass[FLU_BLOCK_SIZE_Y][3*PS1];
 
    const int NPatchGroup = NULL_INT;
 
@@ -183,6 +190,7 @@ void CPU_ELBDMSolver_GramFE_MATMUL(   real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT
 //###OPTIMIZATION: allocate memory only once right here
    gramfe_input_complex_type (*s_In) [FLU_NXT] = NULL;
    gramfe_input_complex_type (*s_Out)[PS2]     = NULL;
+   gramfe_flux_float         (*s_dMass)[3*PS1] = NULL;
 #  endif
 
 // time evolution matrix
@@ -206,43 +214,45 @@ void CPU_ELBDMSolver_GramFE_MATMUL(   real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT
       s_LinEvolve[ col*PS2 + row ] = g_LinEvolve[i];
    }
 
+// first unitary layer (row-major order, no transposition)
+   __shared__ gramfe_matmul_complex_type s_Layer1[PS2 * PS2];
+
+   if ( StoreFlux )
+   for (uint i=tid; i<PS2*PS2; i+=NThread)   s_Layer1[i] = g_LinEvolve[ PS2*FLU_NXT + i ];
+
    __syncthreads();
 
 #  else // #ifdef __CUDACC__
    gramfe_matmul_complex_type* s_TimeEvo = (gramfe_matmul_complex_type *) g_TimeEvo;
+   gramfe_matmul_complex_type* s_Layer1  = s_TimeEvo + PS2*FLU_NXT;
 #  endif // #ifdef __CUDACC__ ... else ...
 
 
-// only the unitary evolution matrix allows for well-defined fluxes
-#  ifdef __CUDACC__
-   const bool StoreUnitaryFlux = false;
-#  else
-   const bool StoreUnitaryFlux = ( StoreFlux  &&  OPT__GRAMFE_UNITARY );
-#  endif
-   const real dh_dt            = dh/dt;
+// convert the mass transferred across a face to flux
+   const real dh_dt = dh/dt;
 
 
    if ( XYZ )
    {
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                                   0,              0, s_In, s_Out, s_TimeEvo, false, 0, MinDens,
-                     g_Flux, StoreUnitaryFlux, dh_dt );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                      FLU_GHOST_SIZE,              0, s_In, s_Out, s_TimeEvo, false, 3, MinDens,
-                     g_Flux, StoreUnitaryFlux, dh_dt );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                      FLU_GHOST_SIZE, FLU_GHOST_SIZE, s_In, s_Out, s_TimeEvo, true,  6, MinDens,
-                     g_Flux, StoreUnitaryFlux, dh_dt );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
    } else {
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                                   0,              0, s_In, s_Out, s_TimeEvo, false, 6, MinDens,
-                     g_Flux, StoreUnitaryFlux, dh_dt );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                                   0, FLU_GHOST_SIZE, s_In, s_Out, s_TimeEvo, false, 3, MinDens,
-                     g_Flux, StoreUnitaryFlux, dh_dt );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                      FLU_GHOST_SIZE, FLU_GHOST_SIZE, s_In, s_Out, s_TimeEvo, true,  0, MinDens,
-                     g_Flux, StoreUnitaryFlux, dh_dt );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
    }
 
 } // FUNCTION : CUFLU_ELBDMSolver_GramFE_MATMUL
@@ -273,9 +283,11 @@ void CPU_ELBDMSolver_GramFE_MATMUL(   real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT
 //                              6 : Update the solution in the z direction
 //                              --> This parameter is also used to determine the place to store the output fluxes
 //                MinDens     : Minimum allowed density
-//                g_Flux           : Global memory array to store the output fluxes
-//                StoreUnitaryFlux : true --> store the fluxes
-//                dh_dt            : dh/dt, which converts the mass transferred across a face to flux
+//                g_Flux      : Global memory array to store the output fluxes
+//                StoreFlux   : true --> store the output fluxes (only for OPT__GRAMFE_UNITARY)
+//                dh_dt       : dh/dt, which converts the mass transferred across a face to flux
+//                s_Layer1    : Shared memory array that stores the matrix of the first unitary layer
+//                s_dMass     : Shared memory array to store the mass transferred across the three faces of each column
 //-------------------------------------------------------------------------------------------------------
 GPU_DEVICE
 void CUFLU_Advance( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
@@ -287,7 +299,8 @@ void CUFLU_Advance( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
                     gramfe_matmul_complex_type* s_TimeEvo,
                     const bool FinalOut,
                     const int XYZ, const real MinDens,
-                    real g_Flux[][9][NFLUX_TOTAL][ SQR(PS2) ], const bool StoreUnitaryFlux, const real dh_dt )
+                    real g_Flux[][9][NFLUX_TOTAL][ SQR(PS2) ], const bool StoreFlux, const real dh_dt,
+                    gramfe_matmul_complex_type *s_Layer1, gramfe_flux_float s_dMass[][3*PS1] )
 {
 
    const uint size_j       = FLU_NXT -  j_gap * 2; // number of y-columns to be updated
@@ -305,13 +318,14 @@ void CUFLU_Advance( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
 //    create arrays for columns of various intermediate fields on the heap
       gramfe_matmul_complex_type* s_In_1PG  = (gramfe_matmul_complex_type*) malloc( FLU_NXT * sizeof(gramfe_matmul_complex_type) );
       gramfe_matmul_complex_type* s_Out_1PG = (gramfe_matmul_complex_type*) malloc(     PS2 * sizeof(gramfe_matmul_complex_type) );
+      gramfe_flux_float s_dMass_1PG[1][3*PS1];
 
       gramfe_matmul_gsl::vector_complex_const_view Input_view  = gramfe_matmul_gsl::vector_complex_const_view_array ( (gramfe_matmul_gsl::gsl_real*) s_In_1PG ,      FLU_NXT );
       gramfe_matmul_gsl::vector_complex_view       Output_view = gramfe_matmul_gsl::vector_complex_view_array       ( (gramfe_matmul_gsl::gsl_real*) s_Out_1PG, PS2          );
       gramfe_matmul_gsl::matrix_complex_const_view Evo_view    = gramfe_matmul_gsl::matrix_complex_const_view_array ( (gramfe_matmul_gsl::gsl_real*) s_TimeEvo, PS2, FLU_NXT );
 
 //    in CPU mode, every thread works on one patch group at a time and corresponds to one block in the grid of the GPU solver
-#     pragma omp for schedule( runtime ) private ( s_In, s_Out )
+#     pragma omp for schedule( runtime ) private ( s_In, s_Out, s_dMass )
       for (int bx=0; bx<NPatchGroup; bx++)
 #     endif
       {
@@ -332,6 +346,8 @@ void CUFLU_Advance( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
 
          s_In  = (gramfe_input_complex_type (*)[FLU_NXT]) s_In_1PG;
          s_Out = (gramfe_input_complex_type (*)[PS2])    s_Out_1PG;
+
+         s_dMass = s_dMass_1PG;
 
 #        endif // # ifdef __CUDACC__ ... else ...
 
@@ -388,47 +404,81 @@ void CUFLU_Advance( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
 #           else
             gramfe_matmul_gsl::blas_cgemv(CblasNoTrans, {1.0, 0.0}, &Evo_view.matrix, &Input_view.vector, {0.0, 0.0}, &Output_view.vector);
 
+#           endif // #ifdef __CUDACC__ ... else ...
+
 
 //          2.1 store the exact mass transfer across the left, central, and right faces of this patch group
-//          --> layer 1 (W) exchanges mass across the left and right faces, layer 2 (V) exchanges mass across the central face
-//          --> since both layers are unitary, the transfer equals the mass change on one side of each face
-//          --> only for columns inside the patch group
-            const int jj = (int)( j_gap + Column0 % size_j ) - FLU_GHOST_SIZE;
-            const int kk = (int)( k_gap + Column0 / size_j ) - FLU_GHOST_SIZE;
-
-            if ( StoreUnitaryFlux  &&  jj >= 0  &&  jj < PS2  &&  kk >= 0  &&  kk < PS2 )
+//          --> the evolution matrix is the product of two layers of unitary matrices
+//              layer 1 acts on the cells [-8 ... 7] and [8 ... 23] --> only exchanges mass across the left and right faces
+//              layer 2 acts on the cells [ 0 ... 15]               --> only exchanges mass across the central face
+//          --> the mass transfer equals the mass change on one side of each face
+            if ( StoreFlux )
             {
-               const gramfe_input_complex_type *In  = s_In [0];   // cells -8 ... 23
-               const gramfe_input_complex_type *Out = s_Out[0];   // cells  0 ... 15
-
-               double MassL_New=0.0, MassL_Old=0.0;               // cells  0 ...  7 after/before layer 1
-               double MassR_New=0.0, MassR_Old=0.0;               // cells  8 ... 15 after/before layer 1
-               double MassC_New=0.0;                              // cells  8 ... 15 after layer 2
-
-               for (int t=0; t<PS1; t++)
+//             mass change of each cell
+//             --> s_dMass[][0 ... 7] / [8 ... 15] / [16 ... 23]: contributions to the left/central/right faces
+               CELL_LOOP(FLU_NXT, FLU_GHOST_SIZE, FLU_GHOST_SIZE)
                {
-                  std::complex<double> SumL=0.0, SumR=0.0;
+                  const uint t    = si - FLU_GHOST_SIZE;              // cell index within the patch group
+                  const uint Row  = ( t < PS1 ) ? t + PS1 : t - PS1;  // row    of the layer-1 matrix acting on this cell
+                  const uint Col0 = ( t < PS1 ) ? 0       : PS2;      // offset of the layer-1 input data
 
-                  for (int u=0; u<PS2; u++)
+                  gramfe_flux_float Re=0.0, Im=0.0;
+
+                  for (uint u=0; u<PS2; u++)
                   {
-                     SumL += GramFE_Unitary_W[t+PS1][u]*std::complex<double>( In[u    ] );
-                     SumR += GramFE_Unitary_W[t    ][u]*std::complex<double>( In[u+PS2] );
+                     const gramfe_flux_float M_Re = s_Layer1[ Row*PS2 + u ].real();
+                     const gramfe_flux_float M_Im = s_Layer1[ Row*PS2 + u ].imag();
+                     const gramfe_flux_float P_Re = s_In[sj][ Col0 + u ].real();
+                     const gramfe_flux_float P_Im = s_In[sj][ Col0 + u ].imag();
+
+                     Re += M_Re*P_Re - M_Im*P_Im;
+                     Im += M_Re*P_Im + M_Im*P_Re;
                   }
 
-                  MassL_New += std::norm( SumL );
-                  MassR_New += std::norm( SumR );
-                  MassL_Old += SQR( (double)In [t+PS1].real() ) + SQR( (double)In [t+PS1].imag() );
-                  MassR_Old += SQR( (double)In [t+PS2].real() ) + SQR( (double)In [t+PS2].imag() );
-                  MassC_New += SQR( (double)Out[t+PS1].real() ) + SQR( (double)Out[t+PS1].imag() );
+                  const gramfe_flux_float In_Re  = s_In [sj][si].real();
+                  const gramfe_flux_float In_Im  = s_In [sj][si].imag();
+                  const gramfe_flux_float Out_Re = s_Out[sj][t ].real();
+                  const gramfe_flux_float Out_Im = s_Out[sj][t ].imag();
+
+//                (a-b)*(a+b) is less sensitive to round-off errors than a^2-b^2
+                  const gramfe_flux_float dLayer1 = ( Re - In_Re )*( Re + In_Re ) + ( Im - In_Im )*( Im + In_Im );
+                  const gramfe_flux_float dLayer2 = ( Out_Re - Re )*( Out_Re + Re ) + ( Out_Im - Im )*( Out_Im + Im );
+
+                  if ( t < PS1 )
+                     s_dMass[sj][t      ] =  dLayer1;
+                  else
+                  {
+                     s_dMass[sj][t      ] =  dLayer2;
+                     s_dMass[sj][t + PS1] = -dLayer1;
+                  }
+               } // CELL_LOOP(FLU_NXT, FLU_GHOST_SIZE, FLU_GHOST_SIZE)
+
+#              ifdef __CUDACC__
+               __syncthreads();
+#              endif
+
+//             sum up all contributions; skip the columns outside the patch group
+               for (Idx=tid; Idx<NColumnOnce*3; Idx+=NThread)
+               {
+                  const uint Face = Idx % 3;
+                  sj = Idx / 3;
+                  j  = j_gap + ( sj + Column0 ) % size_j;
+                  k  = k_gap + ( sj + Column0 ) / size_j;
+
+                  if (  j >= FLU_GHOST_SIZE  &&  j < FLU_GHOST_SIZE+PS2  &&  k >= FLU_GHOST_SIZE  &&  k < FLU_GHOST_SIZE+PS2  )
+                  {
+                     gramfe_flux_float dMass = 0.0;
+
+                     for (uint t=0; t<PS1; t++)    dMass += s_dMass[sj][ Face*PS1 + t ];
+
+                     g_Flux[bx][ XYZ + Face ][FLUX_DENS][ (k-FLU_GHOST_SIZE)*PS2 + (j-FLU_GHOST_SIZE) ] = dMass*dh_dt;
+                  }
                }
 
-               const int FaceIdx = kk*PS2 + jj;
-
-               g_Flux[bx][XYZ+0][FLUX_DENS][FaceIdx] = (real)( ( MassL_New - MassL_Old )*dh_dt );
-               g_Flux[bx][XYZ+1][FLUX_DENS][FaceIdx] = (real)( ( MassC_New - MassR_New )*dh_dt );
-               g_Flux[bx][XYZ+2][FLUX_DENS][FaceIdx] = (real)( ( MassR_Old - MassR_New )*dh_dt );
-            } // if ( StoreUnitaryFlux && ... )
-#           endif // #ifdef __CUDACC__ ... else ...
+#              ifdef __CUDACC__
+               __syncthreads();
+#              endif
+            } // if ( StoreFlux )
 
 
 //          3. store output back to global memory

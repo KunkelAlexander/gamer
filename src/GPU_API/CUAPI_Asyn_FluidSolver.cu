@@ -693,12 +693,13 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
               dt, 1.0/dh, ELBDM_Eta, StoreFlux, XYZ, MinDens, cufftdx_workspace, cufftdx_iworkspace );
 
 #     elif ( GRAMFE_SCHEME == GRAMFE_MATMUL )
+//       only the unitary evolution matrix has well-defined fluxes
          CUFLU_ELBDMSolver_GramFE_MATMUL <<< NPatch_per_Stream[s], BlockDim_FluidSolver, 0, Stream[s] >>>
             ( d_Flu_Array_F_In  + UsedPatch[s],
               d_Flu_Array_F_Out + UsedPatch[s],
               d_Flux_Array      + UsedPatch[s],
               d_Flu_TimeEvo,
-              dt, dh, ELBDM_Eta, StoreFlux, XYZ, MinDens );
+              dt, dh, ELBDM_Eta, StoreFlux && OPT__GRAMFE_UNITARY, XYZ, MinDens );
 #     else
 #        error : ERROR : unsupported GRAMFE_SCHEME !!
 #     endif // GRAMFE_SCHEME

@@ -1536,20 +1536,9 @@ void Aux_Check_Parameter()
 
 #  elif ( WAVE_SCHEME == WAVE_GRAMFE )
 
-#  ifdef GPU
-   const bool UnitaryFlux = false;
-#  else
-   const bool UnitaryFlux = OPT__GRAMFE_UNITARY;
-#  endif
-
-   if ( OPT__FIXUP_FLUX  &&  !UnitaryFlux )
+   if ( OPT__FIXUP_FLUX  &&  !OPT__GRAMFE_UNITARY )
       Aux_Message( stderr, "WARNING : OPT__FIXUP_FLUX will not be applied on wave levels when %s is on !!\n",
                    "WAVE_SCHEME == WAVE_GRAMFE" );
-
-#  ifdef GPU
-   if ( OPT__GRAMFE_UNITARY )
-      Aux_Message( stderr, "WARNING : OPT__GRAMFE_UNITARY does not conserve mass across coarse-fine boundaries in the GPU mode !!\n" );
-#  endif
 
    if ( OPT__GRAMFE_UNITARY  &&  !OPT__FIXUP_FLUX )
       Aux_Message( stderr, "WARNING : OPT__GRAMFE_UNITARY does not conserve mass across coarse-fine boundaries when %s is off !!\n",
