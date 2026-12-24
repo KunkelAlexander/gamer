@@ -717,7 +717,8 @@ void Refine( const int lv, const UseLBFunc_t UseLBFunc )
             else                             Monotonicity[v] = Monotonicity_No;
 #           if ( ELBDM_SCHEME == ELBDM_HYBRID )
             } else { // if ( amr->use_wave_flag[lv] )
-            if ( v != PHAS )                 Monotonicity[v] = Monotonicity_Yes;
+            if ( v != PHAS  &&  v != STUB )  Monotonicity[v] = Monotonicity_Yes;
+            else                             Monotonicity[v] = Monotonicity_No;
             } // if ( amr->use_wave_flag[lv] ) ... else ...
 #           endif
 
