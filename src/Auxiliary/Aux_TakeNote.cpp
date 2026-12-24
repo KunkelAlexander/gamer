@@ -1378,6 +1378,9 @@ void Aux_TakeNote()
 #     endif
       fprintf( Note, "OPT__FIXUP_RESTRICT            % d\n",      OPT__FIXUP_RESTRICT      );
       fprintf( Note, "OPT__RESTRICT_ORDER            % d\n",      OPT__RESTRICT_ORDER      );
+#     if ( MODEL == ELBDM )
+      fprintf( Note, "OPT__RESTRICT_GHOST            % d\n",      OPT__RESTRICT_GHOST      );
+#     endif
 
 //    target scalars to be applied fix-up restrict operations
       if ( OPT__FIXUP_RESTRICT ) {

@@ -778,7 +778,7 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 #           endif // # if ( defined( LOAD_BALANCE ) && ELBDM_SCHEME == ELBDM_HYBRID )
 
             TIMING_FUNC(   Flu_FixUp_Restrict( lv, amr->FluSg[lv+1], amr->FluSg[lv], amr->MagSg[lv+1], amr->MagSg[lv],
-                                               NULL_INT, NULL_INT, FixUpVar_Restrict, _MAG ),
+                                               NULL_INT, NULL_INT, FixUpVar_Restrict, _MAG, OPT__RESTRICT_GHOST ),
                            Timer_FixUp[lv],   TIMER_ON   );
 
 //          ABL: replace the restricted coarse data by the reference

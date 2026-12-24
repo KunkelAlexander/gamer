@@ -1444,9 +1444,28 @@ void Aux_Check_Parameter()
 #  endif // WAVE_SCHEME
 
 
+// check the centred restriction with ghost zones
+   if ( OPT__RESTRICT_GHOST )
+   {
+      if ( Flu_ParaBuf < 2 )
+         Aux_Error( ERROR_INFO, "OPT__RESTRICT_GHOST requires Flu_ParaBuf (%d) >= 2 !!\n", Flu_ParaBuf );
+
+#     if ( NCOMP_PASSIVE > 0 )
+         Aux_Error( ERROR_INFO, "OPT__RESTRICT_GHOST does not support passive scalars !!\n" );
+#     endif
+   }
+
+
 // warnings
 // ------------------------------
    if ( MPI_Rank == 0 ) {
+
+   if ( OPT__RESTRICT_GHOST  &&  !OPT__FIXUP_RESTRICT )
+      Aux_Message( stderr, "WARNING : OPT__RESTRICT_GHOST has no effect during the evolution since OPT__FIXUP_RESTRICT is off !!\n" );
+
+   if ( OPT__RESTRICT_GHOST  &&  OPT__RESTRICT_ORDER > 2 )
+      Aux_Message( stderr, "WARNING : OPT__RESTRICT_GHOST replaces OPT__RESTRICT_ORDER (%d) on levels below wave levels !!\n",
+                   OPT__RESTRICT_ORDER );
 
 #  if ( NCOMP_PASSIVE > 0 )
    Aux_Message( stderr, "WARNING : NCOMP_PASSIVE (%d) > 0 but ELBDM does not really support passive scalars !!\n",

@@ -177,9 +177,12 @@ static bool Restrict4_VortexNearby( const real Phase[PS2][PS2][PS2], const int i
 //                                HYDRO with MHD : _MAGX, _MAGY, _MAGZ, _MAG
 //                                ELBDM          : none
 //                            --> But it currently does not distinguish _MAGX, _MAGY, _MAGZ, and _MAG
+//                UseGhostZone : Use ELBDM_RestrictGhostZone() for density and wave function (ELBDM wave levels only)
+//                               --> Requires up-to-date data in the buffer patches on level "FaLv+1"
 //-------------------------------------------------------------------------------------------------------
 void Flu_FixUp_Restrict( const int FaLv, const int SonFluSg, const int FaFluSg, const int SonMagSg, const int FaMagSg,
-                         const int SonPotSg, const int FaPotSg, const long TVarCC, const long TVarFC )
+                         const int SonPotSg, const int FaPotSg, const long TVarCC, const long TVarFC,
+                         const bool UseGhostZone )
 {
 
    const int SonLv = FaLv + 1;
@@ -289,6 +292,17 @@ void Flu_FixUp_Restrict( const int FaLv, const int SonFluSg, const int FaFluSg, 
       Aux_Message( stderr, "WARNING : no target variable is found in %s !!\n", __FUNCTION__ );
       return;
    }
+
+
+// centred restriction with ghost zones (ELBDM only)
+// --> replaces OPT__RESTRICT_ORDER and OPT__RES_PHASE for density and wave function when the sons use the wave scheme
+#  if ( MODEL == ELBDM )
+   if ( UseGhostZone  &&  ( TVarCC & _DENS )  &&  ResWave  &&  amr->use_wave_flag[SonLv] )
+   {
+      ELBDM_RestrictGhostZone( FaLv, SonFluSg, FaFluSg );
+      return;
+   }
+#  endif
 
 
 // fourth-order restriction (ELBDM only)

@@ -201,7 +201,8 @@ void Flu_Prepare( const int lv, const double PrepTime,
                   const int NPG, const int *PID0_List, LB_GlobalTree* GlobalTree, const double PreKick = 0.0 );
 void Flu_FixUp_Flux( const int lv, const long TVar );
 void Flu_FixUp_Restrict( const int FaLv, const int SonFluSg, const int FaFluSg, const int SonMagSg, const int FaMagSg,
-                         const int SonPotSg, const int FaPotSg, const long TVarCC, const long TVarFC );
+                         const int SonPotSg, const int FaPotSg, const long TVarCC, const long TVarFC,
+                         const bool UseGhostZone = false );
 void Flu_BoundaryCondition_User( real *Array, const int NVar_Flu, const int GhostSize, const int ArraySizeX, const int ArraySizeY,
                                  const int ArraySizeZ, const int Idx_Start[], const int Idx_End[],
                                  const int TFluVarIdxList[], const double Time, const double dh, const double *Corner,
@@ -645,6 +646,7 @@ bool   ELBDM_Flag_EngyDensity( const int i, const int j, const int k, const real
                                const real Imag_Array[], const double Angle_2pi, const double Eps );
 bool   ELBDM_Flag_Interference( const int i, const int j, const int k, const real Var1D[], const double QPThreshold,
                                 const double DensThreshold, const double LapPhaseThreshold, const bool OnlyAtExtrema );
+void   ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFluSg );
 real   ELBDM_UnwrapPhase( const real Phase_Ref, const real Phase_Wrapped );
 real   ELBDM_SetTaylor3Coeff( const real dt, const real dh, const real Eta );
 void   ELBDM_RemoveMotionCM();

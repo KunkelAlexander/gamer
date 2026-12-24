@@ -20,6 +20,7 @@ Parameters described on this page:
 [ELBDM_RESCALE_MASS_STEPS](#ELBDM_RESCALE_MASS_STEPS), &nbsp;
 [OPT__INT_PHASE](#OPT__INT_PHASE), &nbsp;
 [OPT__RES_PHASE](#OPT__RES_PHASE), &nbsp;
+[OPT__RESTRICT_GHOST](#OPT__RESTRICT_GHOST), &nbsp;
 [OPT__RES_PHASE_VORTEX](#OPT__RES_PHASE_VORTEX), &nbsp;
 [SPEC_INT_TABLE_PATH](#SPEC_INT_TABLE_PATH), &nbsp;
 [SPEC_INT_XY_INSTEAD_DEPHA](#SPEC_INT_XY_INSTEAD_DEPHA), &nbsp;
@@ -169,6 +170,18 @@ If exceeded, the restricted phase is replaced by the phase of the box-averaged w
 The restricted density is not changed.
     * **Restriction:**
 Requires `OPT__RESTRICT_ORDER` >= 3. Not written to the HDF5 snapshot header.
+
+<a name="OPT__RESTRICT_GHOST"></a>
+* #### `OPT__RESTRICT_GHOST` &ensp; (0=off, 1=on) &ensp; [0]
+    * **Description:**
+Restrict data from wave levels with centred stencils that use two ghost cells around each child patch group.
+The density is the average over eight child cells plus a fourth-order correction in flux form, which conserves mass exactly.
+The phase always comes from the sixth-order restriction of the real and imaginary parts, so vortices need no special treatment.
+Works for parent patches on both wave and fluid levels and does not add any MPI communication.
+Replaces `OPT__RESTRICT_ORDER`, [OPT__RES_PHASE](#OPT__RES_PHASE), and [OPT__RES_PHASE_VORTEX](#OPT__RES_PHASE_VORTEX)
+whenever the child patches are on a wave level.
+    * **Restriction:**
+Child patches on fluid levels still use `OPT__RESTRICT_ORDER`. Does not support passive scalars.
 
 <a name="SPEC_INT_TABLE_PATH"></a>
 * #### `SPEC_INT_TABLE_PATH` &ensp; (none) &ensp; [none]

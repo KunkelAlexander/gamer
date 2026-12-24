@@ -100,7 +100,8 @@ void Flu_CorrAfterAllSync()
 #     endif
 
 //    we do not restrict potential since it will be recalculated anyway
-      Flu_FixUp_Restrict( lv, amr->FluSg[lv+1], amr->FluSg[lv], amr->MagSg[lv+1], amr->MagSg[lv], NULL_INT, NULL_INT, FixUpVar_Restrict, _MAG );
+      Flu_FixUp_Restrict( lv, amr->FluSg[lv+1], amr->FluSg[lv], amr->MagSg[lv+1], amr->MagSg[lv], NULL_INT, NULL_INT, FixUpVar_Restrict, _MAG,
+                          OPT__RESTRICT_GHOST );
 
 //    ablation hook: the restriction oracle must also replace this restriction (otherwise it leaks back before every dump)
       if ( ABL_ORACLE_RESTRICT )    Abl_OracleRestrict( lv, amr->FluSg[lv], Time[lv] );

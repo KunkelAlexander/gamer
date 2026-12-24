@@ -359,7 +359,7 @@ void Init_ByFile()
       const long ResVar = ( lv < OPT__UM_IC_LEVEL ) ? _TOTAL : FixUpVar_Restrict;
 
       Flu_FixUp_Restrict( lv, amr->FluSg[lv+1], amr->FluSg[lv], amr->MagSg[lv+1], amr->MagSg[lv], NULL_INT, NULL_INT,
-                          ResVar, _MAG );
+                          ResVar, _MAG, OPT__RESTRICT_GHOST );
 
 //    ABL: replace the restricted coarse data by the reference
       if ( ABL_ORACLE_RESTRICT )    Abl_OracleRestrict( lv, amr->FluSg[lv], Time[lv] );
@@ -441,7 +441,7 @@ void Init_ByFile()
 
 //    no need to restrict potential since it will be recalculated later
       Flu_FixUp_Restrict( lv, amr->FluSg[lv+1], amr->FluSg[lv], amr->MagSg[lv+1], amr->MagSg[lv], NULL_INT, NULL_INT,
-                          FixUpVar_Restrict, _MAG );
+                          FixUpVar_Restrict, _MAG, OPT__RESTRICT_GHOST );
 
 #     ifdef LOAD_BALANCE
       Buf_GetBufferData( lv, amr->FluSg[lv], amr->MagSg[lv], NULL_INT, DATA_RESTRICT,    FixUpVar_Restrict, _MAG, NULL_INT,    USELB_YES );
