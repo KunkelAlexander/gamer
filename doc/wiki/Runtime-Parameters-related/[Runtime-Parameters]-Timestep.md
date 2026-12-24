@@ -19,6 +19,7 @@ Parameters described on this page:
 [DT__HYBRID_VELOCITY_INIT](#DT__HYBRID_VELOCITY_INIT), &nbsp;
 [OPT__DT_USER](#OPT__DT_USER), &nbsp;
 [OPT__DT_LEVEL](#OPT__DT_LEVEL), &nbsp;
+[OPT__DT_EQUAL_SUBSTEP](#OPT__DT_EQUAL_SUBSTEP), &nbsp;
 [OPT__RECORD_DT](#OPT__RECORD_DT), &nbsp;
 [AUTO_REDUCE_DT](#AUTO_REDUCE_DT), &nbsp;
 [AUTO_REDUCE_DT_FACTOR](#AUTO_REDUCE_DT_FACTOR), &nbsp;
@@ -210,6 +211,18 @@ Constraints on the timesteps of adjacent levels.
         * `2`: Timesteps of a parent level is fixed to be twice smaller than its parent level
         * `3`: No constraint (except that the timestep of a children level cannot be larger than that of a parent level)
     * **Restriction:**
+
+<a name="OPT__DT_EQUAL_SUBSTEP"></a>
+* #### `OPT__DT_EQUAL_SUBSTEP` &ensp; (0=off, 1=on) &ensp; [0]
+    * **Description:**
+Divide each parent-level step into equal sub-steps instead of taking full steps followed by a short one.
+On the base level, divide the time left until the next data dump (or the end of the simulation) in the same way.
+All timestep criteria still determine the maximum step.
+On refinement levels, it may be exceeded by up to [DT__SYNC_PARENT_LV](#DT__SYNC_PARENT_LV).
+Replaces the synchronization with the children level ([DT__SYNC_CHILDREN_LV](#DT__SYNC_CHILDREN_LV)).
+Steps vary less in size, which reduces the numerical heating of wave dark matter.
+    * **Restriction:**
+For [OPT__DT_LEVEL](#OPT__DT_LEVEL)=3 only.
 
 <a name="OPT__RECORD_DT"></a>
 * #### `OPT__RECORD_DT` &ensp; (0=off, 1=on) &ensp; [1]

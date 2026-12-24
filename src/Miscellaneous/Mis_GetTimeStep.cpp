@@ -336,6 +336,42 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
    if ( DT__MAX >= 0.0 )    dTime_min = MIN( dTime_min, DT__MAX );
 
 
+// 2.5b use equal sub-steps
+// --> divide the time left on the parent level (lv > 0) or until the next data dump or the end of the simulation (lv = 0)
+//     into equal steps instead of taking full steps followed by a short one
+// --> dt criteria still determine the maximum step, which may be exceeded by at most DT__SYNC_PARENT_LV on lv > 0 as in 2.3
+// --> replaces 2.3 and 2.4
+   if ( OPT__DT_EQUAL_SUBSTEP  &&  OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE )
+   {
+      double dTime_max = ( DT__MAX >= 0.0 ) ? DT__MAX : HUGE_NUMBER;
+
+//    maximum step allowed by the dt criteria
+      for (int t=0; t<NdTime; t++)
+      {
+         if (  strcmp( dTime_Name[t], "End_Time"  ) != 0  &&  strcmp( dTime_Name[t], "Data_Dump"  ) != 0  &&
+               strcmp( dTime_Name[t], "Sync_FaLv" ) != 0  &&  strcmp( dTime_Name[t], "Sync_SonLv" ) != 0    )
+            dTime_max = fmin( dTime_max, dTime[t] );
+      }
+
+//    time interval to be divided
+      double dTime_left;
+
+      if ( lv > 0 )
+         dTime_left = dTime_SyncFaLv;
+      else
+      {
+         dTime_left = END_T - Time[lv];
+         if ( DumpByTime )    dTime_left = fmin( dTime_left, DumpTime - Time[lv] );
+      }
+
+//    subtract a tiny value to avoid an additional sub-step caused by round-off errors
+      const double Tolerance = ( lv > 0 ) ? DT__SYNC_PARENT_LV : 0.0;
+      const double NSubStep  = fmax( 1.0, ceil( dTime_left/( dTime_max*(1.0+Tolerance) ) - 1.0e-9 ) );
+
+      dTime_min = ( NSubStep == 1.0 ) ? dTime_left : dTime_left/NSubStep;
+   } // if ( OPT__DT_EQUAL_SUBSTEP  &&  OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE )
+
+
 // 2.6 reduce dt for AUTO_REDUCE_DT
 // --> must do this AFTER checking all other dt criteria
    if ( AUTO_REDUCE_DT )   dTime_min *= AutoReduceDtCoeff;
