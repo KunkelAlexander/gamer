@@ -86,6 +86,14 @@ void Init_Parallelization()
    Flu_ParaBuf = MAX( FLU_GHOST_SIZE, IntGhostSize_Flu );
 #  ifdef GRAVITY
    Pot_ParaBuf = MAX( GRA_GHOST_SIZE, IntGhostSize_Pot );
+#  if ( MODEL == ELBDM )
+// the first half-kick of the KDK scheme is applied to the fluid ghost zones as well
+// --> Flu_Prepare() needs the potential in FLU_GHOST_SIZE (wave levels) and HYB_GHOST_SIZE (fluid levels) ghost cells
+   if ( OPT__ELBDM_KDK )   Pot_ParaBuf = MAX( Pot_ParaBuf, FLU_GHOST_SIZE );
+#  if ( ELBDM_SCHEME == ELBDM_HYBRID )
+   if ( OPT__ELBDM_KDK )   Pot_ParaBuf = MAX( Pot_ParaBuf, HYB_GHOST_SIZE );
+#  endif
+#  endif
    Rho_ParaBuf = MAX( RHO_GHOST_SIZE, IntGhostSize_Rho );
 
    if ( OPT__SELF_GRAVITY )
