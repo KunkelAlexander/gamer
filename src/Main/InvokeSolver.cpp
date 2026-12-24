@@ -211,6 +211,8 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
 
 // evaluate time evolution matrix (once per level per timestep)
 #  if ( GRAMFE_SCHEME == GRAMFE_MATMUL )
+// --> only the fluid solver on wave levels uses it
+   if ( TSolver == FLUID_SOLVER  &&  amr->use_wave_flag[lv] )
    ELBDM_GramFE_ComputeTimeEvolutionMatrix( h_GramFE_TimeEvo, dt, amr->dh[lv], ELBDM_ETA );
 #  endif
 
