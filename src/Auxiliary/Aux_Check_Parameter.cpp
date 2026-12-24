@@ -1439,6 +1439,22 @@ void Aux_Check_Parameter()
 #     error : ERROR : GRAMFE_SCHEME == GRAMFE_MATMUL requires SUPPORT_GSL !!
 #  endif
 
+   if ( OPT__GRAMFE_UNITARY )
+   {
+#     if ( PATCH_SIZE != 8  ||  FLU_GHOST_SIZE != 8 )
+      Aux_Error( ERROR_INFO, "OPT__GRAMFE_UNITARY only supports PATCH_SIZE == 8 and FLU_GHOST_SIZE == 8 !!\n" );
+#     endif
+
+//    the maximum time-step allowed by the table must include the increase for synchronizing with the parent level
+//    --> 0.5*dt/(ELBDM_ETA*dh^2) = 2/pi*DT__FLUID in ELBDM_GetTimeStep_Fluid()
+      const double Theta_max = ELBDM_GramFE_LoadUnitaryTable();
+      const double Theta_dt  = 2.0/M_PI*fmax( DT__FLUID, DT__FLUID_INIT )*( 1.0 + fmax( DT__SYNC_PARENT_LV, 0.0 ) );
+
+      if ( Theta_dt > Theta_max )
+         Aux_Error( ERROR_INFO, "DT__FLUID or DT__FLUID_INIT exceeds the limit (%13.7e) of the table for OPT__GRAMFE_UNITARY !!\n",
+                    0.5*M_PI*Theta_max/( 1.0 + fmax( DT__SYNC_PARENT_LV, 0.0 ) ) );
+   }
+
 #  else // GRAMFE_SCHEME
 #  error : ERROR : unsupported GRAMFE_SCHEME !!
 #  endif // GRAMFE_SCHEME
@@ -1520,11 +1536,27 @@ void Aux_Check_Parameter()
 
 #  elif ( WAVE_SCHEME == WAVE_GRAMFE )
 
-   if ( OPT__FIXUP_FLUX )
+#  ifdef GPU
+   const bool UnitaryFlux = false;
+#  else
+   const bool UnitaryFlux = OPT__GRAMFE_UNITARY;
+#  endif
+
+   if ( OPT__FIXUP_FLUX  &&  !UnitaryFlux )
       Aux_Message( stderr, "WARNING : OPT__FIXUP_FLUX will not be applied on wave levels when %s is on !!\n",
                    "WAVE_SCHEME == WAVE_GRAMFE" );
 
+#  ifdef GPU
+   if ( OPT__GRAMFE_UNITARY )
+      Aux_Message( stderr, "WARNING : OPT__GRAMFE_UNITARY does not conserve mass across coarse-fine boundaries in the GPU mode !!\n" );
+#  endif
+
+   if ( OPT__GRAMFE_UNITARY  &&  !OPT__FIXUP_FLUX )
+      Aux_Message( stderr, "WARNING : OPT__GRAMFE_UNITARY does not conserve mass across coarse-fine boundaries when %s is off !!\n",
+                   "OPT__FIXUP_FLUX" );
+
 #  ifdef CONSERVE_MASS
+   if ( !OPT__GRAMFE_UNITARY )
    Aux_Message( stderr, "WARNING : mass is not conserved with the %s solver even though CONSERVE_MASS is on !!\n",
                 "WAVE_GRAMFE" );
 #  endif // #  ifdef CONSERVE_MASS

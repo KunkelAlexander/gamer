@@ -374,6 +374,10 @@ void Init_Load_Parameter()
    ReadPara->Add( "ELBDM_RESCALE_MASS_ERROR",   &ELBDM_RESCALE_MASS_ERROR,        false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "ELBDM_RESCALE_MASS_STEPS",   &ELBDM_RESCALE_MASS_STEPS,        100,             1,             NoMax_int      );
    ReadPara->Add( "ELBDM_BASE_SPECTRAL",        &ELBDM_BASE_SPECTRAL,             false,           Useless_bool,  Useless_bool   );
+#  if ( WAVE_SCHEME == WAVE_GRAMFE  &&  GRAMFE_SCHEME == GRAMFE_MATMUL )
+   ReadPara->Add( "OPT__GRAMFE_UNITARY",        &OPT__GRAMFE_UNITARY,             false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "GRAMFE_UNITARY_TABLE",        GRAMFE_UNITARY_TABLE,            NoDef_str,       Useless_str,   Useless_str    );
+#  endif
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    ReadPara->Add( "ELBDM_MATCH_PHASE",          &ELBDM_MATCH_PHASE,               true,            Useless_bool,  Useless_bool   );
    ReadPara->Add( "ELBDM_FIRST_WAVE_LEVEL",     &ELBDM_FIRST_WAVE_LEVEL,         -1,               1,             NoMax_int      );

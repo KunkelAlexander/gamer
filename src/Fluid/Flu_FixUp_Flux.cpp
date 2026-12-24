@@ -75,7 +75,7 @@ void Flu_FixUp_Flux( const int lv, const long TVar )
 #  endif
 
 #  if ( WAVE_SCHEME == WAVE_GRAMFE )
-   if ( lv != TOP_LEVEL  &&  amr->use_wave_flag[lv+1] )
+   if ( lv != TOP_LEVEL  &&  amr->use_wave_flag[lv+1]  &&  !( OPT__GRAMFE_UNITARY && amr->use_wave_flag[lv] ) )
       Aux_Error( ERROR_INFO, "WAVE_GRAMFE does not support the option OPT__FIXUP_FLUX !!\n" );
 #  endif
 
@@ -117,6 +117,50 @@ void Flu_FixUp_Flux( const int lv, const long TVar )
 //       skip the faces not adjacent to the coarse-fine boundaries
          const real (*FluxPtr)[PS1][PS1] = amr->patch[0][lv][PID]->flux[s];
          if ( FluxPtr == NULL  )  continue;
+
+
+//       local spectral method: distribute the correction over all PS1 cells of the column normal to the face
+//       --> rescale the wave function by one factor per column, which leaves the phase unchanged
+//       --> correcting only the cell adjacent to the face would introduce small-scale noise
+#        if ( MODEL == ELBDM  &&  WAVE_SCHEME == WAVE_GRAMFE )
+         if ( OPT__GRAMFE_UNITARY  &&  amr->use_wave_flag[lv] )
+         {
+            const int didx_normal = ( s/2 == 0 ) ? 1 : ( s/2 == 1 ) ? PS1 : SQR(PS1);
+            const int didx_m      = didx[s/2][1];
+            const int didx_n      = didx[s/2][0];
+
+            real *Dens = amr->patch[FluSg][lv][PID]->fluid[DENS][0][0];
+            real *Real = amr->patch[FluSg][lv][PID]->fluid[REAL][0][0];
+            real *Imag = amr->patch[FluSg][lv][PID]->fluid[IMAG][0][0];
+
+            for (int m=0; m<PS1; m++)
+            for (int n=0; n<PS1; n++)
+            {
+               const int Idx0 = m*didx_m + n*didx_n;
+               double ColumnMass = 0.0;
+
+               for (int t=0; t<PS1; t++)  ColumnMass += Dens[ Idx0 + t*didx_normal ];
+
+               const double Factor = 1.0 + (double)FluxPtr[FLUX_DENS][m][n]*Const[s]/ColumnMass;
+
+//             skip unphysical corrections
+               if ( !( Factor > 0.0 )  ||  !Aux_IsFinite( Factor ) )   continue;
+
+               const double Rescale = sqrt( Factor );
+
+               for (int t=0; t<PS1; t++)
+               {
+                  const int Idx = Idx0 + t*didx_normal;
+
+                  Real[Idx] *= Rescale;
+                  Imag[Idx] *= Rescale;
+                  Dens[Idx]  = SQR( Real[Idx] ) + SQR( Imag[Idx] );
+               }
+            }
+
+            continue;
+         } // if ( OPT__GRAMFE_UNITARY  &&  amr->use_wave_flag[lv] )
+#        endif // #if ( MODEL == ELBDM  &&  WAVE_SCHEME == WAVE_GRAMFE )
 
 
 //       set the pointers to the target face

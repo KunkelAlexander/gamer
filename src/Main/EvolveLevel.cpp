@@ -811,6 +811,7 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 //                 (which requires the coarse-grid B field updated by Flu_FixUp_Restrict() and MHD_FixUp_Electric())
 //             --> do not apply the flux fix-up on base level when ELBDM_BASE_SPECTRAL is enabled
 //             --> do not apply the flux fix-up when using the local spectral method
+//                 except between two wave levels when adopting the norm-conserving evolution matrix (OPT__GRAMFE_UNITARY)
 
          bool DisableFixupFlux = false;
 
@@ -823,7 +824,12 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 #        endif // # if ( ELBDM_SCHEME == ELBDM_HYBRID )
 #        if ( WAVE_SCHEME == WAVE_GRAMFE )
 //       disable fixup for local spectral method on wave levels
+//       --> GPU solver does not store the fluxes required by OPT__GRAMFE_UNITARY yet
+#        ifdef GPU
          DisableFixupFlux |= true;
+#        else
+         DisableFixupFlux |= !( OPT__GRAMFE_UNITARY  &&  amr->use_wave_flag[lv] );
+#        endif
 #        endif // # if ( WAVE_SCHEME == WAVE_GRAMFE )
 #        if ( ELBDM_SCHEME == ELBDM_HYBRID )
          }

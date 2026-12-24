@@ -20,6 +20,19 @@ using gramfe_matmul_complex_type = std::complex<gramfe_matmul_float>;
 using gramfe_evo_complex_type    = std::complex<gramfe_evo_float>;
 
 
+// unitary factors of the evolution matrix for the current time-step (for OPT__GRAMFE_UNITARY)
+// --> also used by CPU_ELBDMSolver_GramFE_MATMUL() to compute the exact mass transfer across patch boundaries
+std::complex<double> GramFE_Unitary_W[PS2][PS2];
+std::complex<double> GramFE_Unitary_V[PS2][PS2];
+
+// table of the unitary factors
+static int                   UniTab_NNode  = 0;       // number of nodes
+static int                   UniTab_NPoint = 0;       // number of points for Lagrange interpolation
+static double                UniTab_Theta1 = 0.0;     // theta = 0.5*dt/(Eta*dh^2) corresponding to a normalized step of unity
+static double               *UniTab_Node   = NULL;    // normalized steps of all nodes
+static std::complex<double> *UniTab_Data[2] = { NULL, NULL };  // W and V at all nodes
+
+
 
 
 //-------------------------------------------------------------------------------------------------------
@@ -79,9 +92,166 @@ static long double SineTaylorExpansion( const long double x, const int Nterms ) 
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GramFE_LoadUnitaryTable
+// Description :  Load the table of the norm-conserving evolution matrix
+//
+// Note        :  1. Invoked by Aux_Check_Parameter() and ELBDM_GramFE_SetUnitaryFactors()
+//                2. Work only once
+//                3. Table filename is set by GRAMFE_UNITARY_TABLE
+//                   --> tool/table_maker/GramFE_Unitary/gramfe_unitary.tab
+//                4. Table format (binary, float64): number of nodes N, number of interpolation points, theta of a unity step,
+//                                                   steps[N], W[N][16][16][2], V[N][16][16][2]
+//
+// Parameter   :  None
+//
+// Return      :  Maximum time-step covered by the table in units of 0.5*dt/(Eta*dh^2)
+//-------------------------------------------------------------------------------------------------------
+double ELBDM_GramFE_LoadUnitaryTable()
+{
+
+   if ( UniTab_NNode == 0 )
+   {
+      const char *FileName = GRAMFE_UNITARY_TABLE;
+
+      if ( !Aux_CheckFileExist(FileName) )
+         Aux_Error( ERROR_INFO, "table \"%s\" (GRAMFE_UNITARY_TABLE) does not exist !!\n", FileName );
+
+      FILE  *File = fopen( FileName, "rb" );
+      double Header[3];
+
+      if ( File == NULL  ||  fread( Header, sizeof(double), 3, File ) != 3 )
+         Aux_Error( ERROR_INFO, "cannot read the header of the table \"%s\" !!\n", FileName );
+
+      const int NNode  = (int)Header[0];
+      const int NPoint = (int)Header[1];
+
+      if ( NPoint < 2  ||  NNode < NPoint  ||  NNode > 100000  ||  !( Header[2] > 0.0 ) )
+         Aux_Error( ERROR_INFO, "incorrect header in the table \"%s\" !!\n", FileName );
+
+      const size_t Size = (size_t)NNode*SQR(PS2);
+
+      UniTab_Node = new double [NNode];
+      bool Success = ( fread( UniTab_Node, sizeof(double), NNode, File ) == (size_t)NNode );
+
+      for (int f=0; f<2; f++)
+      {
+         UniTab_Data[f] = new std::complex<double> [Size];
+         Success &= ( fread( UniTab_Data[f], sizeof(std::complex<double>), Size, File ) == Size );
+      }
+
+      fclose( File );
+
+      if ( !Success )   Aux_Error( ERROR_INFO, "table \"%s\" is incomplete !!\n", FileName );
+
+      UniTab_NNode  = NNode;
+      UniTab_NPoint = NPoint;
+      UniTab_Theta1 = Header[2];
+   } // if ( UniTab_NNode == 0 )
+
+   return UniTab_Theta1*UniTab_Node[ UniTab_NNode-1 ];
+
+} // FUNCTION : ELBDM_GramFE_LoadUnitaryTable
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GramFE_SetUnitaryFactors
+// Description :  Set the unitary matrices GramFE_Unitary_W/V for a given time-step
+//
+// Note        :  1. The evolution is split into two layers of 16x16 unitary matrices
+//                      layer 1: W acts on the cells [-8...7], [8...23], ... of a patch group
+//                      layer 2: V acts on the cells [ 0...15], ... of a patch group
+//                   --> total mass is conserved to machine precision for any time-step
+//                2. Matrices are interpolated between the table nodes
+//                   --> followed by the Newton-Schulz iteration X -> X*(3-X^H*X)/2 to restore unitarity
+//
+// Parameter   :  Theta : 0.5*dt/(Eta*dh^2)
+//
+// Return      :  GramFE_Unitary_W, GramFE_Unitary_V
+//-------------------------------------------------------------------------------------------------------
+static void ELBDM_GramFE_SetUnitaryFactors( const double Theta )
+{
+
+   typedef std::complex<double> cmpl;
+
+   ELBDM_GramFE_LoadUnitaryTable();
+
+   const double  Dt     = Theta/UniTab_Theta1;
+   const double *Node   = UniTab_Node;
+   const int     NNode  = UniTab_NNode;
+   const int     NPoint = UniTab_NPoint;
+
+   if ( Dt > Node[NNode-1]*(1.0+1.0e-6)  ||  Dt < Node[0] )
+      Aux_Error( ERROR_INFO, "time-step (0.5*dt/(Eta*dh^2) = %13.7e) lies outside the table (%13.7e ... %13.7e) !!\n",
+                 Theta, Node[0]*UniTab_Theta1, Node[NNode-1]*UniTab_Theta1 );
+
+// select the interpolation nodes
+   int Idx0 = 0;
+   while ( Idx0 < NNode  &&  Node[Idx0] < Dt )  Idx0++;
+   Idx0 = MIN( MAX( Idx0-NPoint/2, 0 ), NNode-NPoint );
+
+   for (int f=0; f<2; f++)
+   {
+      cmpl (*X)[PS2] = ( f == 0 ) ? GramFE_Unitary_W : GramFE_Unitary_V;
+
+//    Lagrange interpolation
+      for (int i=0; i<PS2; i++)
+      for (int j=0; j<PS2; j++)  X[i][j] = 0.0;
+
+      for (int p=0; p<NPoint; p++)
+      {
+         const cmpl *Table = UniTab_Data[f] + (size_t)(Idx0+p)*SQR(PS2);
+         double Weight = 1.0;
+
+         for (int q=0; q<NPoint; q++)
+            if ( q != p )  Weight *= ( Dt - Node[Idx0+q] ) / ( Node[Idx0+p] - Node[Idx0+q] );
+
+         for (int i=0; i<PS2; i++)
+         for (int j=0; j<PS2; j++)  X[i][j] += Weight*Table[ i*PS2 + j ];
+      }
+
+//    restore unitarity
+      const int MaxIter = 8;
+
+      for (int Iter=0; Iter<MaxIter; Iter++)
+      {
+         cmpl   S[PS2][PS2], Y[PS2][PS2];
+         double MaxErr = 0.0;
+
+         for (int i=0; i<PS2; i++)
+         for (int j=0; j<PS2; j++)
+         {
+            const double Unity = ( i == j ) ? 1.0 : 0.0;
+            cmpl Sum = 0.0;
+            for (int k=0; k<PS2; k++)  Sum += std::conj( X[k][i] )*X[k][j];
+
+            MaxErr  = fmax( MaxErr, std::abs( Sum - Unity ) );
+            S[i][j] = 1.5*Unity - 0.5*Sum;
+         }
+
+         if ( MaxErr < 5.0e-16 )    break;
+
+         for (int i=0; i<PS2; i++)
+         for (int j=0; j<PS2; j++)
+         {
+            Y[i][j] = 0.0;
+            for (int k=0; k<PS2; k++)  Y[i][j] += X[i][k]*S[k][j];
+         }
+
+         memcpy( X, Y, sizeof(Y) );
+      } // for (int Iter=0; Iter<MaxIter; Iter++)
+   } // for (int f=0; f<2; f++)
+
+} // FUNCTION : ELBDM_GramFE_SetUnitaryFactors
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  GramFE_ComputeTimeEvolutionMatrix
 // Description :  Compute the time evolution matrix for the Schrödinger equation and store result in output
 //                Transfer it to GPU using synchronous memory copy
+//
+// Note        :  1. Use the norm-conserving matrix from a table if OPT__GRAMFE_UNITARY is on
 //
 // Parameter   :  output : Complex PS2 x 2 * FLU_NXT matrix (contiguous memory block of size 2 * FLU_NXT * PS2 * sizeof(gramfe_matmul_float) bytes)
 //                dt     : Time step
@@ -90,6 +260,41 @@ static long double SineTaylorExpansion( const long double x, const int Nterms ) 
 //-------------------------------------------------------------------------------------------------------
 void ELBDM_GramFE_ComputeTimeEvolutionMatrix( gramfe_matmul_float (*output)[2 * FLU_NXT], const real dt, const real dh, const real Eta )
 {
+
+// norm-conserving evolution matrix
+   if ( OPT__GRAMFE_UNITARY )
+   {
+      ELBDM_GramFE_SetUnitaryFactors( fabs( 0.5*(double)dt/( (double)Eta*(double)dh*(double)dh ) ) );
+
+      gramfe_matmul_complex_type (*Matrix)[FLU_NXT] = (gramfe_matmul_complex_type (*)[FLU_NXT]) output;
+
+      for (int i=0; i<PS2; i++)
+      {
+         std::complex<double> Row[2*PS2];
+
+         for (int j=0; j<2*PS2; j++)   Row[j] = 0.0;
+
+         for (int k=0; k<PS1; k++)
+         for (int j=0; j<PS2; j++)
+         {
+            Row[j      ] += GramFE_Unitary_V[i][k    ]*GramFE_Unitary_W[k+PS1][j];
+            Row[j + PS2] += GramFE_Unitary_V[i][k+PS1]*GramFE_Unitary_W[k    ][j];
+         }
+
+         for (int j=0; j<2*PS2; j++)
+         {
+            Matrix[i][j].real( (gramfe_matmul_float) Row[j].real() );
+            Matrix[i][j].imag( (gramfe_matmul_float) Row[j].imag() );
+         }
+      }
+
+#     ifdef GPU
+      CUAPI_SendGramFEMatrix2GPU( output );
+#     endif
+
+      return;
+   } // if ( OPT__GRAMFE_UNITARY )
+
 
 // set up time evolution operator and filter
    long double K, Filter, Coeff;

@@ -1347,6 +1347,11 @@ void Aux_TakeNote()
       fprintf( Note, "ELBDM_RESCALE_MASS_ERROR       % d\n",         ELBDM_RESCALE_MASS_ERROR);
       fprintf( Note, "ELBDM_RESCALE_MASS_STEPS       % d\n",         ELBDM_RESCALE_MASS_STEPS);
       fprintf( Note, "ELBDM_BASE_SPECTRAL            % d\n",         ELBDM_BASE_SPECTRAL     );
+#     if ( WAVE_SCHEME == WAVE_GRAMFE  &&  GRAMFE_SCHEME == GRAMFE_MATMUL )
+      fprintf( Note, "OPT__GRAMFE_UNITARY            % d\n",         OPT__GRAMFE_UNITARY     );
+      if ( OPT__GRAMFE_UNITARY )
+      fprintf( Note, "GRAMFE_UNITARY_TABLE            %s\n",         GRAMFE_UNITARY_TABLE    );
+#     endif
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID )
       fprintf( Note, "ELBDM_MATCH_PHASE              % d\n",         ELBDM_MATCH_PHASE       );
       fprintf( Note, "ELBDM_FIRST_WAVE_LEVEL         % d\n",         ELBDM_FIRST_WAVE_LEVEL  );

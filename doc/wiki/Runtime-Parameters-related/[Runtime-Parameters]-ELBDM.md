@@ -14,6 +14,8 @@ Parameters described on this page:
 [ELBDM_TAYLOR3_AUTO](#ELBDM_TAYLOR3_AUTO), &nbsp;
 [ELBDM_REMOVE_MOTION_CM](#ELBDM_REMOVE_MOTION_CM), &nbsp;
 [ELBDM_BASE_SPECTRAL](#ELBDM_BASE_SPECTRAL), &nbsp;
+[OPT__GRAMFE_UNITARY](#OPT__GRAMFE_UNITARY), &nbsp;
+[GRAMFE_UNITARY_TABLE](#GRAMFE_UNITARY_TABLE), &nbsp;
 [ELBDM_MATCH_PHASE](#ELBDM_MATCH_PHASE), &nbsp;
 [ELBDM_FIRST_WAVE_LEVEL](#ELBDM_FIRST_WAVE_LEVEL), &nbsp;
 [ELBDM_RESCALE_MASS_ERROR](#ELBDM_RESCALE_MASS_ERROR), &nbsp;
@@ -103,6 +105,30 @@ Adopt the spectral method to evolve the base-level wave function.
 Requires [[--fftw | [Installation]-Option-List#--fftw]]=FFTW2/FFTW3
 and periodic boundary conditions in all directions:
 [[OPT__BC_FLU | [Runtime-Parameters]-Hydro#OPT__BC_FLU_XM]]=1.
+
+<a name="OPT__GRAMFE_UNITARY"></a>
+* #### `OPT__GRAMFE_UNITARY` &ensp; (0=off, 1=on) &ensp; [0]
+    * **Description:**
+Replace the evolution matrix of the local spectral solver by one that conserves mass to machine precision for any timestep.
+It is the product of two layers of unitary 16x16 matrices, loaded from [GRAMFE_UNITARY_TABLE](#GRAMFE_UNITARY_TABLE)
+and interpolated to the current timestep. It has the same cost as the original matrix and needs no filter.
+It also gives the exact mass transfer across patch boundaries, so
+[[OPT__FIXUP_FLUX | [Runtime-Parameters]-Hydro#OPT__FIXUP_FLUX]] works between two wave levels and should be enabled.
+The correction is spread over the eight cells normal to each coarse-fine face without changing the phase.
+[[DT__FLUID | [Runtime-Parameters]-Timestep#DT__FLUID]] up to 0.35 is stable in long runs.
+    * **Restriction:**
+Only applicable when adopting the compilation options
+[[--wave_scheme | [Installation]-Option-List#--wave_scheme]]=`GRAMFE` and
+[[--gramfe_scheme | [Installation]-Option-List#--gramfe_scheme]]=`MATMUL`.
+Requires `PATCH_SIZE=8`. The GPU solver does not store fluxes yet, so mass is not conserved across coarse-fine boundaries on GPUs.
+Mass is not conserved exactly between a fluid level and a wave level.
+
+<a name="GRAMFE_UNITARY_TABLE"></a>
+* #### `GRAMFE_UNITARY_TABLE` &ensp; (string) &ensp; [none]
+    * **Description:**
+Path of the table for [OPT__GRAMFE_UNITARY](#OPT__GRAMFE_UNITARY),
+e.g., `tool/table_maker/GramFE_Unitary/gramfe_unitary.tab`.
+    * **Restriction:**
 
 <a name="ELBDM_MATCH_PHASE"></a>
 * #### `ELBDM_MATCH_PHASE` &ensp; (0=off, 1=on) &ensp; [1]
