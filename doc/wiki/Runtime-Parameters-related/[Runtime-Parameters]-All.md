@@ -157,6 +157,7 @@ For variables with `Default/Min/Max` labeled as `Depend`, click the parameter na
 | [GRACKLE_USE_V_HEATING_RATE](%5BRuntime-Parameters%5D-Chemistry-and-Radiation#GRACKLE_USE_V_HEATING_RATE) |               0 |            None |            None | map to "use_volumetric_heating_rate" [0] |
 | [GRACKLE_UV](%5BRuntime-Parameters%5D-Chemistry-and-Radiation#GRACKLE_UV)                            |               0 |            None |            None | map to "UVbackground" [0] |
 | [GRACKLE_VERBOSE](%5BRuntime-Parameters%5D-Chemistry-and-Radiation#GRACKLE_VERBOSE)                  |               1 |            None |            None | map to "grackle_verbose" [1] |
+| [GRAMFE_UNITARY_TABLE](%5BRuntime-Parameters%5D-ELBDM#GRAMFE_UNITARY_TABLE)                          |            None |            None |            None | path of the table for OPT__GRAMFE_UNITARY [none] |
 
 <a name="H"></a>
 # H
@@ -258,6 +259,7 @@ For variables with `Default/Min/Max` labeled as `Depend`, click the parameter na
 | [OPT__CK_REFINE](%5BRuntime-Parameters%5D-Miscellaneous#OPT__CK_REFINE)                              |               0 |            None |            None | check the grid refinement [0] |
 | [OPT__CK_RESTRICT](%5BRuntime-Parameters%5D-Miscellaneous#OPT__CK_RESTRICT)                          |               0 |            None |            None | check the data restriction [0] |
 | [OPT__CORR_AFTER_ALL_SYNC](%5BRuntime-Parameters%5D-Hydro#OPT__CORR_AFTER_ALL_SYNC)                  |              -1 |            None |            None | apply various corrections after all levels are synchronized (see "Flu_CorrAfterAllSync"): (-1=auto, 0=off, 1=every step, 2=before dump) [-1] |
+| [OPT__DT_EQUAL_SUBSTEP](%5BRuntime-Parameters%5D-Timestep#OPT__DT_EQUAL_SUBSTEP)                     |               0 |            None |            None | divide each parent step into equal sub-steps (for OPT__DT_LEVEL==3 only) [0] |
 | [OPT__DT_LEVEL](%5BRuntime-Parameters%5D-Timestep#OPT__DT_LEVEL)                                     |               3 |               1 |               3 | dt at different AMR levels (1=shared, 2=differ by two, 3=flexible) [3] |
 | [OPT__DT_USER](%5BRuntime-Parameters%5D-Timestep#OPT__DT_USER)                                       |               0 |            None |            None | dt criterion: user-defined -> edit "Mis_GetTimeStep_UserCriteria.cpp" [0] |
 | [OPT__EXT_ACC](%5BRuntime-Parameters%5D-Gravity#OPT__EXT_ACC)                                        |               0 |               0 |               1 | add external acceleration (0=off, 1=function, 2=table) [0] ##HYDRO ONLY## --> 2 (table) is not supported yet |
@@ -300,6 +302,7 @@ For variables with `Default/Min/Max` labeled as `Depend`, click the parameter na
 | [OPT__FREEZE_FLUID](%5BRuntime-Parameters%5D-Hydro#OPT__FREEZE_FLUID)                                |               0 |            None |            None | do not evolve fluid at all [0] |
 | [OPT__FREEZE_PAR](%5BRuntime-Parameters%5D-Particles#OPT__FREEZE_PAR)                                |               0 |            None |            None | do not update particles (except for tracers) [0] |
 | [OPT__GPUID_SELECT](%5BRuntime-Parameters%5D-GPU#OPT__GPUID_SELECT)                                  |              -1 |              -3 |            None | GPU ID selection mode: (-3=Laohu, -2=CUDA, -1=MPI rank, >=0=input) [-1] |
+| [OPT__GRAMFE_UNITARY](%5BRuntime-Parameters%5D-ELBDM#OPT__GRAMFE_UNITARY)                            |               0 |            None |            None | mass-conserving evolution matrix for the local spectral solver (WAVE_GRAMFE with GRAMFE_MATMUL only) [0] |
 | [OPT__GRAVITY_EXTRA_MASS](%5BRuntime-Parameters%5D-Gravity#OPT__GRAVITY_EXTRA_MASS)                  |               0 |            None |            None | add extra mass source when computing gravity [0] |
 | [OPT__GRA_INT_SCHEME](%5BRuntime-Parameters%5D-Interpolation#OPT__GRA_INT_SCHEME)                    |       INT_CQUAD |               1 |               7 | ghost-zone potential for the gravity solver (for UNSPLIT_GRAVITY as well) [4] |
 | [OPT__GRA_P5_GRADIENT](%5BRuntime-Parameters%5D-Gravity#OPT__GRA_P5_GRADIENT)                        |               0 |            None |            None | 5-points gradient in the Gravity solver (must have GRA/USG_GHOST_SIZE_G>=2) [0] |
@@ -372,6 +375,7 @@ For variables with `Default/Min/Max` labeled as `Depend`, click the parameter na
 | [OPT__RESET_FLUID](%5BRuntime-Parameters%5D-Hydro#OPT__RESET_FLUID)                                  |               0 |            None |            None | reset fluid variables after each update -> edit "Flu_ResetByUser.cpp" [0] |
 | [OPT__RESET_FLUID_INIT](%5BRuntime-Parameters%5D-Hydro#OPT__RESET_FLUID_INIT)                        |              -1 |            None |            None | reset fluid variables during initialization (<0=auto -> OPT__RESET_FLUID, 0=off, 1=on) [-1] |
 | [OPT__RESTART_RESET](%5BRuntime-Parameters%5D-Initial-Conditions#OPT__RESTART_RESET)                 |               0 |            None |            None | reset some simulation status parameters (e.g., current step and time) during restart [0] |
+| [OPT__RESTRICT_GHOST](%5BRuntime-Parameters%5D-ELBDM#OPT__RESTRICT_GHOST)                            |               0 |            None |            None | restriction from wave levels with ghost zones: fourth-order and mass-conserving [0] ##ELBDM ONLY## |
 | [OPT__RES_PHASE](%5BRuntime-Parameters%5D-ELBDM#OPT__RES_PHASE)                                      |               0 |            None |            None | restriction on phase [0] ##ELBDM ONLY## |
 | [OPT__REUSE_MEMORY](%5BRuntime-Parameters%5D-Refinement#OPT__REUSE_MEMORY)                           |               2 |               0 |               2 | reuse patch memory to reduce memory fragmentation: (0=off, 1=on, 2=aggressive) [2] |
 | [OPT__RHO_INT_SCHEME](%5BRuntime-Parameters%5D-Interpolation#OPT__RHO_INT_SCHEME)                    |       INT_CQUAD |               1 |               7 | ghost-zone mass density for the Poisson solver [4] |
