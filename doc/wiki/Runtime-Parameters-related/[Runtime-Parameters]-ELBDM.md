@@ -23,6 +23,7 @@ Parameters described on this page:
 [OPT__INT_PHASE](#OPT__INT_PHASE), &nbsp;
 [OPT__RES_PHASE](#OPT__RES_PHASE), &nbsp;
 [OPT__RESTRICT_GHOST](#OPT__RESTRICT_GHOST), &nbsp;
+[OPT__RESCALE_REFINE_MASS](#OPT__RESCALE_REFINE_MASS), &nbsp;
 [OPT__RES_PHASE_VORTEX](#OPT__RES_PHASE_VORTEX), &nbsp;
 [SPEC_INT_TABLE_PATH](#SPEC_INT_TABLE_PATH), &nbsp;
 [SPEC_INT_XY_INSTEAD_DEPHA](#SPEC_INT_XY_INSTEAD_DEPHA), &nbsp;
@@ -113,15 +114,15 @@ Replace the evolution matrix of the local spectral solver by one that conserves 
 It is the product of two layers of unitary 16x16 matrices, loaded from [GRAMFE_UNITARY_TABLE](#GRAMFE_UNITARY_TABLE)
 and interpolated to the current timestep. It has the same cost as the original matrix and needs no filter.
 It also gives the exact mass transfer across patch boundaries, so
-[[OPT__FIXUP_FLUX | [Runtime-Parameters]-Hydro#OPT__FIXUP_FLUX]] works between two wave levels and should be enabled.
+[[OPT__FIXUP_FLUX | [Runtime-Parameters]-Hydro#OPT__FIXUP_FLUX]] works at all coarse-fine boundaries of wave levels,
+including those between a fluid level and a wave level, and should be enabled.
 The correction is spread over the eight cells normal to each coarse-fine face without changing the phase.
 [[DT__FLUID | [Runtime-Parameters]-Timestep#DT__FLUID]] up to 0.35 is stable in long runs.
     * **Restriction:**
 Only applicable when adopting the compilation options
 [[--wave_scheme | [Installation]-Option-List#--wave_scheme]]=`GRAMFE` and
 [[--gramfe_scheme | [Installation]-Option-List#--gramfe_scheme]]=`MATMUL`.
-Requires `PATCH_SIZE=8`. The GPU solver does not store fluxes yet, so mass is not conserved across coarse-fine boundaries on GPUs.
-Mass is not conserved exactly between a fluid level and a wave level.
+Requires `PATCH_SIZE=8`.
 
 <a name="GRAMFE_UNITARY_TABLE"></a>
 * #### `GRAMFE_UNITARY_TABLE` &ensp; (string) &ensp; [none]
@@ -208,6 +209,16 @@ Replaces `OPT__RESTRICT_ORDER`, [OPT__RES_PHASE](#OPT__RES_PHASE), and [OPT__RES
 whenever the child patches are on a wave level.
     * **Restriction:**
 Child patches on fluid levels still use `OPT__RESTRICT_ORDER`. Does not support passive scalars.
+
+<a name="OPT__RESCALE_REFINE_MASS"></a>
+* #### `OPT__RESCALE_REFINE_MASS` &ensp; (0=off, 1=on) &ensp; [1]
+    * **Description:**
+Conserve mass when patches are created or removed.
+Rescale the eight new child patches by one factor so that they carry the mass of their parent patch,
+and rescale a parent patch by one factor to the mass of its removed child patches. The phase does not change.
+Statistics are recorded in the file `Record__RefineMass`.
+    * **Restriction:**
+Not applied during initialization.
 
 <a name="SPEC_INT_TABLE_PATH"></a>
 * #### `SPEC_INT_TABLE_PATH` &ensp; (none) &ensp; [none]

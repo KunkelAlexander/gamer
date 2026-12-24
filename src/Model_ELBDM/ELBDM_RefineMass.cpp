@@ -6,8 +6,9 @@
 #include <algorithm>
 
 
-// opt-in local mass conservation at refinement and derefinement (environment variables)
-//    GAMER_RESCALE_REFINE_MASS=1 : rescale newly interpolated patches / derefined fathers
+// local mass conservation at refinement and derefinement
+//    OPT__RESCALE_REFINE_MASS    : rescale newly interpolated patches / derefined fathers
+//    GAMER_RESCALE_REFINE_MASS=1 : same as OPT__RESCALE_REFINE_MASS=1 (environment variable, kept for existing scripts)
 //    GAMER_REFINE_MASS_LOG=1     : only measure (also adds the leaf-mass change of every regrid to the record)
 //    GAMER_REFINE_MASS_CAP       : maximum allowed |factor-1| (default 0.5, only a safety net; clamped patches are counted)
 static bool   RM_Rescale = false;
@@ -118,7 +119,7 @@ static double MassFactor( const double Target, const double Current, double &Max
 void ELBDM_RefineMass_Init()
 {
 
-   RM_Rescale = ELBDM_EnvSwitch( "GAMER_RESCALE_REFINE_MASS" );
+   RM_Rescale = OPT__RESCALE_REFINE_MASS  ||  ELBDM_EnvSwitch( "GAMER_RESCALE_REFINE_MASS" );
    RM_Log     = ELBDM_EnvSwitch( "GAMER_REFINE_MASS_LOG" );
 
    if ( !RM_Rescale  &&  !RM_Log )  return;

@@ -298,7 +298,7 @@ Procedure for outputting new variables:
 //                                             SF_CREATE_STAR_MAX_GAS_TEMP, SF_CREATE_STAR_MAX_GAS_JEANSL
 //                2517 : 2026/10/11 --> output INIT_T
 //                2518 : 2026/11/30 --> output FLAG_BUFFER_SIZE_WAVE and OPT__FLAG_SPECTRAL_LOCAL
-//                2519 : 2026/12/24 --> output OPT__DT_EQUAL_SUBSTEP, OPT__RESTRICT_ORDER, OPT__RESTRICT_GHOST, OPT__RES_PHASE_VORTEX,
+//                2519 : 2026/12/24 --> output OPT__DT_EQUAL_SUBSTEP, OPT__RESTRICT_ORDER, OPT__RESTRICT_GHOST, OPT__RESCALE_REFINE_MASS, OPT__RES_PHASE_VORTEX,
 //                                             OPT__GRAMFE_UNITARY, GRAMFE_UNITARY_TABLE, OPT__ELBDM_KDK, OPT__INT_KICK_REMOVAL,
 //                                             OPT__FLAG_SPECTRAL_MODE, POT_STENCIL_ORDER, POT_FFT_SYMBOL
 //-------------------------------------------------------------------------------------------------------
@@ -3065,6 +3065,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__Res_Phase              = OPT__RES_PHASE;
    InputPara.Opt__Res_Phase_Vortex       = OPT__RES_PHASE_VORTEX;
    InputPara.Opt__Restrict_Ghost         = OPT__RESTRICT_GHOST;
+   InputPara.Opt__RescaleRefineMass      = OPT__RESCALE_REFINE_MASS;
    InputPara.Opt__ELBDM_KDK              = OPT__ELBDM_KDK;
    InputPara.Opt__Int_KickRemoval        = OPT__INT_KICK_REMOVAL;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -4186,6 +4187,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__Res_Phase",          HOFFSET(InputPara_t,Opt__Res_Phase         ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Res_Phase_Vortex",   HOFFSET(InputPara_t,Opt__Res_Phase_Vortex ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Restrict_Ghost",     HOFFSET(InputPara_t,Opt__Restrict_Ghost   ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__RescaleRefineMass",  HOFFSET(InputPara_t,Opt__RescaleRefineMass), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ELBDM_KDK",          HOFFSET(InputPara_t,Opt__ELBDM_KDK        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Int_KickRemoval",    HOFFSET(InputPara_t,Opt__Int_KickRemoval  ), H5T_NATIVE_INT              );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )

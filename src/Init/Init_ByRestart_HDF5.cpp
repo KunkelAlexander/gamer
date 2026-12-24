@@ -2397,6 +2397,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__Res_Phase",          &RS.Opt__Res_Phase,          SID, TID, NonFatal, &RT.Opt__Res_Phase,           1, NonFatal );
    LoadField( "Opt__Res_Phase_Vortex",   &RS.Opt__Res_Phase_Vortex,   SID, TID, NonFatal, &RT.Opt__Res_Phase_Vortex,   1, NonFatal );
    LoadField( "Opt__Restrict_Ghost",     &RS.Opt__Restrict_Ghost,     SID, TID, NonFatal, &RT.Opt__Restrict_Ghost,     1, NonFatal );
+   LoadField( "Opt__RescaleRefineMass",  &RS.Opt__RescaleRefineMass,  SID, TID, NonFatal, &RT.Opt__RescaleRefineMass,  1, NonFatal );
    LoadField( "Opt__ELBDM_KDK",          &RS.Opt__ELBDM_KDK,          SID, TID, NonFatal, &RT.Opt__ELBDM_KDK,          1, NonFatal );
    LoadField( "Opt__Int_KickRemoval",    &RS.Opt__Int_KickRemoval,    SID, TID, NonFatal, &RT.Opt__Int_KickRemoval,    1, NonFatal );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )

@@ -820,6 +820,7 @@ struct InputPara_t
    int    Opt__Res_Phase;
    int    Opt__Res_Phase_Vortex;
    int    Opt__Restrict_Ghost;
+   int    Opt__RescaleRefineMass;
    int    Opt__ELBDM_KDK;
    int    Opt__Int_KickRemoval;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )

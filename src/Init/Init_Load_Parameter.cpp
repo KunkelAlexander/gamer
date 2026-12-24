@@ -401,6 +401,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__RESTRICT_ORDER",        &OPT__RESTRICT_ORDER,             2,               2,             5              );
 #  if ( MODEL == ELBDM )
    ReadPara->Add( "OPT__RESTRICT_GHOST",        &OPT__RESTRICT_GHOST,             false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__RESCALE_REFINE_MASS",   &OPT__RESCALE_REFINE_MASS,        true,            Useless_bool,  Useless_bool   );
 #  endif
 // do not check OPT__CORR_AFTER_ALL_SYNC since it may be reset by Init_ResetParameter()
    ReadPara->Add( "OPT__CORR_AFTER_ALL_SYNC",   &OPT__CORR_AFTER_ALL_SYNC,       -1,               NoMin_int,     NoMax_int      );

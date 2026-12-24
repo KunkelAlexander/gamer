@@ -1386,6 +1386,7 @@ void Aux_TakeNote()
       fprintf( Note, "OPT__RESTRICT_ORDER            % d\n",      OPT__RESTRICT_ORDER      );
 #     if ( MODEL == ELBDM )
       fprintf( Note, "OPT__RESTRICT_GHOST            % d\n",      OPT__RESTRICT_GHOST      );
+      fprintf( Note, "OPT__RESCALE_REFINE_MASS       % d\n",      OPT__RESCALE_REFINE_MASS );
 #     endif
 
 //    target scalars to be applied fix-up restrict operations
