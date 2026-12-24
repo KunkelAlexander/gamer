@@ -492,10 +492,28 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
 #                    endif
                      const real QP         = real(1.0/2.0) * LogRho_Lap  + real(1.0/16.0) * SQR(LogRho_Vel);
 
+//                   load the phase of the five-point stencil centred on Phase[2]
+//                   --> remove the 2*PI jumps between cells with wave counterpart, where the phase may have branch cuts due to vortices
+//                       (otherwise the jumps mimic huge velocities, which also affect the nearby cells without wave counterpart)
+                     real Phase[5];
+                     bool NearWaveCell = false;
+
+                     for (int t=0; t<5; t++) {
+                        Phase[t]      = s_In[sj][time_level][PHAS][si - 2 + t];
+                        NearWaveCell |= ( s_HasWaveCounterpart[sj][si - 2 + t] != 0 );
+                     }
+
+                     if ( NearWaveCell ) {
+                        Phase[1] = EQUALISE( Phase[2], Phase[1] );
+                        Phase[0] = EQUALISE( Phase[1], Phase[0] );
+                        Phase[3] = EQUALISE( Phase[2], Phase[3] );
+                        Phase[4] = EQUALISE( Phase[3], Phase[4] );
+                     }
+
 //                   compute kinetic velocity
 //                   make sure fluxes computed at wave-fluid boundaries agree on left and right side
-                     vp = _dh * GRADF1(s_In[sj][time_level][PHAS], si);
-                     vm = _dh * GRADB1(s_In[sj][time_level][PHAS], si);
+                     vp = _dh * GRADF1(Phase, 2);
+                     vm = _dh * GRADB1(Phase, 2);
 
 #                    if   ( HYBRID_SCHEME == HYBRID_UPWIND )
 //                   access Rc[time_level][i, i-1], Pc[time_level][i, i-1]
@@ -524,8 +542,8 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
 #                    endif
 
 //                   solve wave equation to get well-defined phase update even in regions where density vanishes
-                     vp = GRADF3(s_In[sj][time_level][PHAS], si);
-                     vm = GRADB3(s_In[sj][time_level][PHAS], si);
+                     vp = GRADF3(Phase, 2);
+                     vm = GRADB3(Phase, 2);
 
 //                   evolve continuity equation with density fluxes
 //                   evolve Hamilton-Jacobi equation with Osher-Sethian flux and quantum pressure discretisation
@@ -539,6 +557,17 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
                      for (uint tl=0; tl<time_level+1; ++tl) {
                         De_New += RK_COEFFS[time_level][tl] * s_In[sj][tl][DENS][si];
                         Ph_New += RK_COEFFS[time_level][tl] * s_In[sj][tl][PHAS][si];
+                     }
+
+//                   3.4 detect failure of the fluid scheme in cells with wave counterpart
+//                   --> use the input data instead, so that the invalid values do not reach nearby cells without wave counterpart
+//                       in the next stage
+//                   --> the condition also catches nan
+                     if (  s_HasWaveCounterpart[sj][si]  &&
+                           !( De_New > 0  &&  FABS(Ph_New - s_In[sj][0][PHAS][si]) <= M_PI )  )
+                     {
+                        De_New = s_In[sj][0][DENS][si];
+                        Ph_New = s_In[sj][0][PHAS][si];
                      }
 
 //                   3.5 while computing the temporary results in RK algorithm, just write them to s_In
@@ -586,14 +615,9 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
                   Ph_New            = EQUALISE( Ph_Old, SATAN2(Im_New, Re_New) );
                   De_New            = SQR(Re_New) + SQR(Im_New);
 
-
-#                 ifdef CONSERVE_MASS
-//                4.1.2 set fluxes of cells where fluid scheme fails to zero
-                  s_Flux[sj][si] = 0;
-                  if ( si == HYB_NXT - HYB_GHOST_SIZE - 1) {
-                     s_Flux[sj][si + 1] = 0;
-                  }
-#                 endif
+//                4.1.2 do not reset the fluxes of these cells
+//                --> the adjacent cell without wave counterpart has been updated by the same flux, which must be replaced by the
+//                    flux of the wave scheme in the flux fix-up operation
                } // if ( s_HasWaveCounterpart[sj][si] && ... )
 
                if ( FinalOut )

@@ -1330,6 +1330,20 @@ void Aux_Check_Parameter()
                                 "        PATCH_SIZE (%d) on fluid levels to enforce refinement !!\n",
                     FLAG_BUFFER_SIZE, PATCH_SIZE );
 
+//    the buffers of the levels MAX_LEVEL-1 and MAX_LEVEL-2 are set separately
+      if ( MPI_Rank == 0 )
+      {
+         if ( ELBDM_FIRST_WAVE_LEVEL == MAX_LEVEL  &&  FLAG_BUFFER_SIZE_MAXM1_LV < PATCH_SIZE )
+            Aux_Message( stderr, "WARNING : FLAG_BUFFER_SIZE_MAXM1_LV (%d) < PATCH_SIZE (%d) may crash the fluid scheme when vortices\n"
+                                 "          form close to the boundary between fluid and wave levels !!\n",
+                         FLAG_BUFFER_SIZE_MAXM1_LV, PATCH_SIZE );
+
+         if ( ELBDM_FIRST_WAVE_LEVEL == MAX_LEVEL-1  &&  FLAG_BUFFER_SIZE_MAXM2_LV < PATCH_SIZE )
+            Aux_Message( stderr, "WARNING : FLAG_BUFFER_SIZE_MAXM2_LV (%d) < PATCH_SIZE (%d) may crash the fluid scheme when vortices\n"
+                                 "          form close to the boundary between fluid and wave levels !!\n",
+                         FLAG_BUFFER_SIZE_MAXM2_LV, PATCH_SIZE );
+      }
+
       if ( !OPT__FIXUP_RESTRICT )
          Aux_Error( ERROR_INFO, "ELBDM_HYBRID with AMR requires the option OPT__FIXUP_RESTRICT !!\n");
 
