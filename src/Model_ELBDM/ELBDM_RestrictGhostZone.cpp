@@ -31,6 +31,13 @@
 //                   --> The results are written back only after all batches are done, because the ghost zones across
 //                       coarse-fine boundaries are interpolated from the father level
 //                6. Sons must use the wave scheme
+//                7. OPT__RESTRICT_GHOST == 2: do not rescale the wave function to the restricted density on wave levels
+//                   --> density varies on half the wavelength of the wave function and cannot be represented accurately when the
+//                       wave function is only resolved by ~4 cells per wavelength on the father level
+//                       --> rescaling the wave function would introduce errors, which enter the coarse cells next to
+//                           coarse-fine boundaries when evolving the father level
+//                   --> mass in the father cells is only approximately conserved, but these cells do not contribute to the total
+//                       mass as long as they are refined. Enable OPT__RESCALE_REFINE_MASS to conserve mass when removing sons.
 //
 // Parameter   :  FaLv     : Father level to be corrected
 //                SonFluSg : Fluid sandglass at level "FaLv+1"
@@ -48,6 +55,7 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
    const int  NPG      = amr->NPatchComma[SonLv][1]/8;
    const int  NPGBatch = 64;
    const bool FaWave   = amr->use_wave_flag[FaLv];
+   const bool WaveOnly = ( FaWave  &&  OPT__RESTRICT_GHOST == 2 );  // see note 7
 
    const double C6[6]  = { 3.0/256.0, -25.0/256.0, 150.0/256.0, 150.0/256.0, -25.0/256.0, 3.0/256.0 };
 
@@ -229,16 +237,16 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
          for (int j=0; j<PS1; j++)
          for (int i=0; i<PS1; i++)
          {
-            const double Dens = New[k][j][i]*Rescale;
             const double R    = Psi[0][k][j][i];
             const double I    = Psi[1][k][j][i];
+            const double Dens = ( WaveOnly ) ? R*R + I*I : New[k][j][i]*Rescale;
 
             FaOut[Disp+t][0][k][j][i] = (real)Dens;
 
             if ( FaWave )
             {
                const double Dens0 = R*R + I*I;
-               const double Amp   = ( Dens0 > 0.0  &&  Dens > 0.0 ) ? sqrt( Dens/Dens0 ) : 0.0;
+               const double Amp   = ( WaveOnly ) ? 1.0 : ( Dens0 > 0.0  &&  Dens > 0.0 ) ? sqrt( Dens/Dens0 ) : 0.0;
 
                FaOut[Disp+t][1][k][j][i] = (real)( Amp*R );
                FaOut[Disp+t][2][k][j][i] = (real)( Amp*I );

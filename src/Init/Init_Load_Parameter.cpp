@@ -401,9 +401,11 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__FIXUP_RESTRICT",        &OPT__FIXUP_RESTRICT,             true,            Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__RESTRICT_ORDER",        &OPT__RESTRICT_ORDER,             2,               2,             5              );
 #  if ( MODEL == ELBDM )
-   ReadPara->Add( "OPT__RESTRICT_GHOST",        &OPT__RESTRICT_GHOST,             false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__RESTRICT_GHOST",        &OPT__RESTRICT_GHOST,             0,               0,             2              );
    ReadPara->Add( "OPT__RESCALE_REFINE_MASS",   &OPT__RESCALE_REFINE_MASS,        true,            Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__REF_WAVE_DENS",         &OPT__REF_WAVE_DENS,              true,            Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__RHO_GHOST_WAVE",        &OPT__RHO_GHOST_WAVE,             false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__INT_TIME_HERMITE",      &OPT__INT_TIME_HERMITE,           true,            Useless_bool,  Useless_bool   );
 #  endif
 // do not check OPT__CORR_AFTER_ALL_SYNC since it may be reset by Init_ResetParameter()
    ReadPara->Add( "OPT__CORR_AFTER_ALL_SYNC",   &OPT__CORR_AFTER_ALL_SYNC,       -1,               NoMin_int,     NoMax_int      );

@@ -3068,6 +3068,8 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__Restrict_Ghost         = OPT__RESTRICT_GHOST;
    InputPara.Opt__RescaleRefineMass      = OPT__RESCALE_REFINE_MASS;
    InputPara.Opt__Ref_Wave_Dens      = OPT__REF_WAVE_DENS;
+   InputPara.Opt__Rho_Ghost_Wave      = OPT__RHO_GHOST_WAVE;
+   InputPara.Opt__IntTime_Hermite      = OPT__INT_TIME_HERMITE;
    InputPara.Opt__ELBDM_KDK              = OPT__ELBDM_KDK;
    InputPara.Opt__Int_KickRemoval        = OPT__INT_KICK_REMOVAL;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -4195,6 +4197,8 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__Restrict_Ghost",     HOFFSET(InputPara_t,Opt__Restrict_Ghost   ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__RescaleRefineMass",  HOFFSET(InputPara_t,Opt__RescaleRefineMass), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Ref_Wave_Dens",  HOFFSET(InputPara_t,Opt__Ref_Wave_Dens), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__Rho_Ghost_Wave",  HOFFSET(InputPara_t,Opt__Rho_Ghost_Wave), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__IntTime_Hermite",  HOFFSET(InputPara_t,Opt__IntTime_Hermite), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ELBDM_KDK",          HOFFSET(InputPara_t,Opt__ELBDM_KDK        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Int_KickRemoval",    HOFFSET(InputPara_t,Opt__Int_KickRemoval  ), H5T_NATIVE_INT              );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )

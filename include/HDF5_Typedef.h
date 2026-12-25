@@ -823,6 +823,8 @@ struct InputPara_t
    int    Opt__Restrict_Ghost;
    int    Opt__RescaleRefineMass;
    int    Opt__Ref_Wave_Dens;
+   int    Opt__Rho_Ghost_Wave;
+   int    Opt__IntTime_Hermite;
    int    Opt__ELBDM_KDK;
    int    Opt__Int_KickRemoval;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )

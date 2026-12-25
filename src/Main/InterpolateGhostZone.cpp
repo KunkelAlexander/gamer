@@ -142,6 +142,133 @@ static void ELBDM_KickRemovedBlendBoth( real &ReOut, real &ImOut,
    ImOut = C2*ImW - S2*ReW;
 
 } // FUNCTION : ELBDM_KickRemovedBlendBoth
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_SecondDerivative
+// Description :  Second derivative (times dh^2) along one direction in an array without additional ghost cells
+//
+// Note        :  1. Adopt an eighth-order centred stencil at least four cells away from the array boundaries and gradually lower
+//                   orders closer to the boundaries (fourth-order one-sided stencils in the last two cells)
+//                   --> the outer cells only serve as the ghost cells of the spatial interpolation
+//
+// Parameter   :  In     : Input array pointing to the target cell
+//                i      : Cell index along the target direction
+//                Size   : Array size along the target direction (must be >= 6)
+//                Stride : Stride along the target direction
+//-------------------------------------------------------------------------------------------------------
+static inline double ELBDM_SecondDerivative( const real *In, const int i, const int Size, const long Stride )
+{
+
+   const int  d   = MIN( i, Size-1-i );                  // distance to the closest array boundary
+   const long s   = Stride;
+#  define CEN( t )   ( (double)In[ (t)*s ] + (double)In[ -(t)*s ] )
+
+   if ( d >= 4 )
+      return -205.0/72.0*In[0] + 8.0/5.0*CEN(1) - 1.0/5.0*CEN(2) + 8.0/315.0*CEN(3) - 1.0/560.0*CEN(4);
+
+   if ( d == 3 )
+      return  -49.0/18.0*In[0] + 3.0/2.0*CEN(1) - 3.0/20.0*CEN(2) + 1.0/90.0*CEN(3);
+
+   if ( d == 2 )
+      return   -5.0/2.0 *In[0] + 4.0/3.0*CEN(1) - 1.0/12.0*CEN(2);
+
+#  undef CEN
+
+// one-sided stencils pointing into the array
+   const long t = ( i < Size/2 ) ? s : -s;
+
+   if ( d == 1 )
+      return 5.0/6.0*In[-t] - 5.0/4.0*In[0] - 1.0/3.0*In[t] + 7.0/6.0*In[2*t] - 1.0/2.0*In[3*t] + 1.0/12.0*In[4*t];
+
+   return 15.0/4.0*In[0] - 77.0/6.0*In[t] + 107.0/6.0*In[2*t] - 13.0*In[3*t] + 61.0/12.0*In[4*t] - 5.0/6.0*In[5*t];
+
+} // FUNCTION : ELBDM_SecondDerivative
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_HermiteInTime
+// Description :  Temporal interpolation of the wave function with the time derivatives from the Schroedinger equation
+//
+// Note        :  1. For OPT__INT_TIME_HERMITE
+//                2. After removing the phase rotation due to the potential, the wave function at both times only differs by
+//                   the kinetic evolution, d(psi)/dt = i/(2*ELBDM_ETA)*Laplacian(psi)
+//                   --> known values and time derivatives at both times --> cubic Hermite interpolation
+//                   --> error proportional to (kinetic phase per coarse step)^4 instead of ^2 for the linear interpolation
+//                3. The phase rotation due to the potential assumes a potential varying linearly in time, which is second-order
+//                   accurate for both the KDK and DK schemes
+//                4. Cells with invalid input data keep the values of the linear interpolation
+//
+// Parameter   :  Raw      : Input arrays: real part, imaginary part, and potential at the old and new times
+//                Size     : Array size
+//                Weight   : Target time normalized to 0/1 at the old/new times
+//                EtaDt    : ELBDM_ETA*dt, with dt the evolution time-step between the old and new times
+//                dh       : Cell size
+//                KDK      : Whether the KDK scheme is adopted
+//                Out_Real : Input  --> wave function from the linear interpolation
+//                Out_Imag   Output --> wave function from the Hermite interpolation
+//-------------------------------------------------------------------------------------------------------
+static void ELBDM_HermiteInTime( const real *const Raw[6], const int Size[3], const double Weight, const double EtaDt, const double dh,
+                                 const bool KDK, real *Out_Real, real *Out_Imag )
+{
+
+   const double h       = Weight;
+   const double H_O     = 1.0 - h*h*( 3.0 - 2.0*h );           // Hermite basis functions
+   const double H_N     =       h*h*( 3.0 - 2.0*h );
+   const double D_O     = h*SQR( 1.0 - h );
+   const double D_N     = -h*h*( 1.0 - h );
+   const double Kin     = 0.5*EtaDt/SQR( ELBDM_ETA*dh );       // 0.5*dt/(eta*dh^2)
+   const long Stride[3] = { 1, Size[0], (long)Size[0]*Size[1] };
+
+   for (int k=0; k<Size[2]; k++)
+   for (int j=0; j<Size[1]; j++)
+   for (int i=0; i<Size[0]; i++)
+   {
+      const long   t      = IDX321( (long)i, j, k, Size[0], Size[1] );
+      const double PhiO   = EtaDt*Raw[2][t];
+      const double PhiN   = EtaDt*Raw[5][t];
+      const int    ijk[3] = { i, j, k };
+
+      if (  !( fabs(PhiO) < 10.0 )  ||  !( fabs(PhiN) < 10.0 )  )    continue;
+
+      double Lap[4] = { 0.0, 0.0, 0.0, 0.0 };
+
+      for (int d=0; d<3; d++)
+      {
+         Lap[0] += ELBDM_SecondDerivative( Raw[0]+t, ijk[d], Size[d], Stride[d] );
+         Lap[1] += ELBDM_SecondDerivative( Raw[1]+t, ijk[d], Size[d], Stride[d] );
+         Lap[2] += ELBDM_SecondDerivative( Raw[3]+t, ijk[d], Size[d], Stride[d] );
+         Lap[3] += ELBDM_SecondDerivative( Raw[4]+t, ijk[d], Size[d], Stride[d] );
+      }
+
+//    combine values and time derivatives: i*Kin*(Re+i*Im) = -Kin*Im + i*Kin*Re
+      const double ReO = H_O*Raw[0][t] - D_O*Kin*Lap[1];
+      const double ImO = H_O*Raw[1][t] + D_O*Kin*Lap[0];
+      const double ReN = H_N*Raw[3][t] - D_N*Kin*Lap[3];
+      const double ImN = H_N*Raw[4][t] + D_N*Kin*Lap[2];
+
+//    phase rotation due to the potential from the old/new time to the target time
+//    --> KDK: potential varies linearly in time from PhiO to PhiN
+//    --> DK : the kick of the entire step uses PhiN and is applied after the drift (consistent with ELBDM_KickRemovedBlend())
+      const double Target = ( KDK ) ? PhiO*( h - 0.5*h*h ) + 0.5*PhiN*h*h : h*( (1.0-h)*PhiO + h*PhiN );
+      const double RotO   = Target;
+      const double RotN   = Target - ( ( KDK ) ? 0.5*( PhiO + PhiN ) : PhiN );
+      const double cO=cos(RotO), sO=sin(RotO), cN=cos(RotN), sN=sin(RotN);
+
+//    multiply by exp(-i*Rot)
+      const double Re = ( cO*ReO + sO*ImO ) + ( cN*ReN + sN*ImN );
+      const double Im = ( cO*ImO - sO*ReO ) + ( cN*ImN - sN*ReN );
+
+      if ( Re == Re  &&  Im == Im  &&  fabs(Re) < HUGE_NUMBER  &&  fabs(Im) < HUGE_NUMBER )
+      {
+         Out_Real[t] = (real)Re;
+         Out_Imag[t] = (real)Im;
+      }
+   } // i,j,k
+
+} // FUNCTION : ELBDM_HermiteInTime
 #endif // #if ( MODEL == ELBDM  &&  defined GRAVITY )
 
 
@@ -499,6 +626,27 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
          KickEtaDt   = ELBDM_ETA*Mis_dTime2dt( MIN(TimeA, TimeB), fabs(TimeA - TimeB) );
       }
    }
+
+// Hermite interpolation in time (OPT__INT_TIME_HERMITE): store the wave function and potential at both times
+// --> skip it when some of the coarse data come from the non-periodic boundary conditions
+   bool  HermiteInTime   = ( OPT__INT_TIME_HERMITE  &&  KickRemoval  &&  BlendPair  &&
+                             CSize_CC[0] >= 6  &&  CSize_CC[1] >= 6  &&  CSize_CC[2] >= 6 );
+   real *Hermite_Raw[6]  = { NULL, NULL, NULL, NULL, NULL, NULL };
+   int   Hermite_FluSg[2], Hermite_PotSg[2];
+
+   for (int s=0; s<NTSib[FSide]; s++)
+      if ( amr->patch[0][lv][PID]->sibling[ TSib[FSide][s] ] < 0 )   HermiteInTime = false;
+
+   if ( HermiteInTime )
+   {
+      for (int t=0; t<6; t++)    Hermite_Raw[t] = new real [CSize3D_CC];
+
+//    0/1: old/new times
+      Hermite_FluSg[0] = ( KickANewer ) ? FluSg_IntT : FluSg;
+      Hermite_FluSg[1] = ( KickANewer ) ? FluSg      : FluSg_IntT;
+      Hermite_PotSg[0] = ( KickANewer ) ? KickPotSgB : KickPotSgA;
+      Hermite_PotSg[1] = ( KickANewer ) ? KickPotSgA : KickPotSgB;
+   }
 #  endif // #if ( MODEL == ELBDM  &&  defined GRAVITY )
 
 
@@ -583,6 +731,14 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
                                 amr->patch[FluSg_IntT][lv][PID]->fluid[IMAG][k1][j1][i1],
                                 amr->patch[KickPotSgB][lv][PID]->pot[k1][j1][i1],
                                 FluWeighting, FluWeighting_IntT, KickANewer, KickEtaDt, OPT__ELBDM_KDK );
+         }
+
+         if ( HermiteInTime  &&  TVarCCIdx_Flu == REAL )
+         for (int t=0; t<2; t++)
+         {
+            Hermite_Raw[3*t+0][Idx] = amr->patch[ Hermite_FluSg[t] ][lv][PID]->fluid[REAL][k1][j1][i1];
+            Hermite_Raw[3*t+1][Idx] = amr->patch[ Hermite_FluSg[t] ][lv][PID]->fluid[IMAG][k1][j1][i1];
+            Hermite_Raw[3*t+2][Idx] = amr->patch[ Hermite_PotSg[t] ][lv][PID]->pot[k1][j1][i1];
          }
 #        endif
          Idx ++;
@@ -1073,6 +1229,14 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
                                       amr->patch[FluSg_IntT][lv][SibPID]->fluid[IMAG][k2][j2][i2],
                                       amr->patch[KickPotSgB][lv][SibPID]->pot[k2][j2][i2],
                                       FluWeighting, FluWeighting_IntT, KickANewer, KickEtaDt, OPT__ELBDM_KDK );
+               }
+
+               if ( HermiteInTime  &&  TVarCCIdx_Flu == REAL )
+               for (int t=0; t<2; t++)
+               {
+                  Hermite_Raw[3*t+0][Idx] = amr->patch[ Hermite_FluSg[t] ][lv][SibPID]->fluid[REAL][k2][j2][i2];
+                  Hermite_Raw[3*t+1][Idx] = amr->patch[ Hermite_FluSg[t] ][lv][SibPID]->fluid[IMAG][k2][j2][i2];
+                  Hermite_Raw[3*t+2][Idx] = amr->patch[ Hermite_PotSg[t] ][lv][SibPID]->pot[k2][j2][i2];
                }
 #              endif
 
@@ -1657,6 +1821,26 @@ void InterpolateGhostZone( const int lv, const int PID, real IntData_CC[], real 
 
    } // for (int s=0; s<NTSib[FSide]; s++)
 
+
+
+// Hermite interpolation in time; overwrite the results of the linear interpolation
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   if ( HermiteInTime )
+   {
+      real *CData_Real=NULL, *CData_Imag=NULL;
+
+      for (int v=0; v<NVarCC_Flu; v++)
+      {
+         if ( TVarCCIdxList_Flu[v] == REAL )    CData_Real = CData_CC + v*CSize3D_CC;
+         if ( TVarCCIdxList_Flu[v] == IMAG )    CData_Imag = CData_CC + v*CSize3D_CC;
+      }
+
+      ELBDM_HermiteInTime( Hermite_Raw, CSize_CC, ( KickANewer ) ? FluWeighting : FluWeighting_IntT, KickEtaDt, amr->dh[lv],
+                           OPT__ELBDM_KDK, CData_Real, CData_Imag );
+
+      for (int t=0; t<6; t++)    delete [] Hermite_Raw[t];
+   }
+#  endif // #if ( MODEL == ELBDM  &&  defined GRAVITY )
 
 
 // c. interpolation : CData_CC[] --> IntData_CC[]

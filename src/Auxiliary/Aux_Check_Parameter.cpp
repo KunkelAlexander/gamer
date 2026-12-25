@@ -1503,6 +1503,9 @@ void Aux_Check_Parameter()
    if ( OPT__RESTRICT_GHOST  &&  !OPT__FIXUP_RESTRICT )
       Aux_Message( stderr, "WARNING : OPT__RESTRICT_GHOST has no effect during the evolution since OPT__FIXUP_RESTRICT is off !!\n" );
 
+   if ( OPT__RESTRICT_GHOST == 2  &&  !OPT__RESCALE_REFINE_MASS )
+      Aux_Message( stderr, "WARNING : OPT__RESTRICT_GHOST == 2 requires OPT__RESCALE_REFINE_MASS to conserve mass when removing patches !!\n" );
+
    if ( OPT__RESTRICT_GHOST  &&  OPT__RESTRICT_ORDER > 2 )
       Aux_Message( stderr, "WARNING : OPT__RESTRICT_GHOST replaces OPT__RESTRICT_ORDER (%d) on levels below wave levels !!\n",
                    OPT__RESTRICT_ORDER );

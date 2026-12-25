@@ -2400,6 +2400,8 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__Restrict_Ghost",     &RS.Opt__Restrict_Ghost,     SID, TID, NonFatal, &RT.Opt__Restrict_Ghost,     1, NonFatal );
    LoadField( "Opt__RescaleRefineMass",  &RS.Opt__RescaleRefineMass,  SID, TID, NonFatal, &RT.Opt__RescaleRefineMass,  1, NonFatal );
    LoadField( "Opt__Ref_Wave_Dens",  &RS.Opt__Ref_Wave_Dens,  SID, TID, NonFatal, &RT.Opt__Ref_Wave_Dens,  1, NonFatal );
+   LoadField( "Opt__Rho_Ghost_Wave",  &RS.Opt__Rho_Ghost_Wave,  SID, TID, NonFatal, &RT.Opt__Rho_Ghost_Wave,  1, NonFatal );
+   LoadField( "Opt__IntTime_Hermite",  &RS.Opt__IntTime_Hermite,  SID, TID, NonFatal, &RT.Opt__IntTime_Hermite,  1, NonFatal );
    LoadField( "Opt__ELBDM_KDK",          &RS.Opt__ELBDM_KDK,          SID, TID, NonFatal, &RT.Opt__ELBDM_KDK,          1, NonFatal );
    LoadField( "Opt__Int_KickRemoval",    &RS.Opt__Int_KickRemoval,    SID, TID, NonFatal, &RT.Opt__Int_KickRemoval,    1, NonFatal );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )

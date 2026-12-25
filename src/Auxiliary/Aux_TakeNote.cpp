@@ -1389,6 +1389,8 @@ void Aux_TakeNote()
       fprintf( Note, "OPT__RESTRICT_GHOST            % d\n",      OPT__RESTRICT_GHOST      );
       fprintf( Note, "OPT__RESCALE_REFINE_MASS       % d\n",      OPT__RESCALE_REFINE_MASS );
       fprintf( Note, "OPT__REF_WAVE_DENS             % d\n",      OPT__REF_WAVE_DENS       );
+      fprintf( Note, "OPT__RHO_GHOST_WAVE            % d\n",      OPT__RHO_GHOST_WAVE      );
+      fprintf( Note, "OPT__INT_TIME_HERMITE          % d\n",      OPT__INT_TIME_HERMITE    );
 #     endif
 
 //    target scalars to be applied fix-up restrict operations

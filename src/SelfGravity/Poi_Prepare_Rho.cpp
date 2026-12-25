@@ -40,6 +40,80 @@ void Poi_Prepare_Rho( const int lv, const double PrepTime, real h_Rho_Array_P[][
                       MIN_DENS, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
 
 
+// ELBDM wave levels: recompute the density in the ghost zones across coarse-fine boundaries from the interpolated wave function
+// --> density varies on half the wavelength of the wave function and cannot be interpolated accurately when the wave function
+//     is only resolved by ~4 cells per wavelength on the coarse level
+// --> only for the patches next to coarse-fine boundaries; the density inside patches does not change
+#  if ( MODEL == ELBDM  &&  !defined PARTICLE )
+   if ( OPT__RHO_GHOST_WAVE  &&  lv > 0  &&  amr->use_wave_flag[lv]  &&  amr->use_wave_flag[lv-1] )
+   {
+      int *TID_List  = new int [NPG];
+      int *PID0_Wave = new int [NPG];
+      int  NPG_Wave  = 0;
+
+      for (int TID=0; TID<NPG; TID++)
+      {
+         bool CoarseFine = false;
+
+         for (int PID=PID0_List[TID]; PID<PID0_List[TID]+8; PID++)
+         for (int s=0; s<26; s++)
+            CoarseFine |= ( amr->patch[0][lv][PID]->sibling[s] == -1 );
+
+         if ( CoarseFine )
+         {
+            TID_List [NPG_Wave] = TID;
+            PID0_Wave[NPG_Wave] = PID0_List[TID];
+            NPG_Wave ++;
+         }
+      }
+
+      if ( NPG_Wave > 0 )
+      {
+         const real MinDens_No = -1.0;
+         real (*Wave)[2][RHO_NXT][RHO_NXT][RHO_NXT] = new real [8*NPG_Wave][2][RHO_NXT][RHO_NXT][RHO_NXT];
+
+         Prepare_PatchData( lv, PrepTime, Wave[0][0][0][0], NULL, RHO_GHOST_SIZE, NPG_Wave, PID0_Wave, _REAL|_IMAG, _NONE,
+                            OPT__FLU_INT_SCHEME, INT_NONE, UNIT_PATCH, NSIDE_26, IntPhase_No, OPT__BC_FLU, BC_POT_NONE,
+                            MinDens_No, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
+
+#        pragma omp parallel for schedule( static )
+         for (int t=0; t<8*NPG_Wave; t++)
+         {
+            const int PID = PID0_Wave[t/8] + t%8;
+            const int N   = 8*TID_List[t/8] + t%8;
+
+            for (int k=0; k<RHO_NXT; k++)
+            for (int j=0; j<RHO_NXT; j++)
+            for (int i=0; i<RHO_NXT; i++)
+            {
+//             sibling direction of this cell
+               const int di = ( i < RHO_GHOST_SIZE ) ? 0 : ( i < RHO_GHOST_SIZE+PS1 ) ? 1 : 2;
+               const int dj = ( j < RHO_GHOST_SIZE ) ? 0 : ( j < RHO_GHOST_SIZE+PS1 ) ? 1 : 2;
+               const int dk = ( k < RHO_GHOST_SIZE ) ? 0 : ( k < RHO_GHOST_SIZE+PS1 ) ? 1 : 2;
+
+               if ( di == 1  &&  dj == 1  &&  dk == 1 )  continue;
+
+               const int SibID[3][3][3] = {  { {18, 10, 19}, {14,   4, 16}, {20, 11, 21} },
+                                             { { 6,  2,  7}, { 0, 999,  1}, { 8,  3,  9} },
+                                             { {22, 12, 23}, {15,   5, 17}, {24, 13, 25} }  };
+
+               if ( amr->patch[0][lv][PID]->sibling[ SibID[dk][dj][di] ] != -1 )    continue;
+
+               const real Dens = SQR( Wave[t][0][k][j][i] ) + SQR( Wave[t][1][k][j][i] );
+
+               h_Rho_Array_P[N][k][j][i] = MAX( Dens, (real)MIN_DENS );
+            }
+         }
+
+         delete [] Wave;
+      } // if ( NPG_Wave > 0 )
+
+      delete [] TID_List;
+      delete [] PID0_Wave;
+   } // if ( OPT__RHO_GHOST_WAVE  &&  ... )
+#  endif // #if ( MODEL == ELBDM  &&  !defined PARTICLE )
+
+
 // add extra mass source for gravity if required
    if ( OPT__GRAVITY_EXTRA_MASS )
    {

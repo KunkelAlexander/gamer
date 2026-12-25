@@ -25,6 +25,8 @@ Parameters described on this page:
 [OPT__RESTRICT_GHOST](#OPT__RESTRICT_GHOST), &nbsp;
 [OPT__RESCALE_REFINE_MASS](#OPT__RESCALE_REFINE_MASS), &nbsp;
 [OPT__REF_WAVE_DENS](#OPT__REF_WAVE_DENS), &nbsp;
+[OPT__RHO_GHOST_WAVE](#OPT__RHO_GHOST_WAVE), &nbsp;
+[OPT__INT_TIME_HERMITE](#OPT__INT_TIME_HERMITE), &nbsp;
 [OPT__RES_PHASE_VORTEX](#OPT__RES_PHASE_VORTEX), &nbsp;
 [SPEC_INT_TABLE_PATH](#SPEC_INT_TABLE_PATH), &nbsp;
 [SPEC_INT_XY_INSTEAD_DEPHA](#SPEC_INT_XY_INSTEAD_DEPHA), &nbsp;
@@ -200,14 +202,20 @@ The restricted density is not changed.
 Requires `OPT__RESTRICT_ORDER` >= 3.
 
 <a name="OPT__RESTRICT_GHOST"></a>
-* #### `OPT__RESTRICT_GHOST` &ensp; (0=off, 1=on) &ensp; [0]
+* #### `OPT__RESTRICT_GHOST` &ensp; (0=off, 1=conservative density, 2=wave function only) &ensp; [0]
     * **Description:**
-Restrict data from wave levels with centred stencils that use two ghost cells around each child patch group.
-The density is the average over eight child cells plus a fourth-order correction in flux form, which conserves mass exactly.
-The phase always comes from the sixth-order restriction of the real and imaginary parts, so vortices need no special treatment.
-Works for parent patches on both wave and fluid levels and does not add any MPI communication.
+Restrict data from wave levels with centred sixth-order stencils that use two ghost cells around each child patch group.
+Vortices need no special treatment. Works for parent patches on both wave and fluid levels and does not add any MPI communication.
 Replaces `OPT__RESTRICT_ORDER`, [OPT__RES_PHASE](#OPT__RES_PHASE), and [OPT__RES_PHASE_VORTEX](#OPT__RES_PHASE_VORTEX)
 whenever the child patches are on a wave level.
+        * `1`: The density is the average over eight child cells plus a fourth-order correction in flux form, which conserves mass exactly.
+The wave function is rescaled to this density.
+        * `2`: Only restrict the wave function and compute the density from it (recommended).
+The density varies on half the wavelength of the wave function, so rescaling the wave function to a restricted density
+causes errors at coarse-fine boundaries when the coarse level resolves the wave function by only about four cells per wavelength.
+Refined parent cells do not contribute to the total mass.
+[OPT__RESCALE_REFINE_MASS](#OPT__RESCALE_REFINE_MASS) must be enabled to conserve mass when removing patches.
+Parent patches on fluid levels are the same as `1`.
     * **Restriction:**
 Child patches on fluid levels still use `OPT__RESTRICT_ORDER`. Does not support passive scalars.
 
@@ -229,7 +237,28 @@ When disabled, the density is interpolated separately and the wave function is r
 when the wave function is resolved by only about four cells per wavelength, since the density varies on half that length.
 Enable [OPT__RESCALE_REFINE_MASS](#OPT__RESCALE_REFINE_MASS) to conserve mass.
     * **Restriction:**
-Only for patches created on wave levels from a wave level when [[OPT__INT_PHASE | [Runtime-Parameters]-Interpolation#OPT__INT_PHASE]]=0.
+Only for patches created on wave levels from a wave level when [OPT__INT_PHASE](#OPT__INT_PHASE)=0.
+
+<a name="OPT__RHO_GHOST_WAVE"></a>
+* #### `OPT__RHO_GHOST_WAVE` &ensp; (0=off, 1=on) &ensp; [0]
+    * **Description:**
+Compute the density in the ghost zones of the Poisson solver across coarse-fine boundaries from the interpolated wave function
+instead of interpolating the density with [[OPT__RHO_INT_SCHEME | [Runtime-Parameters]-Interpolation#OPT__RHO_INT_SCHEME]].
+Only matters when refinement boundaries are within a few cells of a dense core, and increases the cost of preparing ghost zones.
+    * **Restriction:**
+Only between two wave levels. Not used when compiling with particles.
+
+<a name="OPT__INT_TIME_HERMITE"></a>
+* #### `OPT__INT_TIME_HERMITE` &ensp; (0=off, 1=on) &ensp; [1]
+    * **Description:**
+Interpolate the wave function of the coarse level in time with cubic Hermite polynomials instead of linearly
+when preparing ghost zones for a finer level. The time derivatives come from the Schroedinger equation
+after removing the phase rotation due to the potential, and require no additional ghost zones or MPI communication.
+    * **Restriction:**
+Requires self-gravity, [[OPT__INT_TIME | [Runtime-Parameters]-Interpolation#OPT__INT_TIME]]=1,
+[OPT__INT_PHASE](#OPT__INT_PHASE)=0,
+and either `OPT__ELBDM_KDK` or `OPT__INT_KICK_REMOVAL`.
+Falls back to linear interpolation next to non-periodic boundaries of the simulation domain.
 
 <a name="SPEC_INT_TABLE_PATH"></a>
 * #### `SPEC_INT_TABLE_PATH` &ensp; (none) &ensp; [none]
