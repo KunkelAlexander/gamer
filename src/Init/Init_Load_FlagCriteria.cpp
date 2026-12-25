@@ -55,6 +55,9 @@ void Init_Load_FlagCriteria()
 
    const bool OPT__FLAG_SPECTRAL      = false;
    double FlagTable_Spectral    [NLEVEL-1][2];
+
+   const bool OPT__FLAG_WAVE_ERROR    = false;
+   double FlagTable_WaveError   [NLEVEL-1][4];
 #  endif
 
 #  if ( ELBDM_SCHEME != ELBDM_HYBRID )
@@ -82,35 +85,36 @@ void Init_Load_FlagCriteria()
 #  error : unsupported MODEL !!
 #  endif
 
-   const int  NFlagMode         = 19;
+   const int  NFlagMode         = 20;
    const bool Flag[NFlagMode]   = { OPT__FLAG_RHO, OPT__FLAG_RHO_GRADIENT, OPT__FLAG_PRES_GRADIENT,
                                     OPT__FLAG_ENGY_DENSITY, OPT__FLAG_LOHNER, OPT__FLAG_USER,
                                     (bool)OPT__FLAG_NPAR_PATCH, OPT__FLAG_NPAR_CELL, OPT__FLAG_PAR_MASS_CELL,
                                     OPT__FLAG_VORTICITY, OPT__FLAG_JEANS, OPT__FLAG_CURRENT,
                                     OPT__FLAG_CRAY, OPT__FLAG_LRTZ_GRADIENT, OPT__FLAG_INTERFERENCE,
                                     OPT__FLAG_SPECTRAL, OPT__FLAG_ANGULAR, OPT__FLAG_RADIAL,
-                                    OPT__FLAG_COOLING_LEN };
+                                    OPT__FLAG_COOLING_LEN, OPT__FLAG_WAVE_ERROR };
    const char ModeName[][100]   = { "OPT__FLAG_RHO", "OPT__FLAG_RHO_GRADIENT", "OPT__FLAG_PRES_GRADIENT",
                                     "OPT__FLAG_ENGY_DENSITY", "OPT__FLAG_LOHNER", "OPT__FLAG_USER",
                                     "OPT__FLAG_NPAR_PATCH", "OPT__FLAG_NPAR_CELL", "OPT__FLAG_PAR_MASS_CELL",
                                     "OPT__FLAG_VORTICITY", "OPT__FLAG_JEANS", "OPT__FLAG_CURRENT",
                                     "OPT__FLAG_CRAY", "OPT__FLAG_LRTZ_GRADIENT", "OPT__FLAG_INTERFERENCE",
                                     "OPT__FLAG_SPECTRAL", "OPT__FLAG_ANGULAR", "OPT__FLAG_RADIAL",
-                                    "OPT__FLAG_COOLING_LEN" };
+                                    "OPT__FLAG_COOLING_LEN", "OPT__FLAG_WAVE_ERROR" };
    const char FileName[][100]   = { "Input__Flag_Rho", "Input__Flag_RhoGradient", "Input__Flag_PresGradient",
                                     "Input__Flag_EngyDensity", "Input__Flag_Lohner", "Input__Flag_User",
                                     "Input__Flag_NParPatch", "Input__Flag_NParCell", "Input__Flag_ParMassCell",
                                     "Input__Flag_Vorticity", "Input__Flag_Jeans", "Input__Flag_Current",
                                     "Input__Flag_CRay", "Input__Flag_LrtzGradient", "Input__Flag_Interference",
                                     "Input__Flag_Spectral", "Input__Flag_AngularResolution",
-                                    "Input__Flag_RadialResolution", "Input__Flag_CoolingLen" };
+                                    "Input__Flag_RadialResolution", "Input__Flag_CoolingLen",
+                                    "Input__Flag_WaveError" };
 
    double *FlagTable[NFlagMode] = { FlagTable_Rho, FlagTable_RhoGradient, FlagTable_PresGradient,
                                     NULL, NULL, NULL,
                                     NULL, NULL, FlagTable_ParMassCell,
                                     FlagTable_Vorticity, FlagTable_Jeans, FlagTable_Current,
                                     FlagTable_CRay, FlagTable_LrtzGradient, NULL, NULL, NULL,
-                                    FlagTable_Radial, FlagTable_CoolingLen };
+                                    FlagTable_Radial, FlagTable_CoolingLen, NULL };
 
    FILE *File;
    char *input_line = NULL, TargetName[100];
@@ -160,6 +164,10 @@ void Init_Load_FlagCriteria()
 
       for (int t=0; t<2; t++) {
       FlagTable_Spectral    [lv][t] = -1.0;
+      }
+
+      for (int t=0; t<4; t++) {
+      FlagTable_WaveError   [lv][t] = -1.0;
       }
 
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -261,6 +269,11 @@ void Init_Load_FlagCriteria()
                             FlagTable_Angular[lv][0], 0.5*FlagTable_Angular[lv][1], lv );
          }
 
+//       OPT__FLAG_WAVE_ERROR loads four columns
+         else if ( FlagMode == 19 ) sscanf( input_line, "%d%lf%lf%lf%lf", &Trash, &FlagTable_WaveError[lv][0],
+                                                                                  &FlagTable_WaveError[lv][1],
+                                                                                  &FlagTable_WaveError[lv][2],
+                                                                                  &FlagTable_WaveError[lv][3] );
 //       others use the default format: (integer, double)
          else                       sscanf( input_line, "%d%lf", &Trash, &FlagTable[FlagMode][lv] );
       } // for (int lv=0; lv<MAX_LEVEL; lv++)

@@ -25,6 +25,7 @@ Parameters described on this page:
 [OPT__FLAG_INTERFERENCE](#OPT__FLAG_INTERFERENCE), &nbsp;
 [OPT__FLAG_SPECTRAL](#OPT__FLAG_SPECTRAL), &nbsp;
 [OPT__FLAG_SPECTRAL_N](#OPT__FLAG_SPECTRAL_N), &nbsp;
+[OPT__FLAG_WAVE_ERROR](#OPT__FLAG_WAVE_ERROR), &nbsp;
 [OPT__FLAG_USER](#OPT__FLAG_USER), &nbsp;
 [OPT__FLAG_USER_NUM](#OPT__FLAG_USER_NUM), &nbsp;
 [OPT__FLAG_REGION](#OPT__FLAG_REGION), &nbsp;
@@ -412,6 +413,27 @@ The number of polynomial coefficients to use for spectral refinement.
     * **Restriction:**
 Must compile with [[--model | [Installation]-Option-List#--model]]=ELBDM
 and enabled [OPT__FLAG_SPECTRAL](#OPT__FLAG_SPECTRAL).
+
+<a name="OPT__FLAG_WAVE_ERROR"></a>
+* #### `OPT__FLAG_WAVE_ERROR` &ensp; (0=off, 1=on) &ensp; [0]
+    * **Description:**
+Refinement criterion: predicted error of the wave function on wave levels.
+A 15-point high-pass stencil applied along x, y, and z measures the energy in waves that this level cannot resolve
+(shorter than about three cells per wavelength), weighted by the error they cause within one regrid interval.
+A patch is flagged if this energy exceeds `Refine^2*(M + DensFloor*PATCH_SIZE^3)`, where `M` is the sum of the density over all
+cells of the patch. `Refine` is thus roughly the tolerated relative error of the wave function per regrid interval.
+Specify the thresholds on different levels in the input file `Input__Flag_WaveError` with four columns:
+`Refine` (negative=off), `Keep` (threshold for patches that are already refined; negative=`Refine/4`),
+`DensFloor` (density below which the relative error is unimportant), and
+`Buffer` (also flag siblings within this number of cells of the unresolved waves, 0 ~ `PATCH_SIZE`).
+An example file can be found at `example/input/Input__Flag_WaveError`.
+The criterion does not use `FLAG_BUFFER_SIZE`.
+The predicted error on each level and the number of patches above several thresholds are recorded in the file `Record__FlagWaveError`.
+To only record them without affecting the grids, set `Refine` to a large value and use other refinement criteria.
+    * **Restriction:**
+Must compile with [[--model | [Installation]-Option-List#--model]]=ELBDM.
+The criterion responds to waves that are already present. In a rapid collapse it may refine too late,
+in which case it should be combined with [OPT__FLAG_RHO](#OPT__FLAG_RHO).
 
 <a name="OPT__FLAG_USER"></a>
 * #### `OPT__FLAG_USER` &ensp; (0=off, 1=on) &ensp; [0]

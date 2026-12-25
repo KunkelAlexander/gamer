@@ -785,6 +785,18 @@ void Refine( const int lv, const UseLBFunc_t UseLBFunc )
             Interpolate( &Flu_CData[0][0][0][0], CSize_Flu3, CStart_Flu, CRange_CC, &Flu_FData[0][0][0][0],
                          FSize_CC3, FStart_CC, NCOMP_TOTAL, OPT__REF_FLU_INT_SCHEME, PhaseUnwrapping_No, Monotonicity,
                          IntOppSign0thOrder_No, ALL_CONS_NO, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
+
+//          get density from the interpolated wave function instead of rescaling the wave function to the interpolated density
+//          --> density varies on half the wavelength of the wave function and cannot be interpolated accurately when the wave
+//              function is only resolved by ~4 cells per wavelength
+//          --> mass is conserved by OPT__RESCALE_REFINE_MASS
+            if ( OPT__REF_WAVE_DENS )
+            {
+               for (int k=0; k<FSize_CC; k++)
+               for (int j=0; j<FSize_CC; j++)
+               for (int i=0; i<FSize_CC; i++)
+                  Flu_FData[DENS][k][j][i] = SQR( Flu_FData[REAL][k][j][i] ) + SQR( Flu_FData[IMAG][k][j][i] );
+            }
          }
 
          if ( OPT__INT_PHASE )

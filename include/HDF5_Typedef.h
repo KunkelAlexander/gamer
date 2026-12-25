@@ -555,6 +555,7 @@ struct InputPara_t
    int    Opt__Flag_EngyDensity;
    int    Opt__Flag_Spectral;
    int    Opt__Flag_Spectral_N;
+   int    Opt__Flag_Wave_Error;
    int    Opt__Flag_Spectral_Mode;
    int    Opt__Flag_Spectral_Local;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -821,6 +822,7 @@ struct InputPara_t
    int    Opt__Res_Phase_Vortex;
    int    Opt__Restrict_Ghost;
    int    Opt__RescaleRefineMass;
+   int    Opt__Ref_Wave_Dens;
    int    Opt__ELBDM_KDK;
    int    Opt__Int_KickRemoval;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -992,6 +994,7 @@ struct InputPara_t
 #  elif ( MODEL == ELBDM )
    double FlagTable_EngyDensity [NLEVEL-1][2];
    double FlagTable_Spectral    [NLEVEL-1][2];
+   double FlagTable_WaveError   [NLEVEL-1][4];
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    double FlagTable_Interference[NLEVEL-1][4];
 #  endif

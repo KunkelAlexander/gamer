@@ -76,6 +76,7 @@ extern int        OPT__RESTRICT_ORDER;
 extern bool       OPT__RESTRICT_GHOST;
 extern bool       OPT__GRAMFE_UNITARY;
 extern bool       OPT__RESCALE_REFINE_MASS;
+extern bool       OPT__REF_WAVE_DENS;
 extern char       GRAMFE_UNITARY_TABLE[MAX_STRING];
 extern bool       OPT__INT_TIME, OPT__OUTPUT_USER, OPT__OUTPUT_BASE, OPT__OUTPUT_RESTART, OPT__OVERLAP_MPI, OPT__TIMING_BALANCE;
 extern bool       OPT__OUTPUT_BASEPS, OPT__CK_REFINE, OPT__CK_PROPER_NESTING, OPT__CK_FINITE, OPT__RECORD_PERFORMANCE;
@@ -181,6 +182,9 @@ extern double           FlagTable_Jeans[NLEVEL-1];              // per-level thr
 extern bool             OPT__FLAG_SPECTRAL;
 extern int              OPT__FLAG_SPECTRAL_N;
 extern bool             OPT__FLAG_SPECTRAL_LOCAL;
+extern bool             OPT__FLAG_WAVE_ERROR;
+#define WAVE_ERROR_NGHOST  8     // number of ghost cells for OPT__FLAG_WAVE_ERROR (>= 7; multiple of 2)
+extern double           FlagTable_WaveError[NLEVEL-1][4];
 extern double           FlagTable_Spectral[NLEVEL-1][2];
 
 extern ELBDMRemoveMotionCM_t ELBDM_REMOVE_MOTION_CM;

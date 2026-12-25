@@ -2768,6 +2768,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__Flag_EngyDensity   = OPT__FLAG_ENGY_DENSITY;
    InputPara.Opt__Flag_Spectral      = OPT__FLAG_SPECTRAL;
    InputPara.Opt__Flag_Spectral_N    = OPT__FLAG_SPECTRAL_N;
+   InputPara.Opt__Flag_Wave_Error    = OPT__FLAG_WAVE_ERROR;
    InputPara.Opt__Flag_Spectral_Mode     = OPT__FLAG_SPECTRAL_MODE;
    InputPara.Opt__Flag_Spectral_Local= OPT__FLAG_SPECTRAL_LOCAL;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -3066,6 +3067,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__Res_Phase_Vortex       = OPT__RES_PHASE_VORTEX;
    InputPara.Opt__Restrict_Ghost         = OPT__RESTRICT_GHOST;
    InputPara.Opt__RescaleRefineMass      = OPT__RESCALE_REFINE_MASS;
+   InputPara.Opt__Ref_Wave_Dens      = OPT__REF_WAVE_DENS;
    InputPara.Opt__ELBDM_KDK              = OPT__ELBDM_KDK;
    InputPara.Opt__Int_KickRemoval        = OPT__INT_KICK_REMOVAL;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -3253,6 +3255,9 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
       }
       for (int t=0; t<2; t++) {
       InputPara.FlagTable_Spectral    [lv][t] = FlagTable_Spectral    [lv][t];
+      }
+      for (int t=0; t<4; t++) {
+      InputPara.FlagTable_WaveError   [lv][t] = FlagTable_WaveError   [lv][t];
       }
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID )
       for (int t=0; t<4; t++) {
@@ -3891,6 +3896,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__Flag_EngyDensity",   HOFFSET(InputPara_t,Opt__Flag_EngyDensity  ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__Flag_Spectral",      HOFFSET(InputPara_t,Opt__Flag_Spectral     ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__Flag_Spectral_N",    HOFFSET(InputPara_t,Opt__Flag_Spectral_N   ), H5T_NATIVE_INT     );
+   H5Tinsert( H5_TypeID, "Opt__Flag_Wave_Error",    HOFFSET(InputPara_t,Opt__Flag_Wave_Error   ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__Flag_Spectral_Mode", HOFFSET(InputPara_t,Opt__Flag_Spectral_Mode), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Flag_Spectral_Local",HOFFSET(InputPara_t,Opt__Flag_Spectral_Local),H5T_NATIVE_INT    );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -4188,6 +4194,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__Res_Phase_Vortex",   HOFFSET(InputPara_t,Opt__Res_Phase_Vortex ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Restrict_Ghost",     HOFFSET(InputPara_t,Opt__Restrict_Ghost   ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__RescaleRefineMass",  HOFFSET(InputPara_t,Opt__RescaleRefineMass), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__Ref_Wave_Dens",  HOFFSET(InputPara_t,Opt__Ref_Wave_Dens), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ELBDM_KDK",          HOFFSET(InputPara_t,Opt__ELBDM_KDK        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Int_KickRemoval",    HOFFSET(InputPara_t,Opt__Int_KickRemoval  ), H5T_NATIVE_INT              );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -4370,6 +4377,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
 #  elif ( MODEL == ELBDM )
    H5Tinsert( H5_TypeID, "FlagTable_EngyDensity",  HOFFSET(InputPara_t,FlagTable_EngyDensity   ), H5_TypeID_Arr_NLvM1_2Double );
    H5Tinsert( H5_TypeID, "FlagTable_Spectral",     HOFFSET(InputPara_t,FlagTable_Spectral      ), H5_TypeID_Arr_NLvM1_2Double );
+   H5Tinsert( H5_TypeID, "FlagTable_WaveError",    HOFFSET(InputPara_t,FlagTable_WaveError     ), H5_TypeID_Arr_NLvM1_4Double );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    H5Tinsert( H5_TypeID, "FlagTable_Interference", HOFFSET(InputPara_t,FlagTable_Interference  ), H5_TypeID_Arr_NLvM1_4Double );
 #  endif

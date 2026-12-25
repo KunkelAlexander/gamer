@@ -1082,6 +1082,7 @@ void Aux_TakeNote()
       fprintf( Note, "OPT__FLAG_SPECTRAL             % d\n",      OPT__FLAG_SPECTRAL        );
       fprintf( Note, "OPT__FLAG_SPECTRAL_N           % d\n",      OPT__FLAG_SPECTRAL_N      );
       fprintf( Note, "OPT__FLAG_SPECTRAL_MODE        % d\n",      OPT__FLAG_SPECTRAL_MODE   );
+      fprintf( Note, "OPT__FLAG_WAVE_ERROR           % d\n",      OPT__FLAG_WAVE_ERROR      );
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID )
       fprintf( Note, "OPT__FLAG_INTERFERENCE         % d\n",      OPT__FLAG_INTERFERENCE    );
 #     endif
@@ -1387,6 +1388,7 @@ void Aux_TakeNote()
 #     if ( MODEL == ELBDM )
       fprintf( Note, "OPT__RESTRICT_GHOST            % d\n",      OPT__RESTRICT_GHOST      );
       fprintf( Note, "OPT__RESCALE_REFINE_MASS       % d\n",      OPT__RESCALE_REFINE_MASS );
+      fprintf( Note, "OPT__REF_WAVE_DENS             % d\n",      OPT__REF_WAVE_DENS       );
 #     endif
 
 //    target scalars to be applied fix-up restrict operations
@@ -1999,6 +2001,18 @@ void Aux_TakeNote()
          fprintf( Note, "  Level     Refinement     Derefinement\n" );
          for (int lv=0; lv<MAX_LEVEL; lv++)
             fprintf( Note, "%7d    %10.3e  %10.3e\n", lv, FlagTable_Spectral[lv][0], FlagTable_Spectral[lv][1] );
+         fprintf( Note, "***********************************************************************************\n" );
+         fprintf( Note, "\n\n" );
+      }
+
+      if ( OPT__FLAG_WAVE_ERROR )
+      {
+         fprintf( Note, "Flag Criterion (Predicted Error of the Wave Solver)\n" );
+         fprintf( Note, "***********************************************************************************\n" );
+         fprintf( Note, "  Level      Refine        Keep   DensFloor      Buffer\n" );
+         for (int lv=0; lv<MAX_LEVEL; lv++)
+            fprintf( Note, "%7d  %10.3e  %10.3e  %10.3e  %10d\n", lv, FlagTable_WaveError[lv][0], FlagTable_WaveError[lv][1],
+                     FlagTable_WaveError[lv][2], (int)FlagTable_WaveError[lv][3] );
          fprintf( Note, "***********************************************************************************\n" );
          fprintf( Note, "\n\n" );
       }

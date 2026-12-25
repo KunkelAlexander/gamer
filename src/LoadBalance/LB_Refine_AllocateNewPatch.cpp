@@ -961,6 +961,15 @@ int AllocateSonPatch( const int FaLv, const int *Cr, const int PScale, const int
       Interpolate( CData_Flu, CSize_Flu3, CStart_Flu, CRange_CC, &FData_Flu[0][0][0][0],
                    FSize_CC3, FStart_CC, NCOMP_TOTAL, OPT__REF_FLU_INT_SCHEME, PhaseUnwrapping_No, Monotonicity,
                    IntOppSign0thOrder_No, ALL_CONS_NO, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
+
+//    get density from the interpolated wave function; see the comments in Refine()
+      if ( OPT__REF_WAVE_DENS )
+      {
+         for (int k=0; k<FSize_CC; k++)
+         for (int j=0; j<FSize_CC; j++)
+         for (int i=0; i<FSize_CC; i++)
+            FData_Flu[DENS][k][j][i] = SQR( FData_Flu[REAL][k][j][i] ) + SQR( FData_Flu[IMAG][k][j][i] );
+      }
    } // if ( OPT__INT_PHASE ) ... else ...
 
 // convert density/phase back to real and imaginary parts

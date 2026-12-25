@@ -642,6 +642,9 @@ bool   ELBDM_HasWaveCounterpart( const int I, const int J, const int K, const lo
 void   ELBDM_Aux_Record_Hybrid();
 #endif
 
+void   ELBDM_WaveError_Prepare( const real *Var, double Error[], double Mass[], double CellError[][PS1][PS1][PS1] );
+double ELBDM_WaveError_Sibling( const double CellError[PS1][PS1][PS1], const int Sib, const int Buffer );
+bool   ELBDM_Flag_WaveError( const int lv, const bool HasSon, const double Error, const double Mass );
 bool   ELBDM_Flag_EngyDensity( const int i, const int j, const int k, const real Real_Array[],
                                const real Imag_Array[], const double Angle_2pi, const double Eps );
 bool   ELBDM_Flag_Interference( const int i, const int j, const int k, const real Var1D[], const double QPThreshold,

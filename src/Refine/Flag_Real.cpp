@@ -82,6 +82,15 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
    const IntScheme_t Interf_IntScheme   = INT_CQUAD;                 // interpolation scheme
 #  endif
 
+// predicted error of the wave solver (wave levels only)
+   const bool FlagWaveErr               = ( OPT__FLAG_WAVE_ERROR  &&  amr->use_wave_flag[lv]  &&  lv < MAX_LEVEL  &&
+                                            FlagTable_WaveError[lv][0] >= 0.0 );
+   const int  WaveErr_NCell             = PS2 + 2*WAVE_ERROR_NGHOST; // size of the input array
+   double WaveErr_AllErr=0.0, WaveErr_LeafErr=0.0, WaveErr_Mass=0.0; // error and mass on this level for Record__FlagWaveError
+   long   WaveErr_NFlag=0, WaveErr_NNew=0, WaveErr_NDel=0;
+   const double WaveErr_Thr[5]          = { 1.0e-1, 3.0e-2, 1.0e-2, 3.0e-3, 1.0e-3 };  // thresholds for the statistics in the record file
+   long   WaveErr_N0=0, WaveErr_N1=0, WaveErr_N2=0, WaveErr_N3=0, WaveErr_N4=0;        // number of patches above these thresholds
+
 // spectral refinement criterion
    const int  Spectral_NGhost           = 1;                         // number of ghost cells for the spectral refinement criterion
    const int  Spectral_NCell            = PS2 + 2*Spectral_NGhost;   // size of the input array
@@ -220,7 +229,12 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 
 
 //###ISSUE: use atomic ??
+#  if ( MODEL == ELBDM )
+#  pragma omp parallel reduction( +:WaveErr_AllErr, WaveErr_LeafErr, WaveErr_Mass, WaveErr_NFlag, WaveErr_NNew, WaveErr_NDel, \
+                                      WaveErr_N0, WaveErr_N1, WaveErr_N2, WaveErr_N3, WaveErr_N4 )
+#  else
 #  pragma omp parallel
+#  endif
    {
       const real (*Fluid)[PS1][PS1][PS1] = NULL;
       real (*Pot )[PS1][PS1]             = NULL;
@@ -275,6 +289,10 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 #     endif
 
 #     if ( MODEL == ELBDM )
+      real *WaveErr_Var = ( FlagWaveErr ) ? new real [ 2*CUBE(WaveErr_NCell) ] : NULL;    // real and imaginary parts of a patch group
+      double WaveErr_Err[8], WaveErr_M[8];
+      double (*WaveErr_Cell)[PS1][PS1][PS1] = ( FlagWaveErr ) ? new double [8][PS1][PS1][PS1] : NULL;
+
       if ( Spectral_NVar > 0 )
          Spectral_Var = new real [ Spectral_NVar*CUBE(Spectral_NCell) ];   // prepare one patch group
       if ( Spectral_NVar > 0  &&  OPT__FLAG_SPECTRAL_LOCAL )
@@ -316,6 +334,15 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 
 //       1-2. prepare the ghost-zone data for interference criterion
 #        if ( MODEL == ELBDM )
+         if ( FlagWaveErr )
+         {
+            Prepare_PatchData( lv, Time[lv], WaveErr_Var, NULL, WAVE_ERROR_NGHOST, NPG, &PID0, _REAL|_IMAG, _NONE,
+                               OPT__FLU_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No, OPT__BC_FLU, OPT__BC_POT,
+                               MinDens, MinPres, MinTemp, MinEntr, DE_Consistency_No );
+
+            ELBDM_WaveError_Prepare( WaveErr_Var, WaveErr_Err, WaveErr_M, WaveErr_Cell );
+         }
+
          if ( Spectral_NVar > 0 )
          {
             Prepare_PatchData( lv, Time[lv], Spectral_Var, NULL, Spectral_NGhost, NPG, &PID0, _REAL|_IMAG, _NONE,
@@ -362,7 +389,53 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
             const int PID = PID0 + LocalID;
 
 //          2. skip this patch if any refinement pre-check fails
-            if (  ! Flag_Precheck( lv, PID, NoRefineBoundaryRegion )  )    continue;
+            const bool PassPrecheck = Flag_Precheck( lv, PID, NoRefineBoundaryRegion );
+
+//          predicted error of the wave solver
+//          --> flag this patch and the siblings close to the unresolved waves, independent of FLAG_BUFFER_SIZE*
+//          --> use data on level lv only --> works even when the son patches reside on other ranks
+#           if ( MODEL == ELBDM )
+            if ( FlagWaveErr )
+            {
+               const bool HasSon = ( amr->patch[0][lv][PID]->son != -1 );
+               const bool Flag   = ( PassPrecheck  &&  ELBDM_Flag_WaveError( lv, HasSon, WaveErr_Err[LocalID], WaveErr_M[LocalID] ) );
+
+               if ( Flag )
+               {
+                  amr->patch[0][lv][PID]->flag = true;
+
+                  if ( FlagTable_WaveError[lv][3] > 0.0 )
+                  for (int s=0; s<26; s++)
+                  {
+                     const int SibPID = amr->patch[0][lv][PID]->sibling[s];
+
+//                   sibling patches outside the simulation domain have SibPID <= SIB_OFFSET_NONPERIODIC
+                     if (  SibPID >= 0  &&
+                           ELBDM_Flag_WaveError( lv, HasSon,
+                                                 ELBDM_WaveError_Sibling( WaveErr_Cell[LocalID], s, (int)FlagTable_WaveError[lv][3] ),
+                                                 WaveErr_M[LocalID] )  )
+                        amr->patch[0][lv][SibPID]->flag = true;
+                  }
+               }
+
+               WaveErr_AllErr  += WaveErr_Err[LocalID];
+               WaveErr_LeafErr += ( Flag ) ? 0.0 : WaveErr_Err[LocalID];
+               WaveErr_Mass    += WaveErr_M  [LocalID];
+               WaveErr_NFlag   += (  Flag );
+               WaveErr_NNew    += (  Flag  &&  !HasSon );
+               WaveErr_NDel    += ( !Flag  &&   HasSon );
+
+               const double RelErr2 = WaveErr_Err[LocalID]/fmax( WaveErr_M[LocalID] + fmax(FlagTable_WaveError[lv][2],0.0)*CUBE(PS1),
+                                                                 __DBL_MIN__ );
+               WaveErr_N0 += ( RelErr2 > SQR(WaveErr_Thr[0]) );
+               WaveErr_N1 += ( RelErr2 > SQR(WaveErr_Thr[1]) );
+               WaveErr_N2 += ( RelErr2 > SQR(WaveErr_Thr[2]) );
+               WaveErr_N3 += ( RelErr2 > SQR(WaveErr_Thr[3]) );
+               WaveErr_N4 += ( RelErr2 > SQR(WaveErr_Thr[4]) );
+            }
+#           endif
+
+            if ( !PassPrecheck )    continue;
 
 
 //          2-1. spectral criterion: per-patch origin and son-data keep/derefine decision
@@ -824,12 +897,58 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
       delete [] Lohner_Ave;
       delete [] Lohner_Slope;
       delete [] Interf_Var;
+#     if ( MODEL == ELBDM )
+      delete [] WaveErr_Var;
+      delete [] WaveErr_Cell;
+#     endif
       delete [] Spectral_Var;
       delete [] Spectral_Var_Son;
       delete [] Spectral_Cond3D;
       delete [] Grackle_TCool;
 
    } // OpenMP parallel region
+
+
+// 5. record the predicted error of the wave solver
+#  if ( MODEL == ELBDM )
+   if ( FlagWaveErr )
+   {
+      double Send[11] = { WaveErr_AllErr, WaveErr_LeafErr, WaveErr_Mass, (double)WaveErr_NFlag, (double)WaveErr_NNew, (double)WaveErr_NDel,
+                          (double)WaveErr_N0, (double)WaveErr_N1, (double)WaveErr_N2, (double)WaveErr_N3, (double)WaveErr_N4 };
+      double Recv[11];
+
+      MPI_Reduce( Send, Recv, 11, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD );
+
+      if ( MPI_Rank == 0 )
+      {
+         char FileName[2*MAX_STRING];
+         sprintf( FileName, "%s/Record__FlagWaveError", OUTPUT_DIR );
+
+         static bool FirstTime = true;
+         const bool  Header    = ( FirstTime  &&  !Aux_CheckFileExist(FileName) );
+         FirstTime = false;
+
+         FILE *File = fopen( FileName, "a" );
+
+//       errors are relative errors of the wave function per regrid interval on this level
+//       NFlag/NNew/NRemoved do not include the siblings flagged as buffers
+         if ( Header )
+         {
+            fprintf( File, "#%13s  %10s  %5s  %13s  %13s  %10s  %10s  %10s",
+                     "Time", "Step", "Level", "ErrAll", "ErrUnflagged", "NFlag", "NNew", "NRemoved" );
+            for (int t=0; t<5; t++)    fprintf( File, "    N>%6.0e", WaveErr_Thr[t] );
+            fprintf( File, "\n" );
+         }
+
+         fprintf( File, "%14.7e  %10ld  %5d  %13.6e  %13.6e  %10ld  %10ld  %10ld",
+                  Time[lv], Step, lv, sqrt( Recv[0]/Recv[2] ), sqrt( Recv[1]/Recv[2] ), (long)Recv[3], (long)Recv[4], (long)Recv[5] );
+         for (int t=0; t<5; t++)    fprintf( File, "  %10ld", (long)Recv[6+t] );
+         fprintf( File, "\n" );
+
+         fclose( File );
+      }
+   } // if ( FlagWaveErr )
+#  endif // #if ( MODEL == ELBDM )
 
 
 // 6. free memory allocated by Par_CollectParticle2OneLevel()

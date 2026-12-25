@@ -2138,6 +2138,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__Flag_Spectral",      &RS.Opt__Flag_Spectral,      SID, TID, NonFatal, &RT.Opt__Flag_Spectral,       1, NonFatal );
    LoadField( "Opt__Flag_Spectral_Local",&RS.Opt__Flag_Spectral_Local,SID,TID,NonFatal, &RT.Opt__Flag_Spectral_Local, 1, NonFatal );
    LoadField( "Opt__Flag_Spectral_N",    &RS.Opt__Flag_Spectral_N,    SID, TID, NonFatal, &RT.Opt__Flag_Spectral_N,     1, NonFatal );
+   LoadField( "Opt__Flag_Wave_Error",    &RS.Opt__Flag_Wave_Error,    SID, TID, NonFatal, &RT.Opt__Flag_Wave_Error,     1, NonFatal );
    LoadField( "Opt__Flag_Spectral_Mode", &RS.Opt__Flag_Spectral_Mode, SID, TID, NonFatal, &RT.Opt__Flag_Spectral_Mode, 1, NonFatal );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    LoadField( "Opt__Flag_Interference",  &RS.Opt__Flag_Interference,  SID, TID, NonFatal, &RT.Opt__Flag_Interference,   1, NonFatal );
@@ -2398,6 +2399,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__Res_Phase_Vortex",   &RS.Opt__Res_Phase_Vortex,   SID, TID, NonFatal, &RT.Opt__Res_Phase_Vortex,   1, NonFatal );
    LoadField( "Opt__Restrict_Ghost",     &RS.Opt__Restrict_Ghost,     SID, TID, NonFatal, &RT.Opt__Restrict_Ghost,     1, NonFatal );
    LoadField( "Opt__RescaleRefineMass",  &RS.Opt__RescaleRefineMass,  SID, TID, NonFatal, &RT.Opt__RescaleRefineMass,  1, NonFatal );
+   LoadField( "Opt__Ref_Wave_Dens",  &RS.Opt__Ref_Wave_Dens,  SID, TID, NonFatal, &RT.Opt__Ref_Wave_Dens,  1, NonFatal );
    LoadField( "Opt__ELBDM_KDK",          &RS.Opt__ELBDM_KDK,          SID, TID, NonFatal, &RT.Opt__ELBDM_KDK,          1, NonFatal );
    LoadField( "Opt__Int_KickRemoval",    &RS.Opt__Int_KickRemoval,    SID, TID, NonFatal, &RT.Opt__Int_KickRemoval,    1, NonFatal );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )

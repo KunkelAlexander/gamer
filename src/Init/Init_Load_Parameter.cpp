@@ -197,6 +197,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__FLAG_SPECTRAL_MODE",    &OPT__FLAG_SPECTRAL_MODE,         0,               0,             2              );
    ReadPara->Add( "OPT__FLAG_SPECTRAL_N",       &OPT__FLAG_SPECTRAL_N,            2,               1,             14             );
    ReadPara->Add( "OPT__FLAG_SPECTRAL_LOCAL",   &OPT__FLAG_SPECTRAL_LOCAL,        false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__FLAG_WAVE_ERROR",       &OPT__FLAG_WAVE_ERROR,            false,           Useless_bool,  Useless_bool   );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    ReadPara->Add( "OPT__FLAG_INTERFERENCE",     &OPT__FLAG_INTERFERENCE,          false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__FLAG_JEANS",            &OPT__FLAG_JEANS,                 false,           Useless_bool,  Useless_bool   );
@@ -402,6 +403,7 @@ void Init_Load_Parameter()
 #  if ( MODEL == ELBDM )
    ReadPara->Add( "OPT__RESTRICT_GHOST",        &OPT__RESTRICT_GHOST,             false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__RESCALE_REFINE_MASS",   &OPT__RESCALE_REFINE_MASS,        true,            Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__REF_WAVE_DENS",         &OPT__REF_WAVE_DENS,              true,            Useless_bool,  Useless_bool   );
 #  endif
 // do not check OPT__CORR_AFTER_ALL_SYNC since it may be reset by Init_ResetParameter()
    ReadPara->Add( "OPT__CORR_AFTER_ALL_SYNC",   &OPT__CORR_AFTER_ALL_SYNC,       -1,               NoMin_int,     NoMax_int      );

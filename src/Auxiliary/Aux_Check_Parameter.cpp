@@ -452,6 +452,7 @@ void Aux_Check_Parameter()
 #  if ( MODEL == ELBDM )
    Flag |= OPT__FLAG_ENGY_DENSITY;
    Flag |= OPT__FLAG_SPECTRAL;
+   Flag |= OPT__FLAG_WAVE_ERROR;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    Flag |= OPT__FLAG_INTERFERENCE;
 #  endif
@@ -1476,6 +1477,11 @@ void Aux_Check_Parameter()
 #  else // WAVE_SCHEME
 #  error : ERROR : unsupported WAVE_SCHEME !!
 #  endif // WAVE_SCHEME
+
+
+// check the flag criterion based on the predicted error of the wave solver
+   if ( OPT__FLAG_WAVE_ERROR  &&  Flu_ParaBuf < WAVE_ERROR_NGHOST )
+      Aux_Error( ERROR_INFO, "OPT__FLAG_WAVE_ERROR requires Flu_ParaBuf (%d) >= %d !!\n", Flu_ParaBuf, WAVE_ERROR_NGHOST );
 
 
 // check the centred restriction with ghost zones

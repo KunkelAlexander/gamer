@@ -171,6 +171,7 @@ OPT__FLAG_ENGY_DENSITY        0           # flag: energy density (Input__Flag_En
 OPT__FLAG_INTERFERENCE        0           # flag: interference level (Input__Flag_Interference) [0] ##ELBDM ONLY##
 OPT__FLAG_SPECTRAL            0           # flag: spectral refinement (Input__Flag_Spectral) [0] ##ELBDM ONLY##
 OPT__FLAG_SPECTRAL_N          2           # number of pol. coefficients to use for spectral refinement [2] ##ELBDM ONLY##
+OPT__FLAG_WAVE_ERROR          0           # flag: predicted error of the wave function (Input__Flag_WaveError) [0] ##ELBDM ONLY##
 OPT__FLAG_LOHNER_DENS         0           # flag: Lohner for mass density      (Input__Flag_Lohner) [0] ##BOTH HYDRO AND ELBDM##
 OPT__FLAG_LOHNER_ENGY         0           # flag: Lohner for energy density    (Input__Flag_Lohner) [0] ##HYDRO ONLY##
 OPT__FLAG_LOHNER_PRES         0           # flag: Lohner for pressure          (Input__Flag_Lohner) [0] ##HYDRO ONLY##
@@ -394,6 +395,7 @@ OPT__INT_PHASE                1           # interpolation on phase (does not sup
 OPT__RES_PHASE                0           # restriction on phase [0] ##ELBDM ONLY##
 OPT__RESTRICT_GHOST           0           # restriction from wave levels with ghost zones: fourth-order and mass-conserving [0] ##ELBDM ONLY##
 OPT__RESCALE_REFINE_MASS      1           # conserve mass when creating or removing patches [1] ##ELBDM ONLY##
+OPT__REF_WAVE_DENS            1           # compute the density of new patches from the interpolated wave function [1] ##ELBDM ONLY##
 OPT__FLU_INT_SCHEME          -1           # ghost-zone fluid variables for the fluid solver [-1]
 OPT__REF_FLU_INT_SCHEME      -1           # newly allocated fluid variables during grid refinement [-1]
 OPT__MAG_INT_SCHEME           4           # ghost-zone magnetic field for the MHD solver (2,3,4,6 only) [4]

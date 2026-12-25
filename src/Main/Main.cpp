@@ -68,6 +68,7 @@ int                  OPT__RESTRICT_ORDER;
 bool                 OPT__RESTRICT_GHOST;
 bool                 OPT__GRAMFE_UNITARY;
 bool                 OPT__RESCALE_REFINE_MASS;
+bool                 OPT__REF_WAVE_DENS;
 char                 GRAMFE_UNITARY_TABLE[MAX_STRING];
 bool                 OPT__INT_TIME, OPT__OUTPUT_USER, OPT__OUTPUT_BASE, OPT__OUTPUT_RESTART, OPT__OVERLAP_MPI, OPT__TIMING_BALANCE;
 bool                 OPT__OUTPUT_BASEPS, OPT__CK_REFINE, OPT__CK_PROPER_NESTING, OPT__CK_FINITE, OPT__RECORD_PERFORMANCE;
@@ -157,6 +158,8 @@ bool                 OPT__FLAG_SPECTRAL;
 int                  OPT__FLAG_SPECTRAL_N;
 int                  OPT__FLAG_SPECTRAL_MODE;
 bool                 OPT__FLAG_SPECTRAL_LOCAL;
+bool                 OPT__FLAG_WAVE_ERROR;
+double               FlagTable_WaveError[NLEVEL-1][4];
 double               FlagTable_Spectral[NLEVEL-1][2];
 
 #if ( ELBDM_SCHEME == ELBDM_HYBRID )

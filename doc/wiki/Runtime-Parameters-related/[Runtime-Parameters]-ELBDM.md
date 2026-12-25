@@ -24,6 +24,7 @@ Parameters described on this page:
 [OPT__RES_PHASE](#OPT__RES_PHASE), &nbsp;
 [OPT__RESTRICT_GHOST](#OPT__RESTRICT_GHOST), &nbsp;
 [OPT__RESCALE_REFINE_MASS](#OPT__RESCALE_REFINE_MASS), &nbsp;
+[OPT__REF_WAVE_DENS](#OPT__REF_WAVE_DENS), &nbsp;
 [OPT__RES_PHASE_VORTEX](#OPT__RES_PHASE_VORTEX), &nbsp;
 [SPEC_INT_TABLE_PATH](#SPEC_INT_TABLE_PATH), &nbsp;
 [SPEC_INT_XY_INSTEAD_DEPHA](#SPEC_INT_XY_INSTEAD_DEPHA), &nbsp;
@@ -219,6 +220,16 @@ and rescale a parent patch by one factor to the mass of its removed child patche
 Statistics are recorded in the file `Record__RefineMass`.
     * **Restriction:**
 Not applied during initialization.
+
+<a name="OPT__REF_WAVE_DENS"></a>
+* #### `OPT__REF_WAVE_DENS` &ensp; (0=off, 1=on) &ensp; [1]
+    * **Description:**
+Compute the density of new patches from the interpolated wave function.
+When disabled, the density is interpolated separately and the wave function is rescaled to it, which causes large errors
+when the wave function is resolved by only about four cells per wavelength, since the density varies on half that length.
+Enable [OPT__RESCALE_REFINE_MASS](#OPT__RESCALE_REFINE_MASS) to conserve mass.
+    * **Restriction:**
+Only for patches created on wave levels from a wave level when [[OPT__INT_PHASE | [Runtime-Parameters]-Interpolation#OPT__INT_PHASE]]=0.
 
 <a name="SPEC_INT_TABLE_PATH"></a>
 * #### `SPEC_INT_TABLE_PATH` &ensp; (none) &ensp; [none]
