@@ -47,9 +47,13 @@ static uint get1D2(uint k, uint j, uint i, int XYZ) {
    return 0;
 }
 
+#ifdef __CUDACC__
 # define CELL_LOOP( NCell, leftGhost, rightGhost )    for ( (Idx   = tid, (NStep = (NCell) - (leftGhost) - (rightGhost), (si = Idx % NStep + (leftGhost), sj = Idx / NStep))); \
                                                              Idx   < NColumnOnce * NStep; \
                                                             (Idx  += NThread, (si = Idx % NStep + (leftGhost), sj = Idx / NStep)) )
+#else // a single column at a time
+# define CELL_LOOP( NCell, leftGhost, rightGhost )    for ( (sj = 0, si = (leftGhost)); si < (NCell) - (rightGhost); si++ )
+#endif
 
 # define GTR( a, b )     (  ( (a) > (b) ) ? (1) : (0)  )
 # define LSS( a, b )     (  ( (a) < (b) ) ? (1) : (0)  )
@@ -59,7 +63,6 @@ static uint get1D2(uint k, uint j, uint i, int XYZ) {
 # define _TWOPI                (  real( 1.0 ) / TWOPI )
 # define UNWRAP( ref, wrap )   (  round(((ref) - (wrap)) * _TWOPI) )
 # define EQUALISE( ref, wrap ) (  (wrap) + UNWRAP(ref, wrap) * TWOPI  )
-# define GRADIENT_RATIO(f, t)  ( (f[t+1] - f[t  ]) / (f[t] - f[t-1] + (((f[t] - f[t-1]) == 0) ? 1e-8 : 0)))
 
 // First-order forward and backward gradient
 # define GRADF1(In, t) ( In[t + 1] - In[t    ] )
@@ -99,25 +102,29 @@ static uint get1D2(uint k, uint j, uint i, int XYZ) {
 # define UPWIND_FM(Rc, Vb, t)        (   MAX(Vb, 0) * Rc[t-1] \
                                        + MIN(Vb, 0) * Rc[t  ] )
 
-// VAN ALBADA LIMITER ( works best, VAN LEER also good, smooth functions are better then SUPERBEE for instance )
-# define LIMITER(In) ( (SQR(In) + In)/((real)1. + SQR(In)) )
-// MC:       # define LIMITER(r) MAX(0, MIN(MIN((1. + r) / 2., 2.), 2. * r))
-// VAN LEER: # define LIMITER(r) ((r + FABS(r))/(1.0 + FABS(r)))
-// SUPERBEE: # define LIMITER(r) MAX(MAX(0, MIN(2*r, 1)), MIN(r, 2))
+// difference between the two cells on the upwind side of the face t-1/2
+# define UPWIND_DIFF(Rc, Vb, t) (  ( (Vb) > 0 ) ? Rc[t-1] - Rc[t-2] : Rc[t+1] - Rc[t]  )
 
-# define UPWIND_GRADIENT_RATIO(Rc, Vb, t) ( ((Rc[t-1] - Rc[t-2]) * GTR(Vb, 0)  \
-                                           + (Rc[t+1] - Rc[t  ]) * LSS(Vb, 0)) \
-                                           / (Rc[t] - Rc[t-1] + (((Rc[t] - Rc[t-1]) == 0) ? 1e-8 : 0)))
+// VAN ALBADA LIMITER ( works best, VAN LEER also good, smooth functions are better then SUPERBEE for instance )
+// --> limiter(r)*D with r = U/D and limiter(r) = (r^2 + r)/(1 + r^2), where U/D are the differences on the upwind side/across the face
+// --> rewritten to have a single division and no special case for D = 0
+GPU_DEVICE
+static real LIMITED_DIFF( const real U, const real D )
+{
+   const real Den = SQR(U) + SQR(D);
+
+   return ( Den > (real)0.0 ) ? U*( U + D )*D/Den : (real)0.0;
+}
 
 // Second-order flux reconstructions
 // --> _v = dt/(dh*Eta): flux at the half time-step (Lax-Wendroff) for a single Euler step
 //          0          : flux at the current time for each stage of the Runge-Kutta scheme
 # define MUSCL_FM(Rc, Vb, t, _v) (   MAX(Vb, 0) * Rc[t-1] \
                                    + MIN(Vb, 0) * Rc[t  ] \
-                                   + real(0.5) * FABS(Vb) * (1. - FABS(Vb * _v)) * LIMITER(UPWIND_GRADIENT_RATIO(Rc, Vb, t)) * (Rc[t] - Rc[t - 1]) )
+                                   + real(0.5) * FABS(Vb) * (real(1.0) - FABS(Vb * _v)) * LIMITED_DIFF( UPWIND_DIFF(Rc, Vb, t), Rc[t] - Rc[t-1] ) )
 
-# define FROMM_FM(Rc, Vb, t, _v) (   MAX(Vb, 0) * ( Rc[t-1] + real(0.25) * ( Rc[t  ] - Rc[t-2] ) * (1.0 - Vb * _v)) \
-                                   + MIN(Vb, 0) * ( Rc[t  ] - real(0.25) * ( Rc[t+1] - Rc[t-1] ) * (1.0 + Vb * _v)) )
+# define FROMM_FM(Rc, Vb, t, _v) (   MAX(Vb, 0) * ( Rc[t-1] + real(0.25) * ( Rc[t  ] - Rc[t-2] ) * (real(1.0) - Vb * _v)) \
+                                   + MIN(Vb, 0) * ( Rc[t  ] - real(0.25) * ( Rc[t+1] - Rc[t-1] ) * (real(1.0) + Vb * _v)) )
 
 
 // Third-order upwind-biased (kappa = 1/3) face reconstruction without the Lax-Wendroff time factor of MUSCL_FM
@@ -145,26 +152,19 @@ static real THIRD_FM_FUNC( const real *Rc, const real Vb, const int t, const rea
 # define GHOST_ZONE_PER_STAGE     2 // ghost zone per Runge-Kutta stage
 
 // Osher-Sethian flux for Hamilton-Jacobi equation
-# define OSHER_SETHIAN_FLUX(Vel_p, Vel_m) ((real) 0.5 * (pow(MIN(Vel_p, 0), 2) + pow(MAX(Vel_m, 0), 2)))
+# define OSHER_SETHIAN_FLUX(Vel_p, Vel_m) ( SQR(MIN(Vel_p, 0)) + SQR(MAX(Vel_m, 0)) )
 
 
-// use third-order Runge-Kutta scheme since it provides a good compromise between the required ghost zone
-// (6 for the second-order spatial discretisation) and the achievable time steps (close to finite-difference scheme)
-// --> lower-order Runge-Kutta methods suffer from small time steps (CFL condition < 0.01 for first-order
-//     and <= 0.05 for second-order methods according to empirical tests)
-// --> using double precision for the following three constant coefficients improves the mass conservation errors
-//     from ~1e-5 to ~1e-8 but deteriorates the performance by ~10%
+// use the third-order strong-stability-preserving Runge-Kutta scheme
+// --> without a flow, all eigenvalues are imaginary (waves without damping)
+//     --> the first-order scheme is always unstable, the second-order scheme only allows for tiny time-steps,
+//         and the third-order scheme is stable for dt < 0.87*Eta*dh^2
+// --> stages: f1 = f0 +  dt* L(f0)
+//             f2 = f0 +  dt*(L(f0) + L(f1))/4
+//             f3 = f0 +  dt*(L(f0) + L(f1))/6 + dt*2/3*L(f2)
+//     --> equivalent to the common form with averages of f0, f1, and f2, but only small increments are added to f0
+//     --> small round-off errors in the total mass even with single-precision coefficients
 #define ELBDM_HJ_RK_ORDER 3
-GPU_DEVICE_VARIABLE
-const static double TIME_COEFFS[ELBDM_HJ_RK_ORDER]                    = {1.0, 1.0/4.0, 2.0/3.0};
-
-GPU_DEVICE_VARIABLE
-const static double RK_COEFFS  [ELBDM_HJ_RK_ORDER][ELBDM_HJ_RK_ORDER] = { {1.0, 0.0, 0.0}, {3.0/4.0, 1.0/4.0, 0.0}, {1.0/3.0, 0.0, 2.0/3.0} };
-
-#ifdef CONSERVE_MASS
-GPU_DEVICE_VARIABLE
-const static double FLUX_COEFFS[ELBDM_HJ_RK_ORDER]                    = {1.0/6.0, 1.0/6.0, 2.0/3.0};
-#endif
 
 // density floor for computation of quantum pressure from input density
 // should be small so as to not affect the accuracy of the quantum pressure
@@ -303,9 +303,6 @@ void CPU_ELBDMSolver_HamiltonJacobi(   real g_Fluid_In [][FLU_NIN ][ CUBE(HYB_NX
 //                                          --> useful only if CONSERVE_MASS is defined
 //                j_gap                 : Number of useless grids on each side in the j direction (j may not be equal to y)
 //                k_gap                 : Number of useless grids on each side in the k direction (k mya not be equal to z)
-//                s_In                  : Shared memory array to store the input data and the solutions at different times
-//                s_Flux                : Shared memory array to store the boundary fluxes
-//                s_HasWaveCounterpart  : Shared memory array to store where cells have wave counterpart
 //                FinalOut              : true --> store the updated data to g_Fluid_Out
 //                XYZ                   : 0 : Update the solution in the x direction
 //                                        3 : Update the solution in the y direction
@@ -347,11 +344,18 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
    {
 //###OPTIMIZATION: change the order of different dimensions to [N_TIME_LEVELS + 1][FLU_NIN][CGPU_FLU_BLOCK_SIZE_Y][HYB_NXT]
 //    create memories for columns of various intermediate fields on stack or shared GPU memory
-      CGPU_SHARED real s_In                [CGPU_FLU_BLOCK_SIZE_Y][ELBDM_HJ_RK_ORDER+1][FLU_NIN][HYB_NXT];
-      CGPU_SHARED int  s_HasWaveCounterpart[CGPU_FLU_BLOCK_SIZE_Y]                              [HYB_NXT];  // booleans indicating where to switch to first-order
+      CGPU_SHARED real s_In  [CGPU_FLU_BLOCK_SIZE_Y][FLU_NIN][HYB_NXT];    // input data
+      CGPU_SHARED real s_Dens[CGPU_FLU_BLOCK_SIZE_Y]         [HYB_NXT];    // data at the current stage
+      CGPU_SHARED real s_Phas[CGPU_FLU_BLOCK_SIZE_Y]         [HYB_NXT];
+      CGPU_SHARED real s_dDen[CGPU_FLU_BLOCK_SIZE_Y]         [HYB_NXT];    // sum of the increments of the previous stages
+      CGPU_SHARED real s_dPha[CGPU_FLU_BLOCK_SIZE_Y]         [HYB_NXT];
+      CGPU_SHARED real s_LogD[CGPU_FLU_BLOCK_SIZE_Y]         [HYB_NXT];    // logarithm of density
+      CGPU_SHARED real s_Face[CGPU_FLU_BLOCK_SIZE_Y]         [HYB_NXT];    // density flux across the left face of each cell
+      CGPU_SHARED real s_Ham [CGPU_FLU_BLOCK_SIZE_Y]         [HYB_NXT];    // Hamiltonian of the Hamilton-Jacobi equation
+      CGPU_SHARED int  s_Wave[CGPU_FLU_BLOCK_SIZE_Y]         [HYB_NXT];    // bit 0/1: cell/any cell within two cells has wave counterpart
 
 #     ifdef CONSERVE_MASS
-      CGPU_SHARED real s_Flux              [CGPU_FLU_BLOCK_SIZE_Y]                              [HYB_NXT];  // the average density fluxes
+      CGPU_SHARED real s_Flux[CGPU_FLU_BLOCK_SIZE_Y]         [HYB_NXT];    // the average density fluxes
 #     endif
 
 #     ifdef __CUDACC__
@@ -394,15 +398,19 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
 //             1.1 determine the array indices for loading global memory data along different directions
                Idx1 = get1D1( k, j, si, XYZ );
 
-//             1.2 load the interior data into shared memory at time_level 0
-               s_In[sj][0][DENS][si] = g_Fluid_In[bx][DENS][Idx1];
-               s_In[sj][0][PHAS][si] = g_Fluid_In[bx][PHAS][Idx1];
+//             1.2 load the interior data into shared memory
+               s_In[sj][DENS][si] = g_Fluid_In[bx][DENS][Idx1];
+               s_In[sj][PHAS][si] = g_Fluid_In[bx][PHAS][Idx1];
+               s_Dens[sj][si]     = s_In[sj][DENS][si];
+               s_Phas[sj][si]     = s_In[sj][PHAS][si];
+               s_dDen[sj][si]     = (real)0.0;
+               s_dPha[sj][si]     = (real)0.0;
 
 #              ifdef CONSERVE_MASS
                s_Flux[sj][si] = 0;
 #              endif
 
-               s_HasWaveCounterpart[sj][si]  = g_HasWaveCounterpart[bx][Idx1];
+               s_Wave[sj][si]     = ( g_HasWaveCounterpart[bx][Idx1] ) ? 1 : 0;
             }
 
 //          1.4 sync data read into S_In
@@ -410,185 +418,173 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
             __syncthreads();
 #           endif
 
-//          first-order (in time and space) upwind update in completely refine patches
+//          1.5 mark the cells close to cells with wave counterpart
+//              --> the first bit does not change and can be read by other threads at the same time
+            CELL_LOOP(HYB_NXT, 2, 2) {
+               if (  ( s_Wave[sj][si-2] | s_Wave[sj][si-1] | s_Wave[sj][si] | s_Wave[sj][si+1] | s_Wave[sj][si+2] ) & 1  )
+                  s_Wave[sj][si] |= 2;
+            }
+
+#           ifdef __CUDACC__
+            __syncthreads();
+#           endif
+
+//          first-order in time (a single Euler step) update in completely refined patches
 //          ensures that information from wave patches only propagates one cell per time step
 //          part of several efforts to ensure stability of the solver when vortices form in wave patches
-            if ( IsCompletelyRefined )
+            const int NStage = ( IsCompletelyRefined ) ? 1 : ELBDM_HJ_RK_ORDER;
+
+
+//          2. Runge-Kutta iterations
+            for (int Stage=0; Stage<NStage; Stage++)
             {
-               const uint time_level = 0;
+               const int ghost = ( IsCompletelyRefined ) ? HYB_GHOST_SIZE : GHOST_ZONE_PER_STAGE*( Stage + 1 );
 
-               CELL_LOOP(HYB_NXT, HYB_GHOST_SIZE, HYB_GHOST_SIZE - 1)
+//             time-centring factor (1-|v|*dt/dh) of the density fluxes
+//             --> only correct for a single Euler step
+//             --> must be disabled for the Runge-Kutta scheme, which already provides the time accuracy
+//                 (otherwise it smears the density in fast flows)
+               const real TimeCorr = ( IsCompletelyRefined ) ? Coeff1 : (real)0.0;
+
+//             weights of the increments of all previous stages and this stage
+               const real WOld  = ( Stage == 0 ) ? (real)0.0 : ( Stage == 1 ) ? (real)0.25 : (real)(1.0/6.0);
+               const real WNew  = ( Stage == 0 ) ? (real)1.0 : ( Stage == 1 ) ? (real)0.25 : (real)(2.0/3.0);
+#              ifdef CONSERVE_MASS
+               const real WFlux = ( IsCompletelyRefined ) ? (real)1.0 : ( Stage < 2 ) ? (real)(1.0/6.0) : (real)(2.0/3.0);
+#              endif
+
+
+//             2.1 logarithm of density
+               CELL_LOOP(HYB_NXT, ghost-2, ghost-2)
+                  s_LogD[sj][si] = LOG( MAX( s_Dens[sj][si], QP_DENSITY_FLOOR ) );
+
+
+//             2.2 density fluxes across the left face of each cell
+//                 --> computed only once per face so that both adjacent cells always use the same flux
+               CELL_LOOP(HYB_NXT, ghost, ghost-1)
                {
+                  const real *Rc    = s_Dens[sj];
+                  const real  Ph    = s_Phas[sj][si  ];
+                  real        Ph_m1 = s_Phas[sj][si-1];
 
-//                compute quantum pressure
-                  const real LogRho_c   = LOG(MAX(s_In[sj][time_level][DENS][si     ], QP_DENSITY_FLOOR));
-                  const real LogRho_p1  = LOG(MAX(s_In[sj][time_level][DENS][si + 1], QP_DENSITY_FLOOR));
-                  const real LogRho_m1  = LOG(MAX(s_In[sj][time_level][DENS][si - 1], QP_DENSITY_FLOOR));
-#                 if ( HYBRID_QP_ORDER == 4 )
-                  // fourth-order centred gradient and Laplacian of ln(rho) (needs two cells on each side, within GHOST_ZONE_PER_STAGE)
-                  const real LogRho_p2  = LOG(MAX(s_In[sj][time_level][DENS][si + 2], QP_DENSITY_FLOOR));
-                  const real LogRho_m2  = LOG(MAX(s_In[sj][time_level][DENS][si - 2], QP_DENSITY_FLOOR));
-                  const real LogRho_Vel = real(1.0/6.0 ) * (  LogRho_m2 - 8*LogRho_m1 + 8*LogRho_p1 - LogRho_p2 );
-                  const real LogRho_Lap = real(1.0/12.0) * ( -LogRho_m2 + 16*LogRho_m1 - 30*LogRho_c + 16*LogRho_p1 - LogRho_p2 );
-#                 else
-                  const real LogRho_Vel = LogRho_p1 - LogRho_m1;
-                  const real LogRho_Lap = LogRho_p1 - 2 * LogRho_c + LogRho_m1;
-#                 endif
-                  const real QP         = real(1.0/2.0) * LogRho_Lap  + real(1.0/16.0) * SQR(LogRho_Vel);
+//                remove the 2*PI jumps between cells close to cells with wave counterpart, where the phase may have branch cuts
+//                due to vortices
+//                --> otherwise the jumps mimic huge velocities, which also affect the nearby cells without wave counterpart
+                  if (  !IsCompletelyRefined  &&  ( ( s_Wave[sj][si-1] | s_Wave[sj][si] ) & 2 )  )
+                     Ph_m1 = EQUALISE( Ph, Ph_m1 );
 
-//                compute density
-                  const real vp         = GRADF1(s_In[sj][time_level][PHAS], si);
-                  const real vm         = GRADB1(s_In[sj][time_level][PHAS], si);
+                  const real v = _dh*( Ph - Ph_m1 );
 
 #                 if   ( HYBRID_SCHEME == HYBRID_UPWIND )
-//                access Rc[time_level][i, i-1], Pc[time_level][i, i-1]
-                  const real fm         = UPWIND_FM(s_In[sj][time_level][DENS], _dh * vm, si    );
-                  const real fp         = UPWIND_FM(s_In[sj][time_level][DENS], _dh * vp, si + 1);
+                  const real Flux = UPWIND_FM( Rc, v, si );
 #                 elif ( HYBRID_SCHEME == HYBRID_FROMM )
-//                access Rc[time_level][i, i-1, i-2], Pc[time_level][i, i-1]
-                  const real fm         = FROMM_FM (s_In[sj][time_level][DENS], _dh * vm, si    , Coeff1);
-                  const real fp         = FROMM_FM (s_In[sj][time_level][DENS], _dh * vp, si + 1, Coeff1);
+                  const real Flux = FROMM_FM ( Rc, v, si, TimeCorr );
 #                 elif ( HYBRID_SCHEME == HYBRID_MUSCL )
-//                access Rc[time_level][i, i-1, i-2], Pc[time_level][i, i-1]
-                  const real fm         = MUSCL_FM (s_In[sj][time_level][DENS], _dh * vm, si    , Coeff1);
-                  const real fp         = MUSCL_FM (s_In[sj][time_level][DENS], _dh * vp, si + 1, Coeff1);
+                  const real Flux = MUSCL_FM ( Rc, v, si, TimeCorr );
 #                 elif ( HYBRID_SCHEME == HYBRID_THIRD )
-//                access Rc[time_level][i, i-1, i-2, i+1], Pc[time_level][i, i-1]
-                  const real fm         = THIRD_FM (s_In[sj][time_level][DENS], _dh * vm, si    , Coeff1);
-                  const real fp         = THIRD_FM (s_In[sj][time_level][DENS], _dh * vp, si + 1, Coeff1);
+                  const real Flux = THIRD_FM ( Rc, v, si, TimeCorr );
 #                 endif
 
+                  s_Face[sj][si]  = Flux;
 #                 ifdef CONSERVE_MASS
-                  s_Flux[sj][si]        = fm;
+                  s_Flux[sj][si] += WFlux*Flux;
 #                 endif
-                  s_In[sj][ELBDM_HJ_RK_ORDER][DENS][si] = s_In[sj][0][DENS][si] + Coeff1 * ( fm - fp );
-                  s_In[sj][ELBDM_HJ_RK_ORDER][PHAS][si] = s_In[sj][0][PHAS][si] + Coeff2 * ( - SQR(MIN(vp, 0)) - SQR(MAX(vm, 0)) + QP );
-               }
-#              ifdef  __CUDACC__
+               } // CELL_LOOP(HYB_NXT, ghost, ghost-1)
+
+
+//             2.3 Osher-Sethian flux of the Hamilton-Jacobi equation
+               CELL_LOOP(HYB_NXT, ghost, ghost)
+               {
+                  const real *Pc = s_Phas[sj];
+                  real vp, vm;
+
+//                first-order gradients in completely refined patches
+                  if ( IsCompletelyRefined )
+                  {
+                     vp = GRADF1( Pc, si );
+                     vm = GRADB1( Pc, si );
+                  }
+
+                  else
+                  {
+                     const real Ph    = Pc[si  ];
+                     real       Ph_m2 = Pc[si-2];
+                     real       Ph_m1 = Pc[si-1];
+                     real       Ph_p1 = Pc[si+1];
+                     real       Ph_p2 = Pc[si+2];
+
+                     if ( s_Wave[sj][si] & 2 )
+                     {
+                        Ph_m1 = EQUALISE( Ph,    Ph_m1 );
+                        Ph_m2 = EQUALISE( Ph_m1, Ph_m2 );
+                        Ph_p1 = EQUALISE( Ph,    Ph_p1 );
+                        Ph_p2 = EQUALISE( Ph_p1, Ph_p2 );
+                     }
+
+//                   third-order upwind-biased gradients
+                     vp = real(1.0/6.0)*( -2*Ph_m1 - 3*Ph + 6*Ph_p1 - Ph_p2 );
+                     vm = real(1.0/6.0)*(  2*Ph_p1 + 3*Ph - 6*Ph_m1 + Ph_m2 );
+                  }
+
+                  s_Ham[sj][si] = OSHER_SETHIAN_FLUX( vp, vm );
+               } // CELL_LOOP(HYB_NXT, ghost, ghost)
+
+#              ifdef __CUDACC__
                __syncthreads();
 #              endif
 
-            } else { // if ( IsCompletelyRefined )
-//             2. Runge-Kutta iterations
-               for (uint time_level=0; time_level<ELBDM_HJ_RK_ORDER; ++time_level)
+
+//             2.4 update density and phase
+               CELL_LOOP(HYB_NXT, ghost, ghost)
                {
-                  const uint ghost = GHOST_ZONE_PER_STAGE * ( time_level + 1 ) ;
-
-//                3. update density and phase
-                  CELL_LOOP(HYB_NXT, ghost, ghost)
-                  {
-                     real De_New, Ph_New, vp, vm, fm, fp;
-
-//                   compute quantum pressure
-                     const real LogRho_c   = LOG(MAX(s_In[sj][time_level][DENS][si     ], QP_DENSITY_FLOOR));
-                     const real LogRho_p1  = LOG(MAX(s_In[sj][time_level][DENS][si + 1], QP_DENSITY_FLOOR));
-                     const real LogRho_m1  = LOG(MAX(s_In[sj][time_level][DENS][si - 1], QP_DENSITY_FLOOR));
-#                    if ( HYBRID_QP_ORDER == 4 )
-                     // fourth-order centred gradient and Laplacian of ln(rho) (needs two cells on each side, within GHOST_ZONE_PER_STAGE)
-                     const real LogRho_p2  = LOG(MAX(s_In[sj][time_level][DENS][si + 2], QP_DENSITY_FLOOR));
-                     const real LogRho_m2  = LOG(MAX(s_In[sj][time_level][DENS][si - 2], QP_DENSITY_FLOOR));
-                     const real LogRho_Vel = real(1.0/6.0 ) * (  LogRho_m2 - 8*LogRho_m1 + 8*LogRho_p1 - LogRho_p2 );
-                     const real LogRho_Lap = real(1.0/12.0) * ( -LogRho_m2 + 16*LogRho_m1 - 30*LogRho_c + 16*LogRho_p1 - LogRho_p2 );
-#                    else
-                     const real LogRho_Vel = LogRho_p1 - LogRho_m1;
-                     const real LogRho_Lap = LogRho_p1 - 2 * LogRho_c + LogRho_m1;
-#                    endif
-                     const real QP         = real(1.0/2.0) * LogRho_Lap  + real(1.0/16.0) * SQR(LogRho_Vel);
-
-//                   load the phase of the five-point stencil centred on Phase[2]
-//                   --> remove the 2*PI jumps between cells with wave counterpart, where the phase may have branch cuts due to vortices
-//                       (otherwise the jumps mimic huge velocities, which also affect the nearby cells without wave counterpart)
-                     real Phase[5];
-                     bool NearWaveCell = false;
-
-                     for (int t=0; t<5; t++) {
-                        Phase[t]      = s_In[sj][time_level][PHAS][si - 2 + t];
-                        NearWaveCell |= ( s_HasWaveCounterpart[sj][si - 2 + t] != 0 );
-                     }
-
-                     if ( NearWaveCell ) {
-                        Phase[1] = EQUALISE( Phase[2], Phase[1] );
-                        Phase[0] = EQUALISE( Phase[1], Phase[0] );
-                        Phase[3] = EQUALISE( Phase[2], Phase[3] );
-                        Phase[4] = EQUALISE( Phase[3], Phase[4] );
-                     }
-
-//                   compute kinetic velocity
-//                   make sure fluxes computed at wave-fluid boundaries agree on left and right side
-                     vp = _dh * GRADF1(Phase, 2);
-                     vm = _dh * GRADB1(Phase, 2);
-
-//                   Runge-Kutta integration already provides the time accuracy
-//                   --> disable the time-centring factor (1-|v|*dt/dh) of the density fluxes, which is only correct for a single
-//                       Euler step (see IsCompletelyRefined above) and otherwise smears the density in fast flows
-                     const real NoTimeCorr = (real)0.0;
-
-#                    if   ( HYBRID_SCHEME == HYBRID_UPWIND )
-//                   access Rc[time_level][i, i-1], Pc[time_level][i, i-1]
-                     fm = UPWIND_FM(s_In[sj][time_level][DENS], vm, si    );
-                     fp = UPWIND_FM(s_In[sj][time_level][DENS], vp, si + 1);
-#                    elif ( HYBRID_SCHEME == HYBRID_FROMM )
-//                   access Rc[time_level][i, i-1, i-2], Pc[time_level][i, i-1]
-                     fm = FROMM_FM (s_In[sj][time_level][DENS], vm, si    , NoTimeCorr);
-                     fp = FROMM_FM (s_In[sj][time_level][DENS], vp, si + 1, NoTimeCorr);
-#                    elif ( HYBRID_SCHEME == HYBRID_MUSCL )
-//                   access Rc[time_level][i, i-1, i-2], Pc[time_level][i, i-1]
-                     fm = MUSCL_FM (s_In[sj][time_level][DENS], vm, si    , NoTimeCorr);
-                     fp = MUSCL_FM (s_In[sj][time_level][DENS], vp, si + 1, NoTimeCorr);
-#                    elif ( HYBRID_SCHEME == HYBRID_THIRD )
-//                   access Rc[time_level][i, i-1, i-2, i+1], Pc[time_level][i, i-1]
-                     fm = THIRD_FM (s_In[sj][time_level][DENS], vm, si    , NoTimeCorr);
-                     fp = THIRD_FM (s_In[sj][time_level][DENS], vp, si + 1, NoTimeCorr);
-#                    endif
-
-#                    ifdef CONSERVE_MASS
-//                   2.2.1 update density fluxes
-                     s_Flux[sj][si] += FLUX_COEFFS[time_level] * fm;
-                     if ( si == HYB_NXT - ghost - 1) {
-                        s_Flux[sj][si + 1] += FLUX_COEFFS[time_level] * fp;
-                     }
-#                    endif
-
-//                   solve wave equation to get well-defined phase update even in regions where density vanishes
-                     vp = GRADF3(Phase, 2);
-                     vm = GRADB3(Phase, 2);
-
-//                   evolve continuity equation with density fluxes
-//                   evolve Hamilton-Jacobi equation with Osher-Sethian flux and quantum pressure discretisation
-                     De_New = Coeff1 * ( fm - fp );
-                     Ph_New = Coeff2 * ( - SQR(MIN(vp, 0)) - SQR(MAX(vm, 0)) + QP );
-
-                     De_New *= TIME_COEFFS[time_level];
-                     Ph_New *= TIME_COEFFS[time_level];
-
-//                   3.3 use ELBDM_HJ_RK_ORDER-stages RK-algorithm
-                     for (uint tl=0; tl<time_level+1; ++tl) {
-                        De_New += RK_COEFFS[time_level][tl] * s_In[sj][tl][DENS][si];
-                        Ph_New += RK_COEFFS[time_level][tl] * s_In[sj][tl][PHAS][si];
-                     }
-
-//                   3.4 detect failure of the fluid scheme in cells with wave counterpart
-//                   --> use the input data instead, so that the invalid values do not reach nearby cells without wave counterpart
-//                       in the next stage
-//                   --> the condition also catches nan
-                     if (  s_HasWaveCounterpart[sj][si]  &&
-                           !( De_New > 0  &&  FABS(Ph_New - s_In[sj][0][PHAS][si]) <= M_PI )  )
-                     {
-                        De_New = s_In[sj][0][DENS][si];
-                        Ph_New = s_In[sj][0][PHAS][si];
-                     }
-
-//                   3.5 while computing the temporary results in RK algorithm, just write them to s_In
-                     s_In[sj][time_level + 1][DENS][si] = De_New;
-                     s_In[sj][time_level + 1][PHAS][si] = Ph_New;
-                  } // CELL_LOOP(HYB_NXT, ghost, ghost)
-
-#                 ifdef  __CUDACC__
-                  __syncthreads();
+//                quantum pressure
+                  const real *LogRho = s_LogD[sj];
+#                 if ( HYBRID_QP_ORDER == 4 )
+//                fourth-order centred gradient and Laplacian of ln(rho) (needs two cells on each side, within GHOST_ZONE_PER_STAGE)
+                  const real LogRho_Vel = real(1.0/6.0 )*(  LogRho[si-2] -  8*LogRho[si-1]                  +  8*LogRho[si+1] - LogRho[si+2] );
+                  const real LogRho_Lap = real(1.0/12.0)*( -LogRho[si-2] + 16*LogRho[si-1] - 30*LogRho[si] + 16*LogRho[si+1] - LogRho[si+2] );
+#                 else
+                  const real LogRho_Vel = LogRho[si+1] - LogRho[si-1];
+                  const real LogRho_Lap = LogRho[si+1] - 2*LogRho[si] + LogRho[si-1];
 #                 endif
+                  const real QP         = real(1.0/2.0)*LogRho_Lap + real(1.0/16.0)*SQR(LogRho_Vel);
 
-               } // for (uint time_level=0; time_level<ELBDM_HJ_RK_ORDER; ++time_level)
-            } // if ( isCompletelyRefined ) ... else ...
+//                increments of this stage
+                  const real dDen   = Coeff1*( s_Face[sj][si] - s_Face[sj][si+1] );
+                  const real dPha   = Coeff2*( QP - s_Ham[sj][si] );
+
+                  const real De_Old = s_In[sj][DENS][si];
+                  const real Ph_Old = s_In[sj][PHAS][si];
+                  real De_New       = De_Old + ( WOld*s_dDen[sj][si] + WNew*dDen );
+                  real Ph_New       = Ph_Old + ( WOld*s_dPha[sj][si] + WNew*dPha );
+                  real dDen_Sum     = s_dDen[sj][si] + dDen;
+                  real dPha_Sum     = s_dPha[sj][si] + dPha;
+
+//                detect failure of the fluid scheme in cells with wave counterpart
+//                --> use the input data instead, so that the invalid values do not reach nearby cells without wave counterpart
+//                    in the next stage
+//                --> the condition also catches nan
+//                --> completely refined patches: only checked at the end
+                  if (  !IsCompletelyRefined  &&  ( s_Wave[sj][si] & 1 )  &&
+                        !( De_New > 0  &&  FABS(Ph_New - Ph_Old) <= real(M_PI) )  )
+                  {
+                     De_New   = De_Old;
+                     Ph_New   = Ph_Old;
+                     dDen_Sum = (real)0.0;
+                     dPha_Sum = (real)0.0;
+                  }
+
+                  s_Dens[sj][si] = De_New;
+                  s_Phas[sj][si] = Ph_New;
+                  s_dDen[sj][si] = dDen_Sum;
+                  s_dPha[sj][si] = dPha_Sum;
+               } // CELL_LOOP(HYB_NXT, ghost, ghost)
+
+#              ifdef __CUDACC__
+               __syncthreads();
+#              endif
+            } // for (int Stage=0; Stage<NStage; Stage++)
+
 
 //          4. write back final results to g_Fluid_In or g_Fluid_Out to save memory
 
@@ -598,21 +594,21 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
                j = j_gap + ( sj + Column0 ) % size_j ;
                k = k_gap + ( sj + Column0 ) / size_j;
 
-               const real Ph_Old = s_In[sj][0][PHAS][si];
-               real De_New       = s_In[sj][ELBDM_HJ_RK_ORDER][DENS][si];
-               real Ph_New       = s_In[sj][ELBDM_HJ_RK_ORDER][PHAS][si];
+               const real Ph_Old = s_In[sj][PHAS][si];
+               real De_New       = s_Dens[sj][si];
+               real Ph_New       = s_Phas[sj][si];
 
 //             4.1.1 detect failure of fluid scheme
 //             if cell has wave counterpart and density is negative or there is nan, use second-order finite-difference forward-in-time discretisation of wave equation
 //             if cell does not have wave counterpart, unphysical field values are unexpected and should lead to the termination of the run
-               if ( s_HasWaveCounterpart[sj][si] && (De_New < 0 || De_New != De_New || Ph_New != Ph_New || FABS(Ph_New - Ph_Old) > M_PI )) {
+               if ( ( s_Wave[sj][si] & 1 ) && (De_New < 0 || De_New != De_New || Ph_New != Ph_New || FABS(Ph_New - Ph_Old) > real(M_PI) )) {
 //                compute real and imaginary parts
-                  const real Re_c   = SQRT(s_In[sj][0][DENS][si    ]) * COS(s_In[sj][0][PHAS][si    ]);
-                  const real Re_p1  = SQRT(s_In[sj][0][DENS][si + 1]) * COS(s_In[sj][0][PHAS][si + 1]);
-                  const real Re_m1  = SQRT(s_In[sj][0][DENS][si - 1]) * COS(s_In[sj][0][PHAS][si - 1]);
-                  const real Im_c   = SQRT(s_In[sj][0][DENS][si    ]) * SIN(s_In[sj][0][PHAS][si    ]);
-                  const real Im_p1  = SQRT(s_In[sj][0][DENS][si + 1]) * SIN(s_In[sj][0][PHAS][si + 1]);
-                  const real Im_m1  = SQRT(s_In[sj][0][DENS][si - 1]) * SIN(s_In[sj][0][PHAS][si - 1]);
+                  const real Re_c   = SQRT(s_In[sj][DENS][si    ]) * COS(s_In[sj][PHAS][si    ]);
+                  const real Re_p1  = SQRT(s_In[sj][DENS][si + 1]) * COS(s_In[sj][PHAS][si + 1]);
+                  const real Re_m1  = SQRT(s_In[sj][DENS][si - 1]) * COS(s_In[sj][PHAS][si - 1]);
+                  const real Im_c   = SQRT(s_In[sj][DENS][si    ]) * SIN(s_In[sj][PHAS][si    ]);
+                  const real Im_p1  = SQRT(s_In[sj][DENS][si + 1]) * SIN(s_In[sj][PHAS][si + 1]);
+                  const real Im_m1  = SQRT(s_In[sj][DENS][si - 1]) * SIN(s_In[sj][PHAS][si - 1]);
 //                compute laplacians
                   const real Re_Lap = Re_p1 - 2 * Re_c + Re_m1;
                   const real Im_Lap = Im_p1 - 2 * Im_c + Im_m1;
@@ -626,7 +622,7 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
 //                4.1.2 do not reset the fluxes of these cells
 //                --> the adjacent cell without wave counterpart has been updated by the same flux, which must be replaced by the
 //                    flux of the wave scheme in the flux fix-up operation
-               } // if ( s_HasWaveCounterpart[sj][si] && ... )
+               } // if ( ( s_Wave[sj][si] & 1 ) && ... )
 
                if ( FinalOut )
                {
@@ -638,7 +634,7 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
                   g_Fluid_Out[bx][DENS][Idx2] = De_New;
                   g_Fluid_Out[bx][PHAS][Idx2] = Ph_New;
 #                 ifdef GAMER_DEBUG
-                  g_Fluid_Out[bx][STUB][Idx2] = s_HasWaveCounterpart[sj][si];
+                  g_Fluid_Out[bx][STUB][Idx2] = s_Wave[sj][si] & 1;
 #                 endif
                } else {
                   Idx1 = get1D1( k, j, si, XYZ );
