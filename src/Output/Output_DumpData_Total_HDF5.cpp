@@ -298,7 +298,7 @@ Procedure for outputting new variables:
 //                                             SF_CREATE_STAR_MAX_GAS_TEMP, SF_CREATE_STAR_MAX_GAS_JEANSL
 //                2517 : 2026/10/11 --> output INIT_T
 //                2518 : 2026/11/30 --> output FLAG_BUFFER_SIZE_WAVE and OPT__FLAG_SPECTRAL_LOCAL
-//                2519 : 2026/12/24 --> output OPT__DT_EQUAL_SUBSTEP, OPT__RESTRICT_ORDER, OPT__RESTRICT_GHOST, OPT__RESCALE_REFINE_MASS, OPT__RES_PHASE_VORTEX,
+//                2519 : 2026/12/24 --> output OPT__DT_EQUAL_SUBSTEP, OPT__DT_SYNC_LV, OPT__RESTRICT_ORDER, OPT__RESTRICT_GHOST, OPT__RESCALE_REFINE_MASS, OPT__RES_PHASE_VORTEX,
 //                                             OPT__GRAMFE_UNITARY, GRAMFE_UNITARY_TABLE, OPT__ELBDM_KDK, OPT__INT_KICK_REMOVAL,
 //                                             OPT__FLAG_SPECTRAL_MODE, POT_STENCIL_ORDER, POT_FFT_SYMBOL, POT_NEIGHBOR_ITER, OPT__UNFOLD_DENS, OPT__GHOST_BLOCK
 //-------------------------------------------------------------------------------------------------------
@@ -2717,6 +2717,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__DtUser             = OPT__DT_USER;
    InputPara.Opt__DtLevel            = OPT__DT_LEVEL;
    InputPara.Opt__Dt_EqualSubstep        = OPT__DT_EQUAL_SUBSTEP;
+   InputPara.Opt__Dt_SyncLv              = OPT__DT_SYNC_LV;
    InputPara.Opt__RecordDt           = OPT__RECORD_DT;
    InputPara.AutoReduceDt            = AUTO_REDUCE_DT;
    InputPara.AutoReduceDtFactor      = AUTO_REDUCE_DT_FACTOR;
@@ -3858,6 +3859,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__DtUser",             HOFFSET(InputPara_t,Opt__DtUser            ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__DtLevel",            HOFFSET(InputPara_t,Opt__DtLevel           ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__Dt_EqualSubstep",    HOFFSET(InputPara_t,Opt__Dt_EqualSubstep  ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__Dt_SyncLv",          HOFFSET(InputPara_t,Opt__Dt_SyncLv        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__RecordDt",           HOFFSET(InputPara_t,Opt__RecordDt          ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "AutoReduceDt",            HOFFSET(InputPara_t,AutoReduceDt           ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "AutoReduceDtFactor",      HOFFSET(InputPara_t,AutoReduceDtFactor     ), H5T_NATIVE_DOUBLE  );

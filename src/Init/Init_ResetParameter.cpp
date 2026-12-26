@@ -310,8 +310,9 @@ void Init_ResetParameter()
 // workload weighting at each level
 // --> treat OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE the same as DT_LEVEL_DIFF_BY_2 here since we don't know the number of updates
 //     at each level during the initialization
+// --> levels 0 ... OPT__DT_SYNC_LV share the same time-step
    for (int lv=0; lv<NLEVEL; lv++)
-      amr->NUpdateLv[lv] = ( OPT__DT_LEVEL == DT_LEVEL_SHARED ) ? 1L : (1L<<lv);
+      amr->NUpdateLv[lv] = ( OPT__DT_LEVEL == DT_LEVEL_SHARED ) ? 1L : ( 1L << MAX( lv-OPT__DT_SYNC_LV, 0 ) );
 
 
 // whether of not to allocate fluxes at the coarse-fine boundaries

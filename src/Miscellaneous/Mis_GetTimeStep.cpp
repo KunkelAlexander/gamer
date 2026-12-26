@@ -15,7 +15,11 @@ extern double Mis_GetTimeStep_ExactCooling( const int lv, const double dTime_dt 
 //                       Comoving coordinates : dt = delta(scale_factor) / ( Hubble_parameter*scale_factor^3 )
 //                   --> We convert dTime, the physical time interval == "delta(scale_factor)"
 //                       in the comoving coordinates, back to dt in EvolveLevel()
-//                2. For OPT__DT_USER, the function pointer "Mis_GetTimeStep_User_Ptr" must be set by a
+//                2. OPT__DT_SYNC_LV: levels 0 ... OPT__DT_SYNC_LV share the same time-step
+//                   --> The base level takes the minimum of the dt criteria on all these levels, and the other levels
+//                       in this group always advance to the time of their parent level in a single step
+//                   --> Levels above OPT__DT_SYNC_LV adopt their own time-steps as usual
+//                3. For OPT__DT_USER, the function pointer "Mis_GetTimeStep_User_Ptr" must be set by a
 //                   test problem initializer
 //
 // Parameter   :  lv                : Target refinement level
@@ -23,10 +27,13 @@ extern double Mis_GetTimeStep_ExactCooling( const int lv, const double dTime_dt 
 //                                    --> Only used for OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE
 //                AutoReduceDtCoeff : dt coefficient used by AUTO_REDUCE_DT
 //                                    --> The final dt will be multiplied by this factor
+//                CriteriaOnly      : Only return the minimum of the physical dt criteria of this level
+//                                    --> No synchronization, no constraints from data dumps and the end time, and no records
+//                                    --> Used for OPT__DT_SYNC_LV
 //
 // Return      :  dTime_min
 //-------------------------------------------------------------------------------------------------------
-double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double AutoReduceDtCoeff )
+double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double AutoReduceDtCoeff, const bool CriteriaOnly )
 {
 
    static bool FirstTime  = true;
@@ -262,12 +269,46 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
 
 
 
+// 1.12 CRITERION TWELVE : levels sharing the same time-step as the base level
+// =============================================================================================================
+   const int SyncLv = ( OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE ) ? OPT__DT_SYNC_LV : 0;
+
+   if ( SyncLv > 0  &&  !CriteriaOnly )
+   {
+      dTime[NdTime] = HUGE_NUMBER;
+
+      if ( lv == 0 )
+      for (int TLv=1; TLv<=SyncLv; TLv++)
+         dTime[NdTime] = fmin( dTime[NdTime], Mis_GetTimeStep( TLv, NULL_REAL, 1.0, true ) );
+
+      sprintf( dTime_Name[NdTime++], "%s", "Sync_Lvs" );
+   }
+
+
+
 // 2. get the minimum time-step from all criteria
 // =============================================================================================================
 // 2.1 loop over all dt criteria
    double dTime_min = HUGE_NUMBER;
 
-   for (int t=0; t<NdTime; t++)  dTime_min = fmin( dTime_min, dTime[t] );
+   for (int t=0; t<NdTime; t++)
+   {
+//    data dumps and the end time are considered on the base level
+      if (  CriteriaOnly  &&  ( strcmp( dTime_Name[t], "End_Time" ) == 0  ||  strcmp( dTime_Name[t], "Data_Dump" ) == 0 )  )
+         continue;
+
+      dTime_min = fmin( dTime_min, dTime[t] );
+   }
+
+   if ( CriteriaOnly )
+   {
+      dTime_AllLv[lv] = dTime_min;
+
+      delete [] dTime_Name;
+      delete [] dTime;
+
+      return dTime_min;
+   }
 
 // ABL: prescribed dt (diagnostic). Report when the prescribed dt exceeds what the criteria would allow.
    if ( ABL_DT_BASE > 0.0 )
@@ -297,6 +338,10 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
 
 // 2.3 synchronize with the parent level
 // --> increase dt at the current level by a small factor in order to synchronize with the parent level
+// --> levels sharing the same time-step always synchronize with the parent level
+//     (the base level has already considered the dt criteria on all these levels)
+   const bool SameAsFaLv = ( lv > 0  &&  lv <= SyncLv );
+
    if ( OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE )
    {
       if ( lv > 0 )
@@ -304,7 +349,7 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
          if ( dTime_SyncFaLv <= 0.0 )
             Aux_Error( ERROR_INFO, "dTime_SyncFaLv (%20.14e) <= 0.0, something is wrong !!\n", dTime_SyncFaLv );
 
-         if ( (1.0+DT__SYNC_PARENT_LV)*dTime_min >= dTime_SyncFaLv )    dTime_min = dTime_SyncFaLv;
+         if ( SameAsFaLv  ||  (1.0+DT__SYNC_PARENT_LV)*dTime_min >= dTime_SyncFaLv )    dTime_min = dTime_SyncFaLv;
       }
 
       dTime[NdTime] = dTime_SyncFaLv;
@@ -321,8 +366,10 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
 //     (i.e., dTime_min == dTime_SyncFaLv)
    if ( OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE  &&  DT__SYNC_CHILDREN_LV > 0.0 )
    {
-      const bool   Try2SyncSon     = ( lv < TOP_LEVEL  &&  NPatchTotal[lv+1] > 0  &&  dTime_min != dTime_SyncFaLv );
-      const double dTime_SyncSonLv = ( Try2SyncSon ) ? 2.0*dTime_AllLv[lv+1] : NULL_REAL;
+//    the base level represents all levels sharing the same time-step
+      const int    SonLv           = ( lv == 0 ) ? SyncLv+1 : lv+1;
+      const bool   Try2SyncSon     = ( SonLv <= TOP_LEVEL  &&  NPatchTotal[SonLv] > 0  &&  dTime_min != dTime_SyncFaLv );
+      const double dTime_SyncSonLv = ( Try2SyncSon ) ? 2.0*dTime_AllLv[SonLv] : NULL_REAL;
 
       if ( Try2SyncSon  &&  dTime_min > dTime_SyncSonLv  &&  dTime_min*(1.0-DT__SYNC_CHILDREN_LV) < dTime_SyncSonLv )
          dTime_min = dTime_SyncSonLv;
@@ -340,8 +387,8 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
 // --> divide the time left on the parent level (lv > 0) or until the next data dump or the end of the simulation (lv = 0)
 //     into equal steps instead of taking full steps followed by a short one
 // --> dt criteria still determine the maximum step, which may be exceeded by at most DT__SYNC_PARENT_LV on lv > 0 as in 2.3
-// --> replaces 2.3 and 2.4
-   if ( OPT__DT_EQUAL_SUBSTEP  &&  OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE )
+// --> replaces 2.3 and 2.4, except for levels sharing the same time-step
+   if ( OPT__DT_EQUAL_SUBSTEP  &&  OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE  &&  !SameAsFaLv )
    {
       double dTime_max = ( DT__MAX >= 0.0 ) ? DT__MAX : HUGE_NUMBER;
 

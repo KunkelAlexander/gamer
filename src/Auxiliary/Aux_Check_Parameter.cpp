@@ -209,6 +209,10 @@ void Aux_Check_Parameter()
       Aux_Error( ERROR_INFO, "\"%s\" must work with \"%s\" !!\n",
                  "OPT__DT_EQUAL_SUBSTEP", "OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE" );
 
+   if ( OPT__DT_SYNC_LV > 0  &&  OPT__DT_LEVEL != DT_LEVEL_FLEXIBLE )
+      Aux_Error( ERROR_INFO, "\"%s\" must work with \"%s\" !!\n",
+                 "OPT__DT_SYNC_LV > 0", "OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE" );
+
 #  if ( MODEL != HYDRO )
    for (int f=0; f<6; f++)
       if ( OPT__BC_FLU[f] == BC_FLU_OUTFLOW )

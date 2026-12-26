@@ -20,6 +20,7 @@ Parameters described on this page:
 [OPT__DT_USER](#OPT__DT_USER), &nbsp;
 [OPT__DT_LEVEL](#OPT__DT_LEVEL), &nbsp;
 [OPT__DT_EQUAL_SUBSTEP](#OPT__DT_EQUAL_SUBSTEP), &nbsp;
+[OPT__DT_SYNC_LV](#OPT__DT_SYNC_LV), &nbsp;
 [OPT__RECORD_DT](#OPT__RECORD_DT), &nbsp;
 [AUTO_REDUCE_DT](#AUTO_REDUCE_DT), &nbsp;
 [AUTO_REDUCE_DT_FACTOR](#AUTO_REDUCE_DT_FACTOR), &nbsp;
@@ -221,6 +222,21 @@ All timestep criteria still determine the maximum step.
 On refinement levels, it may be exceeded by up to [DT__SYNC_PARENT_LV](#DT__SYNC_PARENT_LV).
 Replaces the synchronization with the children level ([DT__SYNC_CHILDREN_LV](#DT__SYNC_CHILDREN_LV)).
 Steps vary less in size, which reduces the numerical heating of wave dark matter.
+    * **Restriction:**
+For [OPT__DT_LEVEL](#OPT__DT_LEVEL)=3 only.
+
+<a name="OPT__DT_SYNC_LV"></a>
+* #### `OPT__DT_SYNC_LV` &ensp; (0 &#8804; input < NLEVEL) &ensp; [0]
+    * **Description:**
+Levels 0 to `OPT__DT_SYNC_LV` share the same timestep, which is the minimum allowed by the timestep criteria on all these levels.
+The coarse levels therefore provide the density and potential at exactly the times required by the next finer level and no
+interpolation in time is necessary among them.
+Levels above `OPT__DT_SYNC_LV` still adopt their own (smaller) timesteps, with interpolation in time at the coarse-fine boundaries if
+[OPT__INT_TIME](%5BRuntime-Parameters%5D-Interpolation#OPT__INT_TIME) is on.
+Set to 0 to disable this functionality. Any value not smaller than the finest level gives the same timesteps as
+[OPT__DT_LEVEL](#OPT__DT_LEVEL)=1.
+If the fluid solver fails on one of these levels and [AUTO_REDUCE_DT](#AUTO_REDUCE_DT) is on, that level takes several smaller steps
+and then synchronizes with the parent level again.
     * **Restriction:**
 For [OPT__DT_LEVEL](#OPT__DT_LEVEL)=3 only.
 
