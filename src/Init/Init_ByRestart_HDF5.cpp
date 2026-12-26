@@ -2283,6 +2283,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__SelfGravity",        &RS.Opt__SelfGravity,        SID, TID, NonFatal, &RT.Opt__SelfGravity,         1, NonFatal );
    LoadField( "Pot_StencilOrder",        &RS.Pot_StencilOrder,        SID, TID, NonFatal, &RT.Pot_StencilOrder,        1, NonFatal );
    LoadField( "Pot_FFT_Symbol",          &RS.Pot_FFT_Symbol,          SID, TID, NonFatal, &RT.Pot_FFT_Symbol,          1, NonFatal );
+   LoadField( "Pot_NeighborIter",        &RS.Pot_NeighborIter,        SID, TID, NonFatal, &RT.Pot_NeighborIter,        1, NonFatal );
    LoadField( "Opt__ExtAcc",             &RS.Opt__ExtAcc,             SID, TID, NonFatal, &RT.Opt__ExtAcc,              1, NonFatal );
    LoadField( "Opt__ExtPot",             &RS.Opt__ExtPot,             SID, TID, NonFatal, &RT.Opt__ExtPot,              1, NonFatal );
    LoadField( "ExtPotTable_Name",        &RS.ExtPotTable_Name,        SID, TID, NonFatal,  RT.ExtPotTable_Name,         1, NonFatal );
@@ -2401,6 +2402,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__RescaleRefineMass",  &RS.Opt__RescaleRefineMass,  SID, TID, NonFatal, &RT.Opt__RescaleRefineMass,  1, NonFatal );
    LoadField( "Opt__Ref_Wave_Dens",  &RS.Opt__Ref_Wave_Dens,  SID, TID, NonFatal, &RT.Opt__Ref_Wave_Dens,  1, NonFatal );
    LoadField( "Opt__Rho_Ghost_Wave",  &RS.Opt__Rho_Ghost_Wave,  SID, TID, NonFatal, &RT.Opt__Rho_Ghost_Wave,  1, NonFatal );
+   LoadField( "Opt__Unfold_Dens",     &RS.Opt__Unfold_Dens,     SID, TID, NonFatal, &RT.Opt__Unfold_Dens,     1, NonFatal );
    LoadField( "Opt__IntTime_Hermite",  &RS.Opt__IntTime_Hermite,  SID, TID, NonFatal, &RT.Opt__IntTime_Hermite,  1, NonFatal );
    LoadField( "Opt__ELBDM_KDK",          &RS.Opt__ELBDM_KDK,          SID, TID, NonFatal, &RT.Opt__ELBDM_KDK,          1, NonFatal );
    LoadField( "Opt__Int_KickRemoval",    &RS.Opt__Int_KickRemoval,    SID, TID, NonFatal, &RT.Opt__Int_KickRemoval,    1, NonFatal );

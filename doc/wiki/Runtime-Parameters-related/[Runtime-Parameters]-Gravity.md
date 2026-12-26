@@ -5,6 +5,8 @@ Parameters described on this page:
 [SOR_OMEGA](#SOR_OMEGA), &nbsp;
 [SOR_MAX_ITER](#SOR_MAX_ITER), &nbsp;
 [SOR_MIN_ITER](#SOR_MIN_ITER), &nbsp;
+[POT_STENCIL_ORDER](#POT_STENCIL_ORDER), &nbsp;
+[POT_NEIGHBOR_ITER](#POT_NEIGHBOR_ITER), &nbsp;
 [MG_MAX_ITER](#MG_MAX_ITER), &nbsp;
 [MG_NPRE_SMOOTH](#MG_NPRE_SMOOTH), &nbsp;
 [MG_NPOST_SMOOTH](#MG_NPOST_SMOOTH), &nbsp;
@@ -80,6 +82,33 @@ Minimum number of iterations in the SOR Poisson solver.
     * **Restriction:**
 Only applicable when adopting the compilation option
 [[--pot_scheme | [Installation]-Option-List#--pot_scheme]]=SOR.
+
+<a name="POT_STENCIL_ORDER"></a>
+* #### `POT_STENCIL_ORDER` &ensp; (2, 4, 6) &ensp; [2]
+    * **Description:**
+Order of accuracy of the Laplacian in the Poisson solver on the refined levels.
+2: SOR; 4: SOR with a fourth-order correction;
+6: direct solver for a compact sixth-order Laplacian. It diagonalizes the Laplacian of each patch with six sets of
+16x16 matrix multiplications and requires no iterations. The boundary potential of a patch is interpolated from the parent level and
+corrected by the difference between the sibling patches and the parent level in the previous step, which requires no additional MPI
+communication. For ELBDM wave levels, the buffer patches are kicked locally, which saves one MPI exchange per step.
+Set `POT_FFT_SYMBOL`=1 for a base-level Poisson solver of similar accuracy.
+    * **Restriction:**
+Only applicable when adopting the compilation option
+[[--pot_scheme | [Installation]-Option-List#--pot_scheme]]=SOR.
+4: not supported on GPU with double precision.
+6: only supports a patch size of 8; does not support particles, unsplit gravity, [OPT__EXT_POT](#OPT__EXT_POT), and
+`OPT__GRAVITY_EXTRA_MASS`.
+
+<a name="POT_NEIGHBOR_ITER"></a>
+* #### `POT_NEIGHBOR_ITER` &ensp; (&#8805;0) &ensp; [0]
+    * **Description:**
+Number of additional iterations per step in which the boundary potential of a patch is replaced by the latest solution of its
+sibling patches. Each iteration requires one MPI exchange of the potential. It is usually unnecessary since the correction of the
+boundary potential from the previous step already acts as an iteration. At least two iterations are always performed without a previous step
+(e.g., during initialization).
+    * **Restriction:**
+Only for [POT_STENCIL_ORDER](#POT_STENCIL_ORDER)=6.
 
 <a name="MG_MAX_ITER"></a>
 * #### `MG_MAX_ITER` &ensp; (&#8805;0; <0 &#8594; set to default) &ensp; [single precision=10, double precision=20]

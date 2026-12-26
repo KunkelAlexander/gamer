@@ -248,6 +248,17 @@ void Gra_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, co
    } // if ( lv == 0 )
 
 
+   else if ( Poisson  &&  OPT__SELF_GRAVITY  &&  POT_STENCIL_ORDER == 6 )
+   {
+      TIMING_FUNC(   Poi_MatrixSolver( lv, TimeNew, SaveSg_Pot, Poi_Coeff ),
+                     Timer_Gra_Advance[lv],   false   );
+
+      if ( Gravity )
+         InvokeSolver( GRAVITY_SOLVER,             lv, TimeNew, TimeOld, dt,        NULL_REAL, SaveSg_Flu, NULL_INT, NULL_INT,
+                       OverlapMPI, Overlap_Sync );
+   }
+
+
    else // lv > 0
    {
       if      (  Poisson  &&  !Gravity )

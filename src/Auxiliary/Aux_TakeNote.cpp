@@ -1390,6 +1390,7 @@ void Aux_TakeNote()
       fprintf( Note, "OPT__RESCALE_REFINE_MASS       % d\n",      OPT__RESCALE_REFINE_MASS );
       fprintf( Note, "OPT__REF_WAVE_DENS             % d\n",      OPT__REF_WAVE_DENS       );
       fprintf( Note, "OPT__RHO_GHOST_WAVE            % d\n",      OPT__RHO_GHOST_WAVE      );
+      fprintf( Note, "OPT__UNFOLD_DENS               % d\n",      OPT__UNFOLD_DENS         );
       fprintf( Note, "OPT__INT_TIME_HERMITE          % d\n",      OPT__INT_TIME_HERMITE    );
 #     endif
 
@@ -1497,6 +1498,7 @@ void Aux_TakeNote()
       fprintf( Note, "SOR_MAX_ITER                   % d\n",      SOR_MAX_ITER            );
       fprintf( Note, "SOR_MIN_ITER                   % d\n",      SOR_MIN_ITER            );
       fprintf( Note, "POT_STENCIL_ORDER              % d\n",      POT_STENCIL_ORDER       );
+      fprintf( Note, "POT_NEIGHBOR_ITER              % d\n",      POT_NEIGHBOR_ITER       );
       fprintf( Note, "POT_FFT_SYMBOL                % d\n",      POT_FFT_SYMBOL          );
 #     elif ( POT_SCHEME == MG )
       fprintf( Note, "MG_MAX_ITER                    % d\n",      MG_MAX_ITER             );

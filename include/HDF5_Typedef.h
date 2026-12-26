@@ -703,6 +703,7 @@ struct InputPara_t
    int    Opt__SelfGravity;
    int    Pot_StencilOrder;
    int    Pot_FFT_Symbol;
+   int    Pot_NeighborIter;
    int    Opt__ExtAcc;
    int    Opt__ExtPot;
    char  *ExtPotTable_Name;
@@ -824,6 +825,7 @@ struct InputPara_t
    int    Opt__RescaleRefineMass;
    int    Opt__Ref_Wave_Dens;
    int    Opt__Rho_Ghost_Wave;
+   int    Opt__Unfold_Dens;
    int    Opt__IntTime_Hermite;
    int    Opt__ELBDM_KDK;
    int    Opt__Int_KickRemoval;

@@ -7,6 +7,9 @@
 
 // Poisson solver prototypes
 #if   ( POT_SCHEME == SOR )
+__global__ void CUPOT_PoissonSolver_Matrix( const real g_Rho_Array    [][ CUBE(RHO_NXT) ],
+                                                  real g_Pot_Array_Out[][ CUBE(GRA_NXT) ],
+                                            const real Const );
 __global__ void CUPOT_PoissonSolver_SOR( const real g_Rho_Array    [][ RHO_NXT*RHO_NXT*RHO_NXT ],
                                          const real g_Pot_Array_In [][ POT_NXT*POT_NXT*POT_NXT ],
                                                real g_Pot_Array_Out[][ GRA_NXT*GRA_NXT*GRA_NXT ],
@@ -338,6 +341,8 @@ void CUAPI_Asyn_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_
             CUDA_CHECK_ERROR(  cudaMemcpyAsync( d_Rho_Array_P      + UsedPatch[s], h_Rho_Array    + UsedPatch[s],
                                                 Rho_MemSize[s],    cudaMemcpyHostToDevice, Stream[s] )  );
 
+//          the source term includes the boundary potential for POT_STENCIL_ORDER = 6
+            if ( POT_STENCIL_ORDER != 6 )
             CUDA_CHECK_ERROR(  cudaMemcpyAsync( d_Pot_Array_P_In   + UsedPatch[s], h_Pot_Array_In + UsedPatch[s],
                                                 Pot_MemSize_In[s], cudaMemcpyHostToDevice, Stream[s] )  );
          }
@@ -399,6 +404,19 @@ void CUAPI_Asyn_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_
          {
 #           if ( POT_SCHEME == SOR )
 
+            if ( POT_STENCIL_ORDER == 6 )
+            {
+#              if ( RHO_NXT == 16 )
+               const dim3 Poi_Block_Dim_Matrix( SQR(RHO_NXT), 1, 1 );   // one thread per line
+
+               CUPOT_PoissonSolver_Matrix <<< NPatch_per_Stream[s], Poi_Block_Dim_Matrix, 0, Stream[s] >>>
+                                          ( d_Rho_Array_P     + UsedPatch[s],
+                                            d_Pot_Array_P_Out + UsedPatch[s],
+                                            Poi_Const );
+#              endif
+            }
+
+            else
             CUPOT_PoissonSolver_SOR <<< NPatch_per_Stream[s], Poi_Block_Dim, 0, Stream[s] >>>
                                     ( d_Rho_Array_P     + UsedPatch[s],
                                       d_Pot_Array_P_In  + UsedPatch[s],

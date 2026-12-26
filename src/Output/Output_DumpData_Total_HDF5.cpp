@@ -300,7 +300,7 @@ Procedure for outputting new variables:
 //                2518 : 2026/11/30 --> output FLAG_BUFFER_SIZE_WAVE and OPT__FLAG_SPECTRAL_LOCAL
 //                2519 : 2026/12/24 --> output OPT__DT_EQUAL_SUBSTEP, OPT__RESTRICT_ORDER, OPT__RESTRICT_GHOST, OPT__RESCALE_REFINE_MASS, OPT__RES_PHASE_VORTEX,
 //                                             OPT__GRAMFE_UNITARY, GRAMFE_UNITARY_TABLE, OPT__ELBDM_KDK, OPT__INT_KICK_REMOVAL,
-//                                             OPT__FLAG_SPECTRAL_MODE, POT_STENCIL_ORDER, POT_FFT_SYMBOL
+//                                             OPT__FLAG_SPECTRAL_MODE, POT_STENCIL_ORDER, POT_FFT_SYMBOL, POT_NEIGHBOR_ITER, OPT__UNFOLD_DENS
 //-------------------------------------------------------------------------------------------------------
 void Output_DumpData_Total_HDF5( const char *FileName )
 {
@@ -2928,6 +2928,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__SelfGravity        = OPT__SELF_GRAVITY;
    InputPara.Pot_StencilOrder            = POT_STENCIL_ORDER;
    InputPara.Pot_FFT_Symbol              = POT_FFT_SYMBOL;
+   InputPara.Pot_NeighborIter            = POT_NEIGHBOR_ITER;
    InputPara.Opt__ExtAcc             = OPT__EXT_ACC;
    InputPara.Opt__ExtPot             = OPT__EXT_POT;
    InputPara.ExtPotTable_Name        = EXT_POT_TABLE_NAME;
@@ -3069,6 +3070,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__RescaleRefineMass      = OPT__RESCALE_REFINE_MASS;
    InputPara.Opt__Ref_Wave_Dens      = OPT__REF_WAVE_DENS;
    InputPara.Opt__Rho_Ghost_Wave      = OPT__RHO_GHOST_WAVE;
+   InputPara.Opt__Unfold_Dens         = OPT__UNFOLD_DENS;
    InputPara.Opt__IntTime_Hermite      = OPT__INT_TIME_HERMITE;
    InputPara.Opt__ELBDM_KDK              = OPT__ELBDM_KDK;
    InputPara.Opt__Int_KickRemoval        = OPT__INT_KICK_REMOVAL;
@@ -4077,6 +4079,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__SelfGravity",        HOFFSET(InputPara_t,Opt__SelfGravity       ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Pot_StencilOrder",        HOFFSET(InputPara_t,Pot_StencilOrder      ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Pot_FFT_Symbol",          HOFFSET(InputPara_t,Pot_FFT_Symbol        ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Pot_NeighborIter",        HOFFSET(InputPara_t,Pot_NeighborIter      ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ExtAcc",             HOFFSET(InputPara_t,Opt__ExtAcc            ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ExtPot",             HOFFSET(InputPara_t,Opt__ExtPot            ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "ExtPotTable_Name",        HOFFSET(InputPara_t,ExtPotTable_Name       ), H5_TypeID_VarStr            );
@@ -4198,6 +4201,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__RescaleRefineMass",  HOFFSET(InputPara_t,Opt__RescaleRefineMass), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Ref_Wave_Dens",  HOFFSET(InputPara_t,Opt__Ref_Wave_Dens), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Rho_Ghost_Wave",  HOFFSET(InputPara_t,Opt__Rho_Ghost_Wave), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__Unfold_Dens",     HOFFSET(InputPara_t,Opt__Unfold_Dens   ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__IntTime_Hermite",  HOFFSET(InputPara_t,Opt__IntTime_Hermite), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ELBDM_KDK",          HOFFSET(InputPara_t,Opt__ELBDM_KDK        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Int_KickRemoval",    HOFFSET(InputPara_t,Opt__Int_KickRemoval  ), H5T_NATIVE_INT              );

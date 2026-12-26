@@ -362,6 +362,16 @@ void Preparation_Step( const Solver_t TSolver, const int lv, const double TimeNe
 
 #     ifdef GRAVITY
       case POISSON_SOLVER :
+         if ( OPT__SELF_GRAVITY  &&  POT_STENCIL_ORDER == 6 )
+         {
+            TIMING_SYNC(   Poi_Prepare_Pot( lv, TimeNew, h_Pot_Array_P_In[ArrayID], NPG, PID0_List ),
+                           Timer_Poi_PrePot_C[lv]   );
+
+            TIMING_SYNC(   Poi_Matrix_PrepareRHS( lv, TimeNew, h_Rho_Array_P[ArrayID], h_Pot_Array_P_In[ArrayID], NPG, PID0_List ),
+                           Timer_Poi_PreRho[lv]   );
+            break;
+         }
+
          if ( OPT__SELF_GRAVITY )
          TIMING_SYNC(   Poi_Prepare_Rho( lv, TimeNew, h_Rho_Array_P[ArrayID], NPG, PID0_List ),
                         Timer_Poi_PreRho[lv]   );

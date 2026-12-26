@@ -339,6 +339,9 @@ NEWTON_G                      1.0         # gravitational constant (will be over
 SOR_OMEGA                    -1.0         # over-relaxation parameter in SOR: (<0=auto) [-1.0]
 SOR_MAX_ITER                 -1           # maximum number of iterations in SOR: (<0=auto) [-1]
 SOR_MIN_ITER                 -1           # minimum number of iterations in SOR: (<0=auto) [-1]
+POT_STENCIL_ORDER             2           # order of the Laplacian on the refined levels (2/4: SOR, 6: direct matrix solver, recommended for ELBDM) [2]
+POT_NEIGHBOR_ITER             0           # number of additional iterations between sibling patches for POT_STENCIL_ORDER=6 (>=0; one MPI exchange each) [0]
+POT_FFT_SYMBOL                0           # Green's function of the base-level Poisson solver (0=2nd order, 1=exact, recommended for POT_STENCIL_ORDER=4/6) [0]
 MG_MAX_ITER                  -1           # maximum number of iterations in multigrid: (<0=auto) [-1]
 MG_NPRE_SMOOTH               -1           # number of pre-smoothing steps in multigrid: (<0=auto) [-1]
 MG_NPOST_SMOOTH              -1           # number of post-smoothing steps in multigrid: (<0=auto) [-1]
@@ -397,6 +400,7 @@ OPT__RESTRICT_GHOST           0           # restriction from wave levels with gh
 OPT__RESCALE_REFINE_MASS      1           # conserve mass when creating or removing patches [1] ##ELBDM ONLY##
 OPT__REF_WAVE_DENS            1           # compute the density of new patches from the interpolated wave function [1] ##ELBDM ONLY##
 OPT__RHO_GHOST_WAVE           0           # compute the ghost-zone density of the Poisson solver from the interpolated wave function [0] ##ELBDM ONLY##
+OPT__UNFOLD_DENS              0           # density without aliasing errors for the Poisson solver (only for POT_STENCIL_ORDER=6; useful close to four cells per wavelength) [0] ##ELBDM ONLY##
 OPT__INT_TIME_HERMITE         1           # Hermite instead of linear interpolation in time for the ghost zones of the wave function [1] ##ELBDM ONLY##
 OPT__FLU_INT_SCHEME          -1           # ghost-zone fluid variables for the fluid solver [-1]
 OPT__REF_FLU_INT_SCHEME      -1           # newly allocated fluid variables during grid refinement [-1]

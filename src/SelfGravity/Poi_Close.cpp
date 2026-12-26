@@ -2,6 +2,9 @@
 
 #ifdef GRAVITY
 
+// potential of the current neighbor iteration (see Poi_MatrixSolver.cpp)
+extern real (*Poi_Matrix_NewPot)[PS1][PS1][PS1];
+
 
 
 
@@ -41,6 +44,9 @@ void Poi_Close( const int lv, const int SaveSg, const real h_Pot_Array_P_Out[][G
          for (int j=0; j<PATCH_SIZE; j++)    {  jj = j + GRA_GHOST_SIZE;
          for (int i=0; i<PATCH_SIZE; i++)    {  ii = i + GRA_GHOST_SIZE;
 
+            if ( Poi_Matrix_NewPot != NULL )
+            Poi_Matrix_NewPot[PID][k][j][i]           = h_Pot_Array_P_Out[N][kk][jj][ii];
+            else
             amr->patch[SaveSg][lv][PID]->pot[k][j][i] = h_Pot_Array_P_Out[N][kk][jj][ii];
 
          }}}

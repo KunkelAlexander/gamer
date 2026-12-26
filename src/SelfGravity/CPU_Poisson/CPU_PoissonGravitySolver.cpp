@@ -6,6 +6,10 @@
 
 // Poisson solver prototypes
 #if   ( POT_SCHEME == SOR )
+void CPU_PoissonSolver_Matrix( const real g_Rho_Array    [][ CUBE(RHO_NXT) ],
+                                     real g_Pot_Array_Out[][ CUBE(GRA_NXT) ],
+                               const int NPatchGroup, const real Const );
+
 void CPU_PoissonSolver_SOR( const real Rho_Array    [][RHO_NXT][RHO_NXT][RHO_NXT],
                             const real Pot_Array_In [][POT_NXT][POT_NXT][POT_NXT],
                                   real Pot_Array_Out[][GRA_NXT][GRA_NXT][GRA_NXT],
@@ -180,6 +184,15 @@ void CPU_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_NXT][RH
       {
 #        if   ( POT_SCHEME == SOR )
 
+         if ( POT_STENCIL_ORDER == 6 )
+         {
+#           if ( RHO_NXT == 16 )
+            CPU_PoissonSolver_Matrix( (const real(*)[ CUBE(RHO_NXT) ])h_Rho_Array, (real(*)[ CUBE(GRA_NXT) ])h_Pot_Array_Out,
+                                      NPatchGroup, Poi_Coeff*dh*dh );
+#           endif
+         }
+
+         else
          CPU_PoissonSolver_SOR( h_Rho_Array, h_Pot_Array_In, h_Pot_Array_Out, NPatchGroup, dh,
                                 SOR_Min_Iter, SOR_Max_Iter, SOR_Omega,
                                 Poi_Coeff, IntScheme, POT_STENCIL_ORDER );

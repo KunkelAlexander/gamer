@@ -1650,8 +1650,25 @@ void Aux_Check_Parameter()
    if ( SOR_MIN_ITER < 3 )    Aux_Error( ERROR_INFO, "SOR_MIN_ITER (%d) < 3 !!\n", SOR_MIN_ITER );
 #  endif
 
-   if ( POT_STENCIL_ORDER != 2  &&  POT_STENCIL_ORDER != 4 )
-      Aux_Error( ERROR_INFO, "POT_STENCIL_ORDER (%d) must be 2 or 4 !!\n", POT_STENCIL_ORDER );
+   if ( POT_STENCIL_ORDER != 2  &&  POT_STENCIL_ORDER != 4  &&  POT_STENCIL_ORDER != 6 )
+      Aux_Error( ERROR_INFO, "POT_STENCIL_ORDER (%d) must be 2, 4, or 6 !!\n", POT_STENCIL_ORDER );
+
+   if ( POT_STENCIL_ORDER == 6 )
+   {
+#     if ( RHO_NXT != 16 )
+      Aux_Error( ERROR_INFO, "POT_STENCIL_ORDER = 6 only supports PATCH_SIZE = 8 and POT_GHOST_SIZE = 5 !!\n" );
+#     endif
+
+#     if ( defined PARTICLE  ||  defined UNSPLIT_GRAVITY )
+      Aux_Error( ERROR_INFO, "POT_STENCIL_ORDER = 6 does not support PARTICLE and UNSPLIT_GRAVITY yet !!\n" );
+#     endif
+
+      if ( OPT__EXT_POT  ||  OPT__GRAVITY_EXTRA_MASS )
+         Aux_Error( ERROR_INFO, "POT_STENCIL_ORDER = 6 does not support OPT__EXT_POT and OPT__GRAVITY_EXTRA_MASS yet !!\n" );
+
+      if ( POT_FFT_SYMBOL != 1  &&  MPI_Rank == 0 )
+         Aux_Message( stderr, "WARNING : POT_FFT_SYMBOL = 1 is recommended for POT_STENCIL_ORDER = 6 !!\n" );
+   }
 
 #  if ( POT_SCHEME != SOR )
    if ( POT_STENCIL_ORDER != 2 )
@@ -1659,7 +1676,7 @@ void Aux_Check_Parameter()
 #  endif
 
 #  if ( defined GPU  &&  defined FLOAT8 )
-   if ( POT_STENCIL_ORDER != 2 )
+   if ( POT_STENCIL_ORDER == 4 )
       Aux_Error( ERROR_INFO, "POT_STENCIL_ORDER = %d is not supported by the GPU Poisson solver with FLOAT8 !!\n", POT_STENCIL_ORDER );
 #  endif
 

@@ -48,6 +48,70 @@ static void MHD_CheckDivB( const real *Data1PG_FC, const int GhostSize, const re
 
 
 
+// interpolated ghost zones to be reused (see Prepare_PatchData_ReuseGhostZone())
+static struct GhostCache_t
+{
+   bool    Store;          // store the interpolation results
+   int     lv;             // target level (<0: empty)
+   int     GhostSize, NPG, NVar;
+   long    TVarCC;
+   double  Time;
+   IntScheme_t IntScheme;
+   real  **Data;           // interpolation results of all patch groups and sibling directions
+
+   GhostCache_t() : Store(false), lv(-1), NPG(0), Data(NULL) {}
+} GhostCache;
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  Prepare_PatchData_ReuseGhostZone
+// Description :  Store the ghost zones interpolated from the parent level by Prepare_PatchData() and reuse them later
+//
+// Note        :  1. For preparing exactly the same cell-centered ghost zones twice, for example, by the Poisson solver at the end
+//                   of a step and by the fluid solver at the beginning of the next step
+//                2. Usage: (lv, true,  ...) --> store the ghost zones prepared by the following calls to Prepare_PatchData()
+//                          (lv, false, ...) --> stop storing data
+//                          --> Later calls with the same level, time, variables, ghost size, and interpolation scheme reuse the
+//                              data. Each ghost zone is reused once at most and then removed from memory
+//                3. It is the caller's responsibility to ensure that the data on level lv-1 and the patches on level lv do not
+//                   change until the data are reused --> level lv must not be synchronized with level lv-1
+//                4. Must be invoked outside any OpenMP parallel region
+//
+// Parameter   :  lv        : Target refinement level
+//                Store     : Start/stop storing data (previously stored data are removed when starting)
+//                TVarCC    : Target cell-centered variables (REAL and IMAG only)
+//                Time      : Physical time
+//                GhostSize : Number of ghost zones
+//                IntScheme : Interpolation scheme
+//-------------------------------------------------------------------------------------------------------
+void Prepare_PatchData_ReuseGhostZone( const int lv, const bool Store, const long TVarCC, const double Time, const int GhostSize,
+                                       const IntScheme_t IntScheme )
+{
+
+   GhostCache.Store = Store;
+
+   if ( !Store )  return;
+
+   for (int t=0; t<26*GhostCache.NPG; t++)   delete [] GhostCache.Data[t];
+   delete [] GhostCache.Data;
+
+   GhostCache.lv        = lv;
+   GhostCache.NPG       = amr->NPatchComma[lv][1]/8;
+   GhostCache.TVarCC    = TVarCC;
+   GhostCache.Time      = Time;
+   GhostCache.GhostSize = GhostSize;
+   GhostCache.IntScheme = IntScheme;
+   GhostCache.Data      = new real* [ 26*GhostCache.NPG ];
+
+   for (int t=0; t<26*GhostCache.NPG; t++)   GhostCache.Data[t] = NULL;
+
+} // FUNCTION : Prepare_PatchData_ReuseGhostZone
+
+
+
+
 //-------------------------------------------------------------------------------------------------------
 // Function    :  Prepare_PatchData
 // Description :  Prepare the uniform data including ghost zones for the target patches or patch groups
@@ -1607,6 +1671,23 @@ void Prepare_PatchData( const int lv, const double PrepTime, real *OutputCC, rea
 #              endif
 
 //             (b2-3) perform interpolation and store the results in IntData_CC[] and IntData_FC[]
+//             --> reuse the previous results if available (see Prepare_PatchData_ReuseGhostZone())
+               const bool CacheMatch = ( GhostCache.lv == lv  &&  GhostCache.Time == PrepTime  &&  GhostCache.TVarCC == TVarCC  &&
+                                         GhostCache.GhostSize == GhostSize  &&  GhostCache.IntScheme == IntScheme_CC  &&
+                                         TVarFC == _NONE  &&  !IntPhase  &&  PID0 < 8*GhostCache.NPG );
+               real     **CachePtr   = ( CacheMatch ) ? GhostCache.Data + 26*(PID0/8) + Side : NULL;
+               const bool CacheUse   = ( CacheMatch  &&  !GhostCache.Store  &&  *CachePtr != NULL );
+               const long CacheSize  = (long)NVarCC_Tot*FSize[0]*FSize[1]*FSize[2];
+
+               if ( CacheUse )
+               {
+                  memcpy( IntData_CC, *CachePtr, CacheSize*sizeof(real) );
+
+                  delete [] *CachePtr;
+                  *CachePtr = NULL;
+               }
+
+               else
                InterpolateGhostZone( lv-1, FaSibPID, IntData_CC, IntData_FC, IntData_CC_IntTime, Side, PrepTime, GhostSize,
                                      IntScheme_CC, IntScheme_FC, NTSib, TSib, TVarCCBuffer, NVarCC_Tot, NVarCC_FluBuffer,
                                      TVarCCIdxList_FluBuffer, NVarCC_Der, TVarCCList_Der, TVarFC, NVarFC_Tot, TVarFCIdxList,
@@ -1631,7 +1712,7 @@ void Prepare_PatchData( const int lv, const double PrepTime, real *OutputCC, rea
 
 #              if ( ELBDM_SCHEME == ELBDM_HYBRID )
 //             set target variables correctly to convert density and phase to real and imaginary parts
-               if ( ConvertWaveToFluid ) {
+               if ( ConvertWaveToFluid  &&  !CacheUse ) {
 //                density and phase --> real and imaginary parts
                   const int FSize3D_CC = FSize[0]*FSize[1]*FSize[2];
                   real Dens, Phase, Amp;
@@ -1653,6 +1734,15 @@ void Prepare_PatchData( const int lv, const double PrepTime, real *OutputCC, rea
                   }}}
                }
 #              endif
+
+//             store the results
+               if ( CacheMatch  &&  GhostCache.Store )
+               {
+                  if ( *CachePtr == NULL )   *CachePtr = new real [CacheSize];
+
+                  memcpy( *CachePtr, IntData_CC, CacheSize*sizeof(real) );
+               }
+
 
 //             (b2-4) copy cell-centered data from IntData_CC[] to Data1PG_CC[]
 //             --> must get rid of NUseless-cell-wide useless data returned by InterpolateGhostZone()

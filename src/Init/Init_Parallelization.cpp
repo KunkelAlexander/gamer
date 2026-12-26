@@ -96,6 +96,16 @@ void Init_Parallelization()
 #  endif
    Rho_ParaBuf = MAX( RHO_GHOST_SIZE, IntGhostSize_Rho );
 
+// see Poi_MatrixSolver.cpp
+   if ( OPT__SELF_GRAVITY  &&  POT_STENCIL_ORDER == 6 )
+   {
+      Rho_ParaBuf = MAX( Rho_ParaBuf, RHO_GHOST_SIZE+2 );
+      Pot_ParaBuf = MAX( Pot_ParaBuf, RHO_GHOST_SIZE+1 );
+#     if ( MODEL == ELBDM )
+      Pot_ParaBuf = MAX( Pot_ParaBuf, Flu_ParaBuf );  // see Poi_KickBufferPatch()
+#     endif
+   }
+
    if ( OPT__SELF_GRAVITY )
    Flu_ParaBuf = MAX( Flu_ParaBuf,    IntGhostSize_Rho );   // ensure that the fluid ghost zone is large enough for Poisson
 #  endif

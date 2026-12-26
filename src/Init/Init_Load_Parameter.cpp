@@ -405,6 +405,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__RESCALE_REFINE_MASS",   &OPT__RESCALE_REFINE_MASS,        true,            Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__REF_WAVE_DENS",         &OPT__REF_WAVE_DENS,              true,            Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__RHO_GHOST_WAVE",        &OPT__RHO_GHOST_WAVE,             false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__UNFOLD_DENS",           &OPT__UNFOLD_DENS,                false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__INT_TIME_HERMITE",      &OPT__INT_TIME_HERMITE,           true,            Useless_bool,  Useless_bool   );
 #  endif
 // do not check OPT__CORR_AFTER_ALL_SYNC since it may be reset by Init_ResetParameter()
@@ -441,7 +442,8 @@ void Init_Load_Parameter()
    ReadPara->Add( "SOR_OMEGA",                  &SOR_OMEGA,                      -1.0,             NoMin_double,  NoMax_double   );
    ReadPara->Add( "SOR_MAX_ITER",               &SOR_MAX_ITER,                   -1,               NoMin_int,     NoMax_int      );
    ReadPara->Add( "SOR_MIN_ITER",               &SOR_MIN_ITER,                   -1,               NoMin_int,     NoMax_int      );
-   ReadPara->Add( "POT_STENCIL_ORDER",          &POT_STENCIL_ORDER,               2,               2,             4              );
+   ReadPara->Add( "POT_STENCIL_ORDER",          &POT_STENCIL_ORDER,               2,               2,             6              );
+   ReadPara->Add( "POT_NEIGHBOR_ITER",          &POT_NEIGHBOR_ITER,               0,               0,             NoMax_int      );
    ReadPara->Add( "POT_FFT_SYMBOL",             &POT_FFT_SYMBOL,                  0,               0,             3              );
 // do not check MG_XXX since they may be reset by Init_Set_Default_MG_Parameter()
    ReadPara->Add( "MG_MAX_ITER",                &MG_MAX_ITER,                    -1,               NoMin_int,     NoMax_int      );

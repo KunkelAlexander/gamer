@@ -26,6 +26,7 @@ Parameters described on this page:
 [OPT__RESCALE_REFINE_MASS](#OPT__RESCALE_REFINE_MASS), &nbsp;
 [OPT__REF_WAVE_DENS](#OPT__REF_WAVE_DENS), &nbsp;
 [OPT__RHO_GHOST_WAVE](#OPT__RHO_GHOST_WAVE), &nbsp;
+[OPT__UNFOLD_DENS](#OPT__UNFOLD_DENS), &nbsp;
 [OPT__INT_TIME_HERMITE](#OPT__INT_TIME_HERMITE), &nbsp;
 [OPT__RES_PHASE_VORTEX](#OPT__RES_PHASE_VORTEX), &nbsp;
 [SPEC_INT_TABLE_PATH](#SPEC_INT_TABLE_PATH), &nbsp;
@@ -247,6 +248,19 @@ instead of interpolating the density with [[OPT__RHO_INT_SCHEME | [Runtime-Param
 Only matters when refinement boundaries are within a few cells of a dense core, and increases the cost of preparing ghost zones.
     * **Restriction:**
 Only between two wave levels. Not used when compiling with particles.
+
+<a name="OPT__UNFOLD_DENS"></a>
+* #### `OPT__UNFOLD_DENS` &ensp; (0=off, 1=on) &ensp; [0]
+    * **Description:**
+Compute the density for the Poisson solver on wave levels without its leading aliasing error. The density varies on half the
+wavelength of the wave function. It cannot be represented on the same grid when the wave function has only about four cells per
+wavelength, and its unresolved part appears as spurious large-scale structure. This option averages the density of the original
+grid with that of a grid shifted by half a cell, for which most of the unresolved part cancels.
+It helps close to the minimum resolution of the wave solver. When the wave function is well resolved, it reduces the accuracy
+slightly (relative density error of the order of 0.1%). It requires one additional MPI exchange and
+about doubles the time for preparing the input data of the Poisson solver.
+    * **Restriction:**
+Only for [[POT_STENCIL_ORDER | [Runtime-Parameters]-Gravity#POT_STENCIL_ORDER]]=6.
 
 <a name="OPT__INT_TIME_HERMITE"></a>
 * #### `OPT__INT_TIME_HERMITE` &ensp; (0=off, 1=on) &ensp; [1]

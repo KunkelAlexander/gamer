@@ -369,6 +369,8 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 // ===============================================================================================
 
 
+      bool FluBufferDone = false;   // whether the fluid data in the buffer patches have been updated by Poi_KickBufferPatch()
+
 //    4. Poisson + gravity solver
 // ===============================================================================================
 #     ifdef GRAVITY
@@ -436,8 +438,7 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
          {
 //          exchange the updated density field in the buffer patches for the Poisson solver
             if ( OPT__SELF_GRAVITY )
-            TIMING_FUNC(   Buf_GetBufferData( lv, SaveSg_Flu, NULL_INT, NULL_INT, DATA_GENERAL,
-                                              _DENS, _NONE, Rho_ParaBuf, USELB_YES ),
+            TIMING_FUNC(   Poi_GetBufferDensity( lv, SaveSg_Flu, UsePot ),
                            Timer_GetBuf[lv][0],   TIMER_ON   );
 
             TIMING_FUNC(   Gra_AdvanceDt( lv, TimeNew, TimeOld, dt_Kick, SaveSg_Flu, SaveSg_Pot,
@@ -452,6 +453,11 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
             TIMING_FUNC(   Buf_GetBufferData( lv, NULL_INT, NULL_INT, SaveSg_Pot, POT_FOR_POISSON,
                                               _POTE, _NONE, Pot_ParaBuf, USELB_YES ),
                            Timer_GetBuf[lv][1],   TIMER_ON   );
+
+//          update the fluid data in the buffer patches without MPI communication if possible
+            if ( UsePot  &&  OPT__SELF_GRAVITY  &&  !OPT__MINIMIZE_MPI_BARRIER )
+            TIMING_FUNC(   FluBufferDone = Poi_KickBufferPatch( lv, SaveSg_Flu, SaveSg_Pot, dt_Kick ),
+                           Timer_GetBuf[lv][2],   TIMER_ON   );
          } // if ( OPT__OVERLAP_MPI ) ... else ...
 
          if ( UsePot )
@@ -644,6 +650,7 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 //    8. update MPI buffers
 // ===============================================================================================
 //    exchange the updated fluid field in the buffer patches
+      if ( !FluBufferDone )
       TIMING_FUNC(   Buf_GetBufferData( lv, SaveSg_Flu, SaveSg_Mag, NULL_INT, DATA_GENERAL,
                                         _TOTAL, _MAG, Flu_ParaBuf, USELB_YES ),
                      Timer_GetBuf[lv][2],   TIMER_ON   );

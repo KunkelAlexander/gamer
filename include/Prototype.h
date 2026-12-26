@@ -229,6 +229,8 @@ void EvolveLevel( const int lv, const double dTime_FaLv );
 void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, const double TimeOld, const double dt_in,
                    const double Poi_Coeff, const int SaveSg_Flu, const int SaveSg_Mag, const int SaveSg_Pot,
                    const bool OverlapMPI, const bool Overlap_Sync, const double PreKick = 0.0 );
+void Prepare_PatchData_ReuseGhostZone( const int lv, const bool Store, const long TVarCC, const double Time, const int GhostSize,
+                                       const IntScheme_t IntScheme );
 void Prepare_PatchData( const int lv, const double PrepTime, real *OutputCC, real *OutputFC,
                         const int GhostSize, const int NPG, const int *PID0_List, long TVarCC, long TVarFC,
                         const IntScheme_t IntScheme_CC, const IntScheme_t IntScheme_FC, const PrepUnit_t PrepUnit,
@@ -485,6 +487,11 @@ void Poi_BoundaryCondition_Extrapolation( real *Array, const int BC_Face, const 
 void Poi_GetAverageDensity();
 void Poi_Prepare_Pot( const int lv, const double PrepTime, real h_Pot_Array_P_In[][POT_NXT][POT_NXT][POT_NXT],
                       const int NPG, const int *PID0_List );
+void Poi_GetBufferDensity( const int lv, const int FluSg, const bool WithKick );
+bool Poi_KickBufferPatch( const int lv, const int SaveSg_Flu, const int SaveSg_Pot, const double dt );
+void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot, const double Poi_Coeff );
+void Poi_Matrix_PrepareRHS( const int lv, const double PrepTime, real h_Rho_Array_P[][RHO_NXT][RHO_NXT][RHO_NXT],
+                            const real h_Pot_Array_P_In[][POT_NXT][POT_NXT][POT_NXT], const int NPG, const int *PID0_List );
 void Poi_Prepare_Rho( const int lv, const double PrepTime, real h_Rho_Array_P[][RHO_NXT][RHO_NXT][RHO_NXT],
                       const int NPG, const int *PID0_List );
 #ifdef STORE_POT_GHOST
