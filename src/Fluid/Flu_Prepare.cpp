@@ -4,6 +4,8 @@ extern int   PreKick_ArrayID;
 extern real  PreKick_EtaPending;
 extern real *PreKick_HostPending;
 real *PreKick_GetHostBuffer( const int ArrayID );
+extern int  *GhostBlock_FluPending;
+extern real  GhostBlock_FluEta;
 #endif
 
 
@@ -73,8 +75,22 @@ void Flu_Prepare( const int lv, const double PrepTime,
 #  endif
 #     ifdef GRAVITY
 //    collect data from the patches and the ghost blocks prepared by Flu_AdvanceDt()
+//    --> on GPU in CUAPI_Asyn_FluidSolver() if all data have been sent already, including the first half-kick
       const bool UseGhostBlock = ELBDM_GhostBlock_IsReady( lv, PrepTime );
+      bool GhostBlockOnGPU = false;
 
+#     ifdef GPU
+      GhostBlockOnGPU = ( ELBDM_GhostBlock_OnGPU( lv, PrepTime )  &&  PreKick_ArrayID >= 0 );
+
+      if ( GhostBlockOnGPU )
+      {
+         GhostBlock_FluPending = CUAPI_GhostBlock_GetGroupArray( 0, PreKick_ArrayID );
+         GhostBlock_FluEta     = (real)( ELBDM_ETA*PreKick );
+
+         for (int TID=0; TID<NPG; TID++)  GhostBlock_FluPending[TID] = PID0_List[TID]/8;
+      }
+      else
+#     endif
       if ( UseGhostBlock )
          ELBDM_GhostBlock_Assemble( lv, PrepTime, NPG, PID0_List, (real (*)[2][ CUBE(PS2+2*PS1) ])h_Flu_Array_F_In, NULL );
       else
@@ -89,7 +105,7 @@ void Flu_Prepare( const int lv, const double PrepTime,
 //    ELBDM symmetric KDK: apply the first half-kick to the drift input (interior and ghost cells) here,
 //    after the coarse-fine ghost zones have been filled, so that the stored TimeOld sandglass stays clean
 //    for coarse-fine ghost interpolation. This replaces the old in-place kick before Flu_AdvanceDt.
-      if ( PreKick != 0.0 )
+      if ( PreKick != 0.0  &&  !GhostBlockOnGPU )
       {
 #        ifdef GPU
 //       GPU path: only fill the potential here; the rotation is applied on the device in CUAPI_Asyn_FluidSolver()

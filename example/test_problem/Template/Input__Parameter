@@ -401,6 +401,7 @@ OPT__RESCALE_REFINE_MASS      1           # conserve mass when creating or remov
 OPT__REF_WAVE_DENS            1           # compute the density of new patches from the interpolated wave function [1] ##ELBDM ONLY##
 OPT__RHO_GHOST_WAVE           0           # compute the ghost-zone density of the Poisson solver from the interpolated wave function [0] ##ELBDM ONLY##
 OPT__UNFOLD_DENS              0           # density without aliasing errors for the Poisson solver (only for POT_STENCIL_ORDER=6; useful close to four cells per wavelength) [0] ##ELBDM ONLY##
+OPT__GHOST_BLOCK              0           # interpolate each ghost block next to coarse-fine boundaries only once (0=off, 1=on CPU, 2=collect and interpolate on GPU) [0] ##ELBDM ONLY##
 OPT__INT_TIME_HERMITE         1           # Hermite instead of linear interpolation in time for the ghost zones of the wave function [1] ##ELBDM ONLY##
 OPT__FLU_INT_SCHEME          -1           # ghost-zone fluid variables for the fluid solver [-1]
 OPT__REF_FLU_INT_SCHEME      -1           # newly allocated fluid variables during grid refinement [-1]

@@ -826,6 +826,7 @@ struct InputPara_t
    int    Opt__Ref_Wave_Dens;
    int    Opt__Rho_Ghost_Wave;
    int    Opt__Unfold_Dens;
+   int    Opt__Ghost_Block;
    int    Opt__IntTime_Hermite;
    int    Opt__ELBDM_KDK;
    int    Opt__Int_KickRemoval;

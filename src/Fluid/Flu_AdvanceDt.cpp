@@ -63,7 +63,9 @@ int Flu_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, con
    {
       ELBDM_GhostBlock_SetTable( lv );
 
-      if (  ELBDM_GhostBlock_PreparePsi( lv, TimeOld )  &&  PreKick != 0.0  )
+//    on GPU if possible
+      if (  !ELBDM_GhostBlock_SendToGPU( lv, TimeOld, PreKick != 0.0 )  &&
+             ELBDM_GhostBlock_PreparePsi( lv, TimeOld )  &&  PreKick != 0.0  )
          ELBDM_GhostBlock_PreparePot( lv, TimeOld );
    }
 #  endif

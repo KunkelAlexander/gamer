@@ -700,6 +700,457 @@ bool ELBDM_GhostBlock_IsReady( const int lv, const double PrepTime )
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+extern int  GhostBlock_NPatch;
+extern real GhostBlock_PotPara[5];
+
+// data of a single level on GPU
+static struct GhostBlockGPU_t
+{
+   bool   Ready, PotReady;
+   int    lv;
+   double Time;               // time of the data on the target level
+   double CrsTime[2];         // old and new times of the coarse data
+   bool   FaWave;
+   double EtaDt, Kin;
+} GB_Dev = { false, false, -1, 0.0, {0.0, 0.0}, false, 0.0, 0.0 };
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  GetWeight
+// Description :  Weights of the coarse data at the old and new times
+//
+// Return      :  0/1 --> target time = old/new time; 2 --> interpolation in time; -1 --> target time is not available
+//-------------------------------------------------------------------------------------------------------
+static int GetWeight( const double Time, real &WO, real &WN )
+{
+
+   if (  Mis_CompareRealValue( Time, GB_Dev.CrsTime[0], NULL, false )  )   {  WO = 1.0;  WN = 0.0;  return 0;  }
+   if (  Mis_CompareRealValue( Time, GB_Dev.CrsTime[1], NULL, false )  )   {  WO = 0.0;  WN = 1.0;  return 1;  }
+   if ( Time < GB_Dev.CrsTime[0]  ||  Time > GB_Dev.CrsTime[1] )              return -1;
+
+   const double dt = GB_Dev.CrsTime[1] - GB_Dev.CrsTime[0];
+
+   WO = (real)(  ( GB_Dev.CrsTime[1] - Time )/dt  );
+   WN = (real)(  ( Time - GB_Dev.CrsTime[0] )/dt  );
+
+   return 2;
+
+} // FUNCTION : GetWeight
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_SendToGPU
+// Description :  Send all patches on the target level and the coarse patches around them to GPU, and compute the ghost blocks there
+//
+// Note        :  1. For OPT__GHOST_BLOCK = 2
+//                2. Each patch is only sent once. CUAPI_Asyn_FluidSolver() then collects the input data of all patch groups
+//                   including ghost zones on GPU
+//                3. Ghost blocks next to a fluid level are still computed on CPU
+//                4. ELBDM_GhostBlock_SetTable() must be invoked in advance
+//
+// Parameter   :  lv       : Target level
+//                PrepTime : Target time
+//                UsePot   : Also send the potential
+//
+// Return      :  false --> use CPU instead, for example, when there is not enough GPU memory
+//-------------------------------------------------------------------------------------------------------
+bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool UsePot )
+{
+
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+
+   GB_Dev.Ready = false;
+
+   if ( OPT__GHOST_BLOCK != 2 )  return false;
+
+   GhostBlock_t &GB = GhostBlock[lv];
+
+   if ( !GB.TableReady )   Aux_Error( ERROR_INFO, "block tables have not been set (lv %d) !!\n", lv );
+
+
+// 1. time of the coarse data
+   const int FaLv = lv - 1;
+#  if ( ELBDM_SCHEME == ELBDM_HYBRID )
+   GB_Dev.FaWave = amr->use_wave_flag[FaLv];
+#  else
+   GB_Dev.FaWave = true;
+#  endif
+
+   const int FluSgN = ( amr->FluSgTime[FaLv][1] > amr->FluSgTime[FaLv][0] ) ? 1 : 0;
+   const int CrsFluSg[2] = { 1-FluSgN, FluSgN };
+   int       CrsPotSg[2] = { -1, -1 };
+
+   for (int t=0; t<2; t++)
+   {
+      GB_Dev.CrsTime[t] = amr->FluSgTime[FaLv][ CrsFluSg[t] ];
+
+      if ( GB_Dev.CrsTime[t] < 0.0 )   return false;
+
+      for (int s=0; s<2; s++)
+         if (  amr->PotSgTime[FaLv][s] >= 0.0  &&  Mis_CompareRealValue( amr->PotSgTime[FaLv][s], GB_Dev.CrsTime[t], NULL, false )  )
+            CrsPotSg[t] = s;
+
+      if ( CrsPotSg[t] < 0 )  return false;
+   }
+
+   real WO, WN;
+   const int IntTime = GetWeight( PrepTime, WO, WN );
+
+   if ( IntTime < 0 )   return false;
+
+   GB_Dev.EtaDt = (real)( ELBDM_ETA*Mis_dTime2dt( GB_Dev.CrsTime[0], GB_Dev.CrsTime[1]-GB_Dev.CrsTime[0] ) );
+   GB_Dev.Kin   = 0.5*GB_Dev.EtaDt/SQR( ELBDM_ETA*amr->dh[FaLv] );
+
+
+// 2. interpolation matrix
+   const real *Matrix = NULL;
+
+#  ifdef SUPPORT_SPECTRAL_INT
+   if ( OPT__FLU_INT_SCHEME == INT_SPECTRAL  &&  SPEC_INT_GHOST_BOUNDARY == GB_CRS_GHOST )
+   {
+      Int_InterpolationHandler.AddInterpolationContext( GB_CRS_NXT, GB_CRS_GHOST );
+      Matrix = Int_InterpolationHandler.GetPrecomputedMatrix( GB_CRS_NXT );
+   }
+#  endif
+
+   if ( GB_Dev.FaWave  &&  Matrix == NULL )  return false;
+
+
+// 3. slots of the coarse patches
+//    --> first the ones around ghost blocks (wave function and potential) and then the others around father patches (potential only)
+   const int NCoarse = amr->num[FaLv];
+   int *Slot   = new int [NCoarse];   // coarse patch --> slot
+   int *Center = new int [NCoarse];   // coarse patch --> center
+
+#  pragma omp parallel
+   {
+#     pragma omp for schedule( static )
+      for (int t=0; t<NCoarse; t++)
+      {
+         Slot  [t] = 0;
+         Center[t] = -1;
+      }
+
+#     pragma omp for schedule( static )
+      for (int t=0; t<GB.NPG; t++)
+      {
+         const int FaPID = amr->patch[0][lv][8*t]->father;
+
+         for (int s=0; s<27; s++)
+         {
+            const int PID = ( s == 26 ) ? FaPID : amr->patch[0][FaLv][FaPID]->sibling[s];
+
+#           pragma omp atomic
+            Slot[PID] |= 1;
+         }
+      }
+
+#     pragma omp for schedule( static )
+      for (int t=0; t<GB.NCF; t++)
+      {
+         const int PID = GB.CF_PID[t];
+         const int Oct = GB.CF_Oct[t];
+
+         for (int c=0; c<8; c++)
+         {
+            int Dir[3];
+            for (int d=0; d<3; d++)    Dir[d] = ( (c>>d)&1 ) ? 1 : ( (Oct>>d)&1 ) ? 2 : 0;
+
+            const int s      = GB_SibID[ Dir[2] ][ Dir[1] ][ Dir[0] ];
+            const int SibPID = ( s == 999 ) ? PID : amr->patch[0][FaLv][PID]->sibling[s];
+
+#           pragma omp atomic
+            Slot[SibPID] |= 2;
+         }
+      }
+   } // OpenMP parallel region
+
+   int NSlotPsi=0, NSlot=0, NCenter=GB.NPG;
+
+   for (int t=0; t<NCoarse; t++)    if ( Slot[t] & 2 )   NSlotPsi ++;
+
+   NSlot = NSlotPsi;
+
+   for (int t=0, n=0; t<NCoarse; t++)
+   {
+      if      ( Slot[t] & 2 )    Slot[t] = n ++;
+      else if ( Slot[t] & 1 )    Slot[t] = NSlot ++;
+      else                       Slot[t] = -1;
+   }
+
+   for (int t=0; t<GB.NCF; t++)
+      if ( Center[ GB.CF_PID[t] ] < 0 )   Center[ GB.CF_PID[t] ] = NCenter ++;
+
+
+// 4. allocate memory
+   const int    NBlock    = GB.NPatch + GB.NCF;
+   const size_t BlockSize = CUBE(PS1)*sizeof(real);
+   const bool   NoPsi     = !GB_Dev.FaWave;
+
+// do not try again if there was not enough memory for the same or a smaller number of blocks
+   static int NBlock_Failed = __INT_MAX__;
+
+   const bool Success = (  NBlock < NBlock_Failed  &&
+                           CUAPI_GhostBlock_Allocate( GB_BLK,      3*NBlock*BlockSize                          )  &&
+                           CUAPI_GhostBlock_Allocate( GB_DENS,       NBlock*BlockSize                          )  &&
+                           CUAPI_GhostBlock_Allocate( GB_TABLE,    (size_t)GB.NPG*GB_NTABLE*sizeof(int)        )  &&
+                           CUAPI_GhostBlock_Allocate( GB_CRSPSI,   ( NoPsi ) ? 0 : 4*NSlotPsi*BlockSize        )  &&
+                           CUAPI_GhostBlock_Allocate( GB_CRSPOT,   2*NSlot*BlockSize                           )  &&
+                           CUAPI_GhostBlock_Allocate( GB_NBR,      (size_t)NCenter*27*sizeof(int)              )  &&
+                           CUAPI_GhostBlock_Allocate( GB_CF,       (size_t)GB.NCF*2*sizeof(int)                )  &&
+                           CUAPI_GhostBlock_Allocate( GB_MATRIX,   PS1*GB_CRS_NXT*sizeof(real)                 )  &&
+                           CUAPI_GhostBlock_Allocate( GB_LOCALPOS, 8*sizeof(int)                               )  );
+
+   if ( !Success )
+   {
+      if ( NBlock_Failed == __INT_MAX__ )
+      Aux_Message( stderr, "WARNING : not enough GPU memory for OPT__GHOST_BLOCK = 2 (Rank %d, lv %d, %d blocks) --> use CPU instead !!\n",
+                   MPI_Rank, lv, NBlock );
+
+      NBlock_Failed = MIN( NBlock_Failed, NBlock );
+
+      delete [] Slot;
+      delete [] Center;
+      return false;
+   }
+
+   real (*h_Blk   )[3]   [ CUBE(PS1) ] = (real (*)[3]   [ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_BLK      );
+   int   *h_Table                      = (int   *                    )CUAPI_GhostBlock_Host( GB_TABLE    );
+   real (*h_CrsPsi)[2][2][ CUBE(PS1) ] = (real (*)[2][2][ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSPSI   );
+   real (*h_CrsPot)[2]   [ CUBE(PS1) ] = (real (*)[2]   [ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSPOT   );
+   int  (*h_Nbr   )[27]                = (int  (*)[27]               )CUAPI_GhostBlock_Host( GB_NBR      );
+   int  (*h_CF    )[2]                 = (int  (*)[2]                )CUAPI_GhostBlock_Host( GB_CF       );
+   real  *h_Matrix                     = (real  *                    )CUAPI_GhostBlock_Host( GB_MATRIX   );
+   int   *h_LocalPos                   = (int   *                    )CUAPI_GhostBlock_Host( GB_LOCALPOS );
+
+
+// 5. ghost blocks next to a fluid level
+   if ( !GB_Dev.FaWave )
+   {
+      if (  !ELBDM_GhostBlock_PreparePsi( lv, PrepTime )  )    Aux_Error( ERROR_INFO, "cannot prepare the ghost blocks !!\n" );
+      if ( UsePot )   ELBDM_GhostBlock_PreparePot( lv, PrepTime );
+   }
+
+
+// 6. collect data
+   const int FluSg = (  Mis_CompareRealValue( PrepTime, amr->FluSgTime[lv][ amr->FluSg[lv] ], NULL, false )  )
+                     ? amr->FluSg[lv] : 1-amr->FluSg[lv];
+   const int PotSg = (  Mis_CompareRealValue( PrepTime, amr->PotSgTime[lv][ amr->PotSg[lv] ], NULL, false )  )
+                     ? amr->PotSg[lv] : 1-amr->PotSg[lv];
+
+#  pragma omp parallel
+   {
+#     pragma omp for schedule( static ) nowait
+      for (int PID=0; PID<GB.NPatch; PID++)
+      {
+         if ( amr->patch[FluSg][lv][PID]->fluid != NULL )
+            memcpy( h_Blk[PID][0], amr->patch[FluSg][lv][PID]->fluid[REAL], 2*BlockSize );   // assuming IMAG = REAL + 1
+
+         if ( UsePot  &&  amr->patch[PotSg][lv][PID]->pot != NULL )
+            memcpy( h_Blk[PID][2], amr->patch[PotSg][lv][PID]->pot, BlockSize );
+      }
+
+      if ( !GB_Dev.FaWave )
+#     pragma omp for schedule( static ) nowait
+      for (int t=0; t<GB.NCF; t++)
+      {
+         memcpy( h_Blk[ GB.NPatch+t ][0], GB.Psi[t], 2*BlockSize );
+
+         if ( UsePot )
+         memcpy( h_Blk[ GB.NPatch+t ][2], GB.Pot[t],   BlockSize );
+      }
+
+#     pragma omp for schedule( static ) nowait
+      for (int PID=0; PID<NCoarse; PID++)
+      {
+         const int n = Slot[PID];
+
+         if ( n < 0 )   continue;
+
+         for (int t=0; t<2; t++)
+         {
+            if ( n < NSlotPsi  &&  !NoPsi )
+            memcpy( h_CrsPsi[n][t], amr->patch[ CrsFluSg[t] ][FaLv][PID]->fluid[REAL], 2*BlockSize );
+            memcpy( h_CrsPot[n][t], amr->patch[ CrsPotSg[t] ][FaLv][PID]->pot,           BlockSize );
+         }
+      }
+
+#     pragma omp for schedule( static ) nowait
+      for (int t=0; t<GB.NPG; t++)
+      {
+         const int PID = amr->patch[0][lv][8*t]->father;
+
+         for (int s=0; s<27; s++)
+         {
+            const int Sib = GB_SibID[s/9][s/3%3][s%3];
+
+            h_Nbr[t][s] = Slot[ ( Sib == 999 ) ? PID : amr->patch[0][FaLv][PID]->sibling[Sib] ];
+         }
+
+         memcpy( h_Table + (size_t)t*GB_NTABLE, GB.Table + (size_t)t*GB_NTABLE, GB_NTABLE*sizeof(int) );
+      }
+
+#     pragma omp for schedule( static )
+      for (int t=0; t<GB.NCF; t++)
+      {
+         const int PID = GB.CF_PID[t];
+
+         h_CF[t][0] = Center[PID];
+         h_CF[t][1] = GB.CF_Oct[t];
+      }
+
+#     pragma omp for schedule( static )
+      for (int PID=0; PID<NCoarse; PID++)
+      {
+         if ( Center[PID] < 0 )  continue;
+
+         for (int s=0; s<27; s++)
+         {
+            const int Sib    = GB_SibID[s/9][s/3%3][s%3];
+            const int SibPID = ( Sib == 999 ) ? PID : amr->patch[0][FaLv][PID]->sibling[Sib];
+
+            h_Nbr[ Center[PID] ][s] = ( SibPID < 0 ) ? -1 : Slot[SibPID];   // unnecessary siblings may not exist
+         }
+      }
+   } // OpenMP parallel region
+
+   if ( Matrix != NULL )
+   for (int n=0; n<PS1*GB_CRS_NXT; n++)   h_Matrix[n] = Matrix[n];
+
+   for (int LocalID=0; LocalID<8; LocalID++)
+      h_LocalPos[LocalID] =   TABLE_02( LocalID, 'x', 0, 1 ) + 2*TABLE_02( LocalID, 'y', 0, 1 )
+                            + 4*TABLE_02( LocalID, 'z', 0, 1 );
+
+   delete [] Slot;
+   delete [] Center;
+
+
+// 7. send data and compute the ghost blocks on GPU
+   CUAPI_GhostBlock_Send( GB_BLK,      0, 3*( ( GB_Dev.FaWave ) ? GB.NPatch : NBlock )*BlockSize );
+   CUAPI_GhostBlock_Send( GB_TABLE,    0, (size_t)GB.NPG*GB_NTABLE*sizeof(int) );
+   if ( !NoPsi )
+   CUAPI_GhostBlock_Send( GB_CRSPSI,   0, 4*NSlotPsi*BlockSize );
+   CUAPI_GhostBlock_Send( GB_CRSPOT,   0, 2*NSlot*BlockSize );
+   CUAPI_GhostBlock_Send( GB_NBR,      0, (size_t)NCenter*27*sizeof(int) );
+   CUAPI_GhostBlock_Send( GB_CF,       0, (size_t)GB.NCF*2*sizeof(int) );
+   CUAPI_GhostBlock_Send( GB_MATRIX,   0, PS1*GB_CRS_NXT*sizeof(real) );
+   CUAPI_GhostBlock_Send( GB_LOCALPOS, 0, 8*sizeof(int) );
+
+   CUAPI_GhostBlock_Interpolate( GB.NCF, GB.NPatch, IntTime, WN, GB_Dev.EtaDt, GB_Dev.Kin, OPT__ELBDM_KDK, WO, WN,
+                                 ( OPT__POT_INT_SCHEME == INT_QUAD ), GB_Dev.FaWave, false, GB_Dev.FaWave && UsePot );
+
+   GB_Dev.Ready    = true;
+   GB_Dev.PotReady = UsePot;
+   GB_Dev.lv       = lv;
+   GB_Dev.Time     = PrepTime;
+
+   return true;
+
+#  else
+
+   return false;
+
+#  endif
+
+} // FUNCTION : ELBDM_GhostBlock_SendToGPU
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_OnGPU
+// Description :  Check whether the data of the target level and time are available on GPU
+//-------------------------------------------------------------------------------------------------------
+bool ELBDM_GhostBlock_OnGPU( const int lv, const double PrepTime )
+{
+
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+   return ( GB_Dev.Ready  &&  GB_Dev.lv == lv  &&  GB_Dev.Time == PrepTime );
+#  else
+   return false;
+#  endif
+
+} // FUNCTION : ELBDM_GhostBlock_OnGPU
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_SendDensityToGPU
+// Description :  Send the updated density to GPU for the matrix Poisson solver (POT_STENCIL_ORDER = 6)
+//
+// Note        :  1. The other required data, namely, the potential at the beginning of the step and the coarse patches, are on GPU
+//                   already since ELBDM_GhostBlock_SendToGPU() has been invoked for the fluid solver in the same step
+//
+// Parameter   :  lv      : Target level
+//                TimeNew : Time of the density
+//                TimeOld : Beginning of the step
+//
+// Return      :  false --> data not available
+//-------------------------------------------------------------------------------------------------------
+bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, const double TimeOld )
+{
+
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+
+   if (  !ELBDM_GhostBlock_OnGPU( lv, TimeOld )  ||  !GB_Dev.PotReady  )   return false;
+
+   real WO0, WN0, WO1, WN1;
+   const int IntTime = GetWeight( TimeNew, WO0, WN0 );
+
+   if ( IntTime < 0  ||  GetWeight( TimeOld, WO1, WN1 ) < 0 )  return false;
+
+   const GhostBlock_t &GB = GhostBlock[lv];
+   const size_t BlockSize = CUBE(PS1)*sizeof(real);
+   const int    FluSg     = amr->FluSg[lv];
+
+   if (  !Mis_CompareRealValue( TimeNew, amr->FluSgTime[lv][FluSg], NULL, false )  )    return false;
+
+// ghost blocks next to a fluid level
+   if ( !GB_Dev.FaWave  &&  !ELBDM_GhostBlock_PreparePsi( lv, TimeNew ) )  return false;
+
+   real (*h_Dens)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_DENS );
+
+#  pragma omp parallel
+   {
+#     pragma omp for schedule( static )
+      for (int PID=0; PID<GB.NPatch; PID++)
+         if ( amr->patch[FluSg][lv][PID]->fluid != NULL )
+            memcpy( h_Dens[PID], amr->patch[FluSg][lv][PID]->fluid[DENS], BlockSize );
+
+      if ( !GB_Dev.FaWave )
+#     pragma omp for schedule( static )
+      for (int t=0; t<GB.NCF; t++)
+      for (int n=0; n<CUBE(PS1); n++)
+         h_Dens[ GB.NPatch+t ][n] = SQR( GB.Psi[t][0][n] ) + SQR( GB.Psi[t][1][n] );
+   }
+
+   CUAPI_GhostBlock_Send( GB_DENS, 0, ( ( GB_Dev.FaWave ) ? GB.NPatch : GB.NPatch+GB.NCF )*BlockSize );
+
+   CUAPI_GhostBlock_Interpolate( GB.NCF, GB.NPatch, IntTime, WN0, GB_Dev.EtaDt, GB_Dev.Kin, OPT__ELBDM_KDK, WO0, WN0, false,
+                                 false, GB_Dev.FaWave, false );
+
+   GhostBlock_NPatch     = GB.NPatch;
+   GhostBlock_PotPara[0] = WO0;
+   GhostBlock_PotPara[1] = WN0;
+   GhostBlock_PotPara[2] = WO1;
+   GhostBlock_PotPara[3] = WN1;
+   GhostBlock_PotPara[4] = AveDensity_Init;
+
+   return true;
+
+#  else
+
+   return false;
+
+#  endif
+
+} // FUNCTION : ELBDM_GhostBlock_SendDensityToGPU
+
+
+
 //-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_GhostBlock_GetTable
 // Description :  Return the block table of a patch group and the wave function of all ghost blocks

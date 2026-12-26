@@ -1653,6 +1653,23 @@ void Aux_Check_Parameter()
    if ( POT_STENCIL_ORDER != 2  &&  POT_STENCIL_ORDER != 4  &&  POT_STENCIL_ORDER != 6 )
       Aux_Error( ERROR_INFO, "POT_STENCIL_ORDER (%d) must be 2, 4, or 6 !!\n", POT_STENCIL_ORDER );
 
+#  if ( MODEL == ELBDM )
+#  ifndef GPU
+   if ( OPT__GHOST_BLOCK == 2  &&  MPI_Rank == 0 )
+      Aux_Message( stderr, "WARNING : OPT__GHOST_BLOCK = 2 is the same as 1 without GPU !!\n" );
+#  endif
+
+   for (int lv=1; lv<=MAX_LEVEL; lv++)
+   {
+#     if ( ELBDM_SCHEME == ELBDM_HYBRID )
+      if ( !amr->use_wave_flag[lv] )   continue;
+#     endif
+
+      if ( OPT__GHOST_BLOCK  &&  !ELBDM_GhostBlock_Enabled( lv )  &&  MPI_Rank == 0 )
+         Aux_Message( stderr, "WARNING : OPT__GHOST_BLOCK is ignored on level %d since some requirements are not satisfied !!\n", lv );
+   }
+#  endif // #if ( MODEL == ELBDM )
+
    if ( POT_STENCIL_ORDER == 6 )
    {
 #     if ( RHO_NXT != 16 )

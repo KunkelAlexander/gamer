@@ -24,7 +24,8 @@ static bool   UseBlock  = false;                                  // use the gho
 static int    DensSg    = NULL_INT;                               // sandglass storing the unfolded density in pot[]
 static real **CFDens    = NULL;                                   // density around the patch groups next to coarse-fine boundaries
 static real (*Source)[RHO_NXT][RHO_NXT][RHO_NXT] = NULL;          // source term of all real patches (only for neighbor iterations)
-real (*Poi_Matrix_NewPot)[PS1][PS1][PS1]         = NULL;          // new potential
+real (*Poi_Matrix_NewPot)[PS1][PS1][PS1]         = NULL;          // new potential of all real patches (see Poi_Close)
+bool Poi_Matrix_UseGPU                           = false;         // prepare the source term on GPU (see InvokeSolver)
 
 // sibling index of a cell region (z,y,x = 0/1/2 --> left/center/right)
 static const int SibID[3][3][3] = {  { {18, 10, 19}, {14,   4, 16}, {20, 11, 21} },
@@ -850,9 +851,11 @@ void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot,
 // 1. unfolded density
 #  if ( MODEL == ELBDM )
 // ghost blocks: also replace the interpolation of the density by that of the wave function
-   UseBlock = ELBDM_GhostBlock_Enabled( lv );
+   UseBlock          = ELBDM_GhostBlock_Enabled( lv );
+   Poi_Matrix_UseGPU = ( UseBlock  &&  WarmStart  &&  NIter == 0  &&  !Unfold  &&
+                         ELBDM_GhostBlock_SendDensityToGPU( lv, TimeNew, WarmTime ) );
 
-   if ( UseBlock )
+   if ( UseBlock  &&  !Poi_Matrix_UseGPU )
    {
       ELBDM_GhostBlock_SetTable( lv );
 
@@ -932,6 +935,7 @@ void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot,
    Source            = NULL;
    Poi_Matrix_NewPot = NULL;
    Iteration         = 0;
+   Poi_Matrix_UseGPU = false;
    WarmStart         = false;
 
 } // FUNCTION : Poi_MatrixSolver

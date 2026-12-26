@@ -300,7 +300,7 @@ Procedure for outputting new variables:
 //                2518 : 2026/11/30 --> output FLAG_BUFFER_SIZE_WAVE and OPT__FLAG_SPECTRAL_LOCAL
 //                2519 : 2026/12/24 --> output OPT__DT_EQUAL_SUBSTEP, OPT__RESTRICT_ORDER, OPT__RESTRICT_GHOST, OPT__RESCALE_REFINE_MASS, OPT__RES_PHASE_VORTEX,
 //                                             OPT__GRAMFE_UNITARY, GRAMFE_UNITARY_TABLE, OPT__ELBDM_KDK, OPT__INT_KICK_REMOVAL,
-//                                             OPT__FLAG_SPECTRAL_MODE, POT_STENCIL_ORDER, POT_FFT_SYMBOL, POT_NEIGHBOR_ITER, OPT__UNFOLD_DENS
+//                                             OPT__FLAG_SPECTRAL_MODE, POT_STENCIL_ORDER, POT_FFT_SYMBOL, POT_NEIGHBOR_ITER, OPT__UNFOLD_DENS, OPT__GHOST_BLOCK
 //-------------------------------------------------------------------------------------------------------
 void Output_DumpData_Total_HDF5( const char *FileName )
 {
@@ -3071,6 +3071,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__Ref_Wave_Dens      = OPT__REF_WAVE_DENS;
    InputPara.Opt__Rho_Ghost_Wave      = OPT__RHO_GHOST_WAVE;
    InputPara.Opt__Unfold_Dens         = OPT__UNFOLD_DENS;
+   InputPara.Opt__Ghost_Block         = OPT__GHOST_BLOCK;
    InputPara.Opt__IntTime_Hermite      = OPT__INT_TIME_HERMITE;
    InputPara.Opt__ELBDM_KDK              = OPT__ELBDM_KDK;
    InputPara.Opt__Int_KickRemoval        = OPT__INT_KICK_REMOVAL;
@@ -4202,6 +4203,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__Ref_Wave_Dens",  HOFFSET(InputPara_t,Opt__Ref_Wave_Dens), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Rho_Ghost_Wave",  HOFFSET(InputPara_t,Opt__Rho_Ghost_Wave), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Unfold_Dens",     HOFFSET(InputPara_t,Opt__Unfold_Dens   ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__Ghost_Block",     HOFFSET(InputPara_t,Opt__Ghost_Block   ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__IntTime_Hermite",  HOFFSET(InputPara_t,Opt__IntTime_Hermite), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ELBDM_KDK",          HOFFSET(InputPara_t,Opt__ELBDM_KDK        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Int_KickRemoval",    HOFFSET(InputPara_t,Opt__Int_KickRemoval  ), H5T_NATIVE_INT              );

@@ -42,6 +42,9 @@ void End_MemFree()
 
 // 3. arrays for GPU (or CPU) solvers
 #  ifdef GPU
+#  if ( MODEL == ELBDM  &&  defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
+   CUAPI_GhostBlock_Free();
+#  endif
    CUAPI_MemFree_Fluid( GPU_NSTREAM );
 #  else
    End_MemFree_Fluid();

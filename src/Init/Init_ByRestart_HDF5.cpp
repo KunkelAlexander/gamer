@@ -2403,6 +2403,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__Ref_Wave_Dens",  &RS.Opt__Ref_Wave_Dens,  SID, TID, NonFatal, &RT.Opt__Ref_Wave_Dens,  1, NonFatal );
    LoadField( "Opt__Rho_Ghost_Wave",  &RS.Opt__Rho_Ghost_Wave,  SID, TID, NonFatal, &RT.Opt__Rho_Ghost_Wave,  1, NonFatal );
    LoadField( "Opt__Unfold_Dens",     &RS.Opt__Unfold_Dens,     SID, TID, NonFatal, &RT.Opt__Unfold_Dens,     1, NonFatal );
+   LoadField( "Opt__Ghost_Block",     &RS.Opt__Ghost_Block,     SID, TID, NonFatal, &RT.Opt__Ghost_Block,     1, NonFatal );
    LoadField( "Opt__IntTime_Hermite",  &RS.Opt__IntTime_Hermite,  SID, TID, NonFatal, &RT.Opt__IntTime_Hermite,  1, NonFatal );
    LoadField( "Opt__ELBDM_KDK",          &RS.Opt__ELBDM_KDK,          SID, TID, NonFatal, &RT.Opt__ELBDM_KDK,          1, NonFatal );
    LoadField( "Opt__Int_KickRemoval",    &RS.Opt__Int_KickRemoval,    SID, TID, NonFatal, &RT.Opt__Int_KickRemoval,    1, NonFatal );

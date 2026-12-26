@@ -499,6 +499,9 @@ bool ELBDM_GhostBlock_PreparePsi( const int lv, const double PrepTime );
 void ELBDM_GhostBlock_PreparePot( const int lv, const double PrepTime );
 void ELBDM_GhostBlock_Assemble( const int lv, const double PrepTime, const int NPG, const int *PID0_List,
                                 real Psi[][2][ CUBE(PS2+2*PS1) ], real Pot[][ CUBE(PS2+2*PS1) ] );
+bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool UsePot );
+bool ELBDM_GhostBlock_OnGPU( const int lv, const double PrepTime );
+bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, const double TimeOld );
 const int *ELBDM_GhostBlock_GetTable( const int lv, const int PID0, int &NPatch, real (*&Psi)[2][ CUBE(PS1) ] );
 #endif
 bool Poi_KickBufferPatch( const int lv, const int SaveSg_Flu, const int SaveSg_Pot, const double dt );
@@ -747,6 +750,16 @@ void CUAPI_SetDevice( const int Mode );
 void CUAPI_SetConstMemory();
 void CUAPI_SetConstMemory_EoS();
 void CUAPI_Synchronize();
+#if ( MODEL == ELBDM )
+bool  CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte );
+void *CUAPI_GhostBlock_Host( const int ID );
+void  CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByte );
+int  *CUAPI_GhostBlock_GetGroupArray( const int Solver, const int ArrayID );
+void  CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int IntTime, const double Weight, const double EtaDt,
+                                    const double Kin, const bool KDK, const real WO, const real WN, const bool Quad,
+                                    const bool Psi, const bool Dens, const bool Pot );
+void  CUAPI_GhostBlock_Free();
+#endif
 #ifdef GRAVITY
 void CUAPI_SetConstMemory_ExtAccPot();
 void CUAPI_Asyn_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_NXT][RHO_NXT],

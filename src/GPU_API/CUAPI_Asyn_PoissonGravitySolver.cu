@@ -96,6 +96,25 @@ extern void **d_ExtPotGenePtr;
 
 extern cudaStream_t *Stream;
 
+// source term of the matrix Poisson solver prepared on GPU (OPT__GHOST_BLOCK = 2; see CUAPI_GhostBlock.cu)
+//   GhostBlock_PotPending : indices of the target patch groups, set by InvokeSolver() and cleared after launching the kernels
+//   GhostBlock_PotPara    : parameters of CUPOT_ELBDM_GhostBlock_Source()
+#if ( MODEL == ELBDM )
+int  *GhostBlock_PotPending = NULL;
+int   GhostBlock_NPatch     = 0;
+real  GhostBlock_PotPara[5] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+
+#if ( RHO_NXT == 16  &&  FLU_GHOST_SIZE == PS1 )
+extern int *d_GB_Group[2];
+void *CUAPI_GhostBlock_Device( const int ID );
+__global__ void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_Group[], const int g_LocalPos[],
+                                               const int g_Table[][64], const real g_Blk[][3][ CUBE(PS1) ], const real g_Dens[][ CUBE(PS1) ],
+                                               const real g_CrsPot[][2][ CUBE(PS1) ], const int g_Nbr[][27], const int NPatch,
+                                               const real WO0, const real WN0, const real WO1, const real WN1,
+                                               const real RhoSubtract, const real Const );
+#endif
+#endif // #if ( MODEL == ELBDM )
+
 
 
 
@@ -338,6 +357,12 @@ void CUAPI_Asyn_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_
       {
          if ( SelfGravity )
          {
+#           if ( MODEL == ELBDM  &&  RHO_NXT == 16  &&  FLU_GHOST_SIZE == PS1 )
+            if ( GhostBlock_PotPending != NULL )
+            CUDA_CHECK_ERROR(  cudaMemcpyAsync( d_GB_Group[1]    + UsedPatch[s]/8, GhostBlock_PotPending + UsedPatch[s]/8,
+                                                sizeof(int)*NPatch_per_Stream[s]/8, cudaMemcpyHostToDevice, Stream[s] )  );
+            else
+#           endif
             CUDA_CHECK_ERROR(  cudaMemcpyAsync( d_Rho_Array_P      + UsedPatch[s], h_Rho_Array    + UsedPatch[s],
                                                 Rho_MemSize[s],    cudaMemcpyHostToDevice, Stream[s] )  );
 
@@ -408,6 +433,22 @@ void CUAPI_Asyn_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_
             {
 #              if ( RHO_NXT == 16 )
                const dim3 Poi_Block_Dim_Matrix( SQR(RHO_NXT), 1, 1 );   // one thread per line
+
+#              if ( MODEL == ELBDM  &&  FLU_GHOST_SIZE == PS1 )
+               if ( GhostBlock_PotPending != NULL )
+               CUPOT_ELBDM_GhostBlock_Source <<< NPatch_per_Stream[s], 256, 0, Stream[s] >>>
+                                             ( d_Rho_Array_P    + UsedPatch[s],
+                                               d_GB_Group[1]    + UsedPatch[s]/8,
+                                               (const int  (*))                CUAPI_GhostBlock_Device( GB_LOCALPOS ),
+                                               (const int  (*)[64])            CUAPI_GhostBlock_Device( GB_TABLE  ),
+                                               (const real (*)[3][ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_BLK    ),
+                                               (const real (*)   [ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_DENS   ),
+                                               (const real (*)[2][ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_CRSPOT ),
+                                               (const int  (*)[27])            CUAPI_GhostBlock_Device( GB_NBR    ),
+                                               GhostBlock_NPatch,
+                                               GhostBlock_PotPara[0], GhostBlock_PotPara[1], GhostBlock_PotPara[2], GhostBlock_PotPara[3],
+                                               GhostBlock_PotPara[4], Poi_Const );
+#              endif
 
                CUPOT_PoissonSolver_Matrix <<< NPatch_per_Stream[s], Poi_Block_Dim_Matrix, 0, Stream[s] >>>
                                           ( d_Rho_Array_P     + UsedPatch[s],
@@ -491,6 +532,10 @@ void CUAPI_Asyn_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_
 
       CUDA_CHECK_ERROR( cudaGetLastError() );
    } // for (int s=0; s<GPU_NStream; s++)
+
+#  if ( MODEL == ELBDM )
+   GhostBlock_PotPending = NULL;
+#  endif
 
 
 // c. copy data from device to host

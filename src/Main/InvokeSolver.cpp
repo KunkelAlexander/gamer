@@ -1,4 +1,7 @@
 #include "GAMER.h"
+#if ( defined GPU  &&  MODEL == ELBDM  &&  defined GRAVITY )
+extern bool Poi_Matrix_UseGPU;
+#endif
 #if ( defined GPU  &&  MODEL == ELBDM )
 extern int PreKick_ArrayID;
 #endif
@@ -364,6 +367,20 @@ void Preparation_Step( const Solver_t TSolver, const int lv, const double TimeNe
       case POISSON_SOLVER :
          if ( OPT__SELF_GRAVITY  &&  POT_STENCIL_ORDER == 6 )
          {
+#           if ( defined GPU  &&  MODEL == ELBDM )
+//          all data have been sent to GPU already by ELBDM_GhostBlock_SendDensityToGPU()
+            if ( Poi_Matrix_UseGPU )
+            {
+               extern int *GhostBlock_PotPending;
+
+               GhostBlock_PotPending = CUAPI_GhostBlock_GetGroupArray( 1, ArrayID );
+
+               for (int TID=0; TID<NPG; TID++)  GhostBlock_PotPending[TID] = PID0_List[TID]/8;
+
+               break;
+            }
+#           endif
+
             TIMING_SYNC(   Poi_Prepare_Pot( lv, TimeNew, h_Pot_Array_P_In[ArrayID], NPG, PID0_List ),
                            Timer_Poi_PrePot_C[lv]   );
 

@@ -149,14 +149,43 @@ real  PreKick_EtaPending  = 0.0;
 real *PreKick_HostPending = NULL;
 static real *d_PreKick_Pot = NULL;
 
+// ghost zones collected on GPU (OPT__GHOST_BLOCK = 2; see CUAPI_GhostBlock.cu)
+//   GhostBlock_FluPending : indices of the target patch groups, set by Flu_Prepare() and cleared after launching the kernels
+//   GhostBlock_FluEta     : ELBDM_ETA*dt of the first half-kick
+int  *GhostBlock_FluPending = NULL;
+real  GhostBlock_FluEta     = 0.0;
+
+#if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
+extern int *d_GB_Group[2];
+void *CUAPI_GhostBlock_Device( const int ID );
+void  CUAPI_GhostBlock_Free();
+__global__ void CUFLU_ELBDM_GhostBlock_Assemble( real g_Fluid[][FLU_NIN][ CUBE(FLU_NXT) ], const int g_Group[], const int g_Table[][64],
+                                                 const real g_Blk[][3][ CUBE(PS1) ], const real EtaPreKick );
+#endif
+
 real *PreKick_GetHostBuffer( const int ArrayID )
 {
    extern int FLU_GPU_NPGROUP;
    if ( d_PreKick_Pot == NULL )
    {
       const size_t Size = sizeof(real)*(size_t)FLU_GPU_NPGROUP*CUBE(FLU_NXT);
-      for (int t=0; t<2; t++)  CUDA_CHECK_MALLOC(  cudaMallocHost( (void**) &h_PreKick_Pot[t], Size )  );
-      CUDA_CHECK_MALLOC(  cudaMalloc( (void**) &d_PreKick_Pot, Size )  );
+
+//    do not use CUDA_CHECK_MALLOC() since it would return a NULL pointer, for which the half-kick would be skipped
+      for (int t=0; t<2; t++)  CUDA_CHECK_ERROR(  cudaMallocHost( (void**) &h_PreKick_Pot[t], Size )  );
+
+      cudaError_t Status = cudaMalloc( (void**) &d_PreKick_Pot, Size );
+
+//    release the memory of the ghost blocks, which are not on GPU when this function is invoked on a wave level
+#     if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
+      if ( Status == cudaErrorMemoryAllocation )
+      {
+         cudaGetLastError();   // reset the error status
+         CUAPI_GhostBlock_Free();
+         Status = cudaMalloc( (void**) &d_PreKick_Pot, Size );
+      }
+#     endif
+
+      CUDA_CHECK_ERROR( Status );
    }
    return h_PreKick_Pot[ArrayID];
 }
@@ -541,6 +570,13 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID )
       if ( UseWaveFlag ) {
 #     endif
+#     if ( MODEL == ELBDM  &&  defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
+//    the input data will be collected on GPU
+      if ( GhostBlock_FluPending != NULL )
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( d_GB_Group[0]     + UsedPatch[s], GhostBlock_FluPending + UsedPatch[s],
+                         sizeof(int)*NPatch_per_Stream[s], cudaMemcpyHostToDevice, Stream[s] )  );
+      else
+#     endif
       CUDA_CHECK_ERROR(  cudaMemcpyAsync( d_Flu_Array_F_In  + UsedPatch[s], h_Flu_Array_In  + UsedPatch[s],
                          Flu_MemSize_In[s], cudaMemcpyHostToDevice, Stream[s] )  );
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -656,6 +692,17 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
       if ( UseWaveFlag ) {
 #     endif
 
+//    collect the input data including ghost zones and apply the first half-kick
+#     if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
+      if ( GhostBlock_FluPending != NULL )
+         CUFLU_ELBDM_GhostBlock_Assemble <<< NPatch_per_Stream[s], 256, 0, Stream[s] >>>
+            ( d_Flu_Array_F_In + UsedPatch[s],
+              d_GB_Group[0]    + UsedPatch[s],
+              (const int  (*)[64])            CUAPI_GhostBlock_Device( GB_TABLE ),
+              (const real (*)[3][ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_BLK   ),
+              GhostBlock_FluEta );
+#     endif
+
 //    first half-kick of the symmetric KDK (prepared by Flu_Prepare)
       if ( PreKick_HostPending != NULL )
       {
@@ -739,7 +786,8 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
    } // for (int s=0; s<GPU_NStream; s++)
 
 #  if ( MODEL == ELBDM )
-   PreKick_HostPending = NULL;   PreKick_EtaPending = 0.0;
+   PreKick_HostPending   = NULL;   PreKick_EtaPending = 0.0;
+   GhostBlock_FluPending = NULL;   GhostBlock_FluEta  = 0.0;
 #  endif
 
 
