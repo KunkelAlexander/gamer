@@ -77,7 +77,7 @@ extern int        OPT__RESTRICT_GHOST;
 extern bool       OPT__GRAMFE_UNITARY;
 extern bool       OPT__RESCALE_REFINE_MASS;
 extern bool       OPT__REF_WAVE_DENS;
-extern bool       OPT__RHO_GHOST_WAVE, OPT__UNFOLD_DENS;
+extern bool       OPT__RHO_GHOST_WAVE, OPT__UNFOLD_DENS, OPT__GHOST_BLOCK;
 extern bool       OPT__INT_TIME_HERMITE;
 extern char       GRAMFE_UNITARY_TABLE[MAX_STRING];
 extern bool       OPT__INT_TIME, OPT__OUTPUT_USER, OPT__OUTPUT_BASE, OPT__OUTPUT_RESTART, OPT__OVERLAP_MPI, OPT__TIMING_BALANCE;

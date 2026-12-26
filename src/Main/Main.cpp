@@ -69,7 +69,7 @@ int                  OPT__RESTRICT_GHOST;
 bool                 OPT__GRAMFE_UNITARY;
 bool                 OPT__RESCALE_REFINE_MASS;
 bool                 OPT__REF_WAVE_DENS;
-bool                 OPT__RHO_GHOST_WAVE, OPT__UNFOLD_DENS;
+bool                 OPT__RHO_GHOST_WAVE, OPT__UNFOLD_DENS, OPT__GHOST_BLOCK;
 bool                 OPT__INT_TIME_HERMITE;
 char                 GRAMFE_UNITARY_TABLE[MAX_STRING];
 bool                 OPT__INT_TIME, OPT__OUTPUT_USER, OPT__OUTPUT_BASE, OPT__OUTPUT_RESTART, OPT__OVERLAP_MPI, OPT__TIMING_BALANCE;

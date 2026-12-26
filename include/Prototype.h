@@ -488,6 +488,19 @@ void Poi_GetAverageDensity();
 void Poi_Prepare_Pot( const int lv, const double PrepTime, real h_Pot_Array_P_In[][POT_NXT][POT_NXT][POT_NXT],
                       const int NPG, const int *PID0_List );
 void Poi_GetBufferDensity( const int lv, const int FluSg, const bool WithKick );
+#if ( MODEL == ELBDM )
+void ELBDM_HermiteInTime( const real *const Raw[6], const int Size[3], const double Weight, const double EtaDt, const double dh,
+                          const bool KDK, real *Out_Real, real *Out_Imag );
+bool ELBDM_GhostBlock_Enabled( const int lv );
+void ELBDM_GhostBlock_SetTable( const int lv );
+void ELBDM_GhostBlock_Invalidate( const int lv );
+bool ELBDM_GhostBlock_IsReady( const int lv, const double PrepTime );
+bool ELBDM_GhostBlock_PreparePsi( const int lv, const double PrepTime );
+void ELBDM_GhostBlock_PreparePot( const int lv, const double PrepTime );
+void ELBDM_GhostBlock_Assemble( const int lv, const double PrepTime, const int NPG, const int *PID0_List,
+                                real Psi[][2][ CUBE(PS2+2*PS1) ], real Pot[][ CUBE(PS2+2*PS1) ] );
+const int *ELBDM_GhostBlock_GetTable( const int lv, const int PID0, int &NPatch, real (*&Psi)[2][ CUBE(PS1) ] );
+#endif
 bool Poi_KickBufferPatch( const int lv, const int SaveSg_Flu, const int SaveSg_Pot, const double dt );
 void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot, const double Poi_Coeff );
 void Poi_Matrix_PrepareRHS( const int lv, const double PrepTime, real h_Rho_Array_P[][RHO_NXT][RHO_NXT][RHO_NXT],

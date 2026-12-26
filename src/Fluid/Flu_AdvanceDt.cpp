@@ -57,6 +57,18 @@ int Flu_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, con
 #  endif
 
 
+// prepare the ghost blocks of the entire level
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   if (  ELBDM_GhostBlock_Enabled( lv )  )
+   {
+      ELBDM_GhostBlock_SetTable( lv );
+
+      if (  ELBDM_GhostBlock_PreparePsi( lv, TimeOld )  &&  PreKick != 0.0  )
+         ELBDM_GhostBlock_PreparePot( lv, TimeOld );
+   }
+#  endif
+
+
 // invoke the fluid solver
    FluStatus_ThisRank = GAMER_SUCCESS;
 #  if ( MODEL == ELBDM  &&  defined SUPPORT_FFTW )

@@ -1391,6 +1391,7 @@ void Aux_TakeNote()
       fprintf( Note, "OPT__REF_WAVE_DENS             % d\n",      OPT__REF_WAVE_DENS       );
       fprintf( Note, "OPT__RHO_GHOST_WAVE            % d\n",      OPT__RHO_GHOST_WAVE      );
       fprintf( Note, "OPT__UNFOLD_DENS               % d\n",      OPT__UNFOLD_DENS         );
+      fprintf( Note, "OPT__GHOST_BLOCK               % d\n",      OPT__GHOST_BLOCK         );
       fprintf( Note, "OPT__INT_TIME_HERMITE          % d\n",      OPT__INT_TIME_HERMITE    );
 #     endif
 

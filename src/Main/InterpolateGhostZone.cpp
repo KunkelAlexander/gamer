@@ -367,8 +367,8 @@ static void ELBDM_CopyHermiteData( real *Raw[6], const int lv, const int PID, co
 //                KDK      : Whether the KDK scheme is adopted
 //                Out_*    : Arrays to store the results
 //-------------------------------------------------------------------------------------------------------
-static void ELBDM_HermiteInTime( const real *const Raw[6], const int Size[3], const double Weight, const double EtaDt, const double dh,
-                                 const bool KDK, real *Out_Real, real *Out_Imag )
+void ELBDM_HermiteInTime( const real *const Raw[6], const int Size[3], const double Weight, const double EtaDt, const double dh,
+                          const bool KDK, real *Out_Real, real *Out_Imag )
 {
 
    const double h       = Weight;

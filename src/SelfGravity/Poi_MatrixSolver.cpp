@@ -20,6 +20,7 @@ static bool   WarmStart = false;                                  // iteration 0
 static double WarmTime  = NULL_REAL;                              // time of the potential in the previous step
 static real   Const     = 0.0;                                      // (coefficient in front of the RHS in the Poisson eq.)*dh^2
 static bool   Unfold    = false;                                  // use the unfolded density
+static bool   UseBlock  = false;                                  // use the ghost blocks (OPT__GHOST_BLOCK)
 static int    DensSg    = NULL_INT;                               // sandglass storing the unfolded density in pot[]
 static real **CFDens    = NULL;                                   // density around the patch groups next to coarse-fine boundaries
 static real (*Source)[RHO_NXT][RHO_NXT][RHO_NXT] = NULL;          // source term of all real patches (only for neighbor iterations)
@@ -248,7 +249,7 @@ static void UnfoldDensity( const int lv, const double PrepTime, const int SaveSg
    const bool Reuse = ( PMAT_PSI_GHOST == FLU_GHOST_SIZE  &&  PrepTime < Time[lv-1]  &&
                         !Mis_CompareRealValue( PrepTime, Time[lv-1], NULL, false ) );
 
-   if ( Reuse )   Prepare_PatchData_ReuseGhostZone( lv, true, _REAL|_IMAG, PrepTime, PMAT_PSI_GHOST, OPT__FLU_INT_SCHEME );
+   if ( Reuse  &&  !UseBlock )   Prepare_PatchData_ReuseGhostZone( lv, true, _REAL|_IMAG, PrepTime, PMAT_PSI_GHOST, OPT__FLU_INT_SCHEME );
 
    for (int Start=0; Start<NPG_Total; Start+=PMAT_NBATCH)
    {
@@ -257,6 +258,9 @@ static void UnfoldDensity( const int lv, const double PrepTime, const int SaveSg
 
       for (int t=0; t<NPG; t++)  PID0_List[t] = 8*(Start+t);
 
+      if ( UseBlock )
+         ELBDM_GhostBlock_Assemble( lv, PrepTime, NPG, PID0_List, (real (*)[2][ CUBE(PS2+2*PS1) ])Psi, NULL );
+      else
       Prepare_PatchData( lv, PrepTime, Psi[0][0][0][0], NULL, PMAT_PSI_GHOST, NPG, PID0_List, _REAL|_IMAG, _NONE,
                          OPT__FLU_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No, OPT__BC_FLU, BC_POT_NONE,
                          MinDens_No, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
@@ -380,7 +384,7 @@ static void UnfoldDensity( const int lv, const double PrepTime, const int SaveSg
       } // OpenMP parallel region
    } // for (int Start=0; Start<NPG_Total; Start+=PMAT_NBATCH)
 
-   if ( Reuse )   Prepare_PatchData_ReuseGhostZone( lv, false, _NONE, NULL_REAL, NULL_INT, INT_NONE );
+   if ( Reuse  &&  !UseBlock )   Prepare_PatchData_ReuseGhostZone( lv, false, _NONE, NULL_REAL, NULL_INT, INT_NONE );
 
 } // FUNCTION : UnfoldDensity
 #endif // #if ( MODEL == ELBDM )
@@ -413,11 +417,14 @@ static void PrepareSource( const int lv, const double PrepTime, real Src[][RHO_N
 #  endif
    const real RhoSubtract = ( OPT__BC_POT == BC_POT_PERIODIC ) ? (real)AveDensity_Init : ( Comoving ) ? (real)1.0 : (real)0.0;
 
+   const int FluSg = (  Mis_CompareRealValue( PrepTime, amr->FluSgTime[lv][ amr->FluSg[lv] ], NULL, false )  )
+                     ? amr->FluSg[lv] : 1-amr->FluSg[lv];
+
    static real (*Dens)[PMAT_RHO_NXT][PMAT_RHO_NXT][PMAT_RHO_NXT] = NULL;
    static int  NPG_Max = 0;
 
 // original density
-   if ( !Unfold )
+   if ( !Unfold  &&  !UseBlock )
    {
       const bool IntPhase_No       = false;
       const bool DE_Consistency_No = false;
@@ -438,16 +445,64 @@ static void PrepareSource( const int lv, const double PrepTime, real Src[][RHO_N
 
 #  pragma omp parallel
    {
-      real (*Work)[PMAT_RHO_NXT][PMAT_RHO_NXT] = ( Unfold ) ? new real [PMAT_RHO_NXT][PMAT_RHO_NXT][PMAT_RHO_NXT] : NULL;
+      real (*Work)[PMAT_RHO_NXT][PMAT_RHO_NXT] = ( Unfold  ||  UseBlock ) ? new real [PMAT_RHO_NXT][PMAT_RHO_NXT][PMAT_RHO_NXT]
+                                                                          : NULL;
 
 #     pragma omp for schedule( runtime )
       for (int p=0; p<8*NPG; p++)
       {
          const int PID = PID0_List[p/8] + p%8;
 
-         real (*Rho)[PMAT_RHO_NXT][PMAT_RHO_NXT] = ( Unfold ) ? Work : Dens[p];
+         real (*Rho)[PMAT_RHO_NXT][PMAT_RHO_NXT] = ( Unfold  ||  UseBlock ) ? Work : Dens[p];
 
-//       a. unfolded density of the target and sibling patches
+//       a. original density of the target and sibling patches and the ghost blocks
+#        if ( MODEL == ELBDM )
+         if ( UseBlock  &&  !Unfold )
+         {
+            int  NPatch;
+            real (*BlockPsi)[2][ CUBE(PS1) ] = NULL;
+            const int *Table = ELBDM_GhostBlock_GetTable( lv, PID0_List[p/8], NPatch, BlockPsi );
+            const int  i0    = TABLE_02( p%8, 'x', 0, 1 );
+            const int  j0    = TABLE_02( p%8, 'y', 0, 1 );
+            const int  k0    = TABLE_02( p%8, 'z', 0, 1 );
+
+            for (int c=0; c<27; c++)
+            {
+               const int c3[3] = { c%3, c/3%3, c/9 };
+               const int Block = Table[ ( (k0+c3[2])*4 + j0+c3[1] )*4 + i0+c3[0] ];
+               int Lo[3], Hi[3], Off[3];
+
+               for (int d=0; d<3; d++)
+               {
+                  Lo [d] = ( c3[d] == 0 ) ? 0              : ( c3[d] == 1 ) ? PMAT_RHO_GHOST       : PMAT_RHO_GHOST+PS1;
+                  Hi [d] = ( c3[d] == 0 ) ? PMAT_RHO_GHOST : ( c3[d] == 1 ) ? PMAT_RHO_GHOST+PS1   : M;
+                  Off[d] = PMAT_RHO_GHOST + ( c3[d]-1 )*PS1;
+               }
+
+               for (int k=Lo[2]; k<Hi[2]; k++)
+               for (int j=Lo[1]; j<Hi[1]; j++)
+               {
+                  if ( Block < NPatch )
+                  {
+                     const real *In = amr->patch[FluSg][lv][Block]->fluid[DENS][ k-Off[2] ][ j-Off[1] ];
+
+                     for (int i=Lo[0]; i<Hi[0]; i++)  Rho[k][j][i] = In[ i-Off[0] ];
+                  }
+
+                  else
+                  {
+                     const real *Re = BlockPsi[Block-NPatch][0] + ( ( k-Off[2] )*PS1 + j-Off[1] )*PS1;
+                     const real *Im = Re + CUBE(PS1);
+
+                     for (int i=Lo[0]; i<Hi[0]; i++)  Rho[k][j][i] = SQR( Re[ i-Off[0] ] ) + SQR( Im[ i-Off[0] ] );
+                  }
+               }
+            } // for (int c=0; c<27; c++)
+         } // if ( UseBlock  &&  !Unfold )
+#        endif // #if ( MODEL == ELBDM )
+
+
+//       b. unfolded density of the target and sibling patches
          if ( Unfold )
          for (int c=0; c<27; c++)
          {
@@ -487,7 +542,7 @@ static void PrepareSource( const int lv, const double PrepTime, real Src[][RHO_N
          } // for (int c=0; c<27; c++)
 
 
-//       b. apply the source filter
+//       c. apply the source filter
          const int dx = 1, dy = M, dz = M*M;
 
          for (int k=0; k<RHO_NXT; k++)
@@ -794,6 +849,16 @@ void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot,
 
 // 1. unfolded density
 #  if ( MODEL == ELBDM )
+// ghost blocks: also replace the interpolation of the density by that of the wave function
+   UseBlock = ELBDM_GhostBlock_Enabled( lv );
+
+   if ( UseBlock )
+   {
+      ELBDM_GhostBlock_SetTable( lv );
+
+      UseBlock = ELBDM_GhostBlock_PreparePsi( lv, TimeNew );
+   }
+
    if ( Unfold )
    {
       CFDens = new real* [NPG];
@@ -849,6 +914,11 @@ void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot,
 
 
 // 4. free memory
+// --> the fluid solver can reuse the ghost blocks in the next step if this level is not synchronized with its parent level yet
+#  if ( MODEL == ELBDM )
+   if ( TimeNew >= Time[lv-1]  ||  Mis_CompareRealValue( TimeNew, Time[lv-1], NULL, false )  )  ELBDM_GhostBlock_Invalidate( lv );
+#  endif
+
    if ( Unfold )
    {
       for (int t=0; t<NPG; t++)  delete [] CFDens[t];

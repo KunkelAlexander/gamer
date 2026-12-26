@@ -71,6 +71,14 @@ void Flu_Prepare( const int lv, const double PrepTime,
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    if ( amr->use_wave_flag[lv] ) {
 #  endif
+#     ifdef GRAVITY
+//    collect data from the patches and the ghost blocks prepared by Flu_AdvanceDt()
+      const bool UseGhostBlock = ELBDM_GhostBlock_IsReady( lv, PrepTime );
+
+      if ( UseGhostBlock )
+         ELBDM_GhostBlock_Assemble( lv, PrepTime, NPG, PID0_List, (real (*)[2][ CUBE(PS2+2*PS1) ])h_Flu_Array_F_In, NULL );
+      else
+#     endif
       Prepare_PatchData( lv, PrepTime, h_Flu_Array_F_In[0][0], NULL,
 //                      FLU_GHOST_SIZE, NPG, PID0_List, _REAL|_IMAG|_PASSIVE, _NONE,
                         FLU_GHOST_SIZE, NPG, PID0_List, _REAL|_IMAG, _NONE,
@@ -90,6 +98,9 @@ void Flu_Prepare( const int lv, const double PrepTime,
          {
             real *Pot_Array = PreKick_GetHostBuffer( PreKick_ArrayID );
 
+            if ( UseGhostBlock )
+               ELBDM_GhostBlock_Assemble( lv, PrepTime, NPG, PID0_List, NULL, (real (*)[ CUBE(PS2+2*PS1) ])Pot_Array );
+            else
             Prepare_PatchData( lv, PrepTime, Pot_Array, NULL,
                                FLU_GHOST_SIZE, NPG, PID0_List, _POTE, _NONE,
                                OPT__POT_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No,
@@ -103,6 +114,9 @@ void Flu_Prepare( const int lv, const double PrepTime,
          {
             real *Pot_Array = new real [ NPG*CUBE(FLU_NXT) ];
 
+            if ( UseGhostBlock )
+               ELBDM_GhostBlock_Assemble( lv, PrepTime, NPG, PID0_List, NULL, (real (*)[ CUBE(PS2+2*PS1) ])Pot_Array );
+            else
             Prepare_PatchData( lv, PrepTime, Pot_Array, NULL,
                                FLU_GHOST_SIZE, NPG, PID0_List, _POTE, _NONE,
                                OPT__POT_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No,
