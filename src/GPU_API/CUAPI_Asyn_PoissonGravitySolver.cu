@@ -311,6 +311,8 @@ void CUAPI_Asyn_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_
 
 
 // set the number of patches in each stream
+// --> do not split patch groups since CUPOT_ELBDM_GhostBlock_Source() assumes that each stream starts with
+//     the first patch of a patch group
    UsedPatch[0] = 0;
 
    if ( GPU_NStream == 1 )    NPatch_per_Stream[0] = NPatch;
@@ -318,7 +320,7 @@ void CUAPI_Asyn_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_
    {
       for (int s=0; s<GPU_NStream-1; s++)
       {
-         NPatch_per_Stream[s] = NPatch/GPU_NStream;
+         NPatch_per_Stream[s] = 8*( NPatch/8/GPU_NStream );
          UsedPatch[s+1] = UsedPatch[s] + NPatch_per_Stream[s];
       }
 
