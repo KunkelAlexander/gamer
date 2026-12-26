@@ -163,6 +163,7 @@ double ELBDM_GramFE_LoadUnitaryTable()
 //                   --> total mass is conserved to machine precision for any time-step
 //                2. Matrices are interpolated between the table nodes
 //                   --> followed by the Newton-Schulz iteration X -> X*(3-X^H*X)/2 to restore unitarity
+//                3. Both matrices are invariant under mirror reflection
 //
 // Parameter   :  Theta : 0.5*dt/(Eta*dh^2)
 //
@@ -207,6 +208,17 @@ static void ELBDM_GramFE_SetUnitaryFactors( const double Theta )
 
          for (int i=0; i<PS2; i++)
          for (int j=0; j<PS2; j++)  X[i][j] += Weight*Table[ i*PS2 + j ];
+      }
+
+//    enforce the mirror symmetry X[i][j] = X[PS2-1-i][PS2-1-j], which holds in the table only up to the accuracy of the fit
+//    --> the GPU solver takes advantage of it to halve the number of multiplications
+      for (int i=0; i<PS2/2; i++)
+      for (int j=0; j<PS2;   j++)
+      {
+         const cmpl Mean = 0.5*( X[i][j] + X[PS2-1-i][PS2-1-j] );
+
+         X[      i][      j] = Mean;
+         X[PS2-1-i][PS2-1-j] = Mean;
       }
 
 //    restore unitarity
