@@ -130,6 +130,7 @@ static void Int_Spectral_Matmul( const real CData[], const int CSize[3], const i
          {
             const real* Row = A[0] + (size_t)o*Cs0;
             real        Sum = 0.0;
+#           pragma omp simd reduction( +:Sum )
             for (int i=0; i<Cs0; i++)   Sum += Row[i]*Src[i];
             Dst[o] = Sum;
          }
@@ -146,6 +147,7 @@ static void Int_Spectral_Matmul( const real CData[], const int CSize[3], const i
          {
             const real  a   = A[1][(size_t)o*Cs1 + j];
             const real* Src = &TX[ ((size_t)k*Cs1 + j)*O0 ];
+#           pragma omp simd
             for (int x=0; x<O0; x++)   Dst[x] += a*Src[x];
          }
       }
@@ -161,6 +163,7 @@ static void Int_Spectral_Matmul( const real CData[], const int CSize[3], const i
          {
             const real  a   = A[2][(size_t)o*Cs2 + k];
             const real* Src = &TY[(size_t)k*W];
+#           pragma omp simd
             for (int x=0; x<W; x++)   Dst[x] += a*Src[x];
          }
       }
