@@ -109,6 +109,9 @@ static uint get1D2(uint k, uint j, uint i, int XYZ) {
                                            + (Rc[t+1] - Rc[t  ]) * LSS(Vb, 0)) \
                                            / (Rc[t] - Rc[t-1] + (((Rc[t] - Rc[t-1]) == 0) ? 1e-8 : 0)))
 
+// Second-order flux reconstructions
+// --> _v = dt/(dh*Eta): flux at the half time-step (Lax-Wendroff) for a single Euler step
+//          0          : flux at the current time for each stage of the Runge-Kutta scheme
 # define MUSCL_FM(Rc, Vb, t, _v) (   MAX(Vb, 0) * Rc[t-1] \
                                    + MIN(Vb, 0) * Rc[t  ] \
                                    + real(0.5) * FABS(Vb) * (1. - FABS(Vb * _v)) * LIMITER(UPWIND_GRADIENT_RATIO(Rc, Vb, t)) * (Rc[t] - Rc[t - 1]) )
@@ -515,22 +518,27 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
                      vp = _dh * GRADF1(Phase, 2);
                      vm = _dh * GRADB1(Phase, 2);
 
+//                   Runge-Kutta integration already provides the time accuracy
+//                   --> disable the time-centring factor (1-|v|*dt/dh) of the density fluxes, which is only correct for a single
+//                       Euler step (see IsCompletelyRefined above) and otherwise smears the density in fast flows
+                     const real NoTimeCorr = (real)0.0;
+
 #                    if   ( HYBRID_SCHEME == HYBRID_UPWIND )
 //                   access Rc[time_level][i, i-1], Pc[time_level][i, i-1]
                      fm = UPWIND_FM(s_In[sj][time_level][DENS], vm, si    );
                      fp = UPWIND_FM(s_In[sj][time_level][DENS], vp, si + 1);
 #                    elif ( HYBRID_SCHEME == HYBRID_FROMM )
 //                   access Rc[time_level][i, i-1, i-2], Pc[time_level][i, i-1]
-                     fm = FROMM_FM (s_In[sj][time_level][DENS], vm, si    , Coeff1);
-                     fp = FROMM_FM (s_In[sj][time_level][DENS], vp, si + 1, Coeff1);
+                     fm = FROMM_FM (s_In[sj][time_level][DENS], vm, si    , NoTimeCorr);
+                     fp = FROMM_FM (s_In[sj][time_level][DENS], vp, si + 1, NoTimeCorr);
 #                    elif ( HYBRID_SCHEME == HYBRID_MUSCL )
 //                   access Rc[time_level][i, i-1, i-2], Pc[time_level][i, i-1]
-                     fm = MUSCL_FM (s_In[sj][time_level][DENS], vm, si    , Coeff1);
-                     fp = MUSCL_FM (s_In[sj][time_level][DENS], vp, si + 1, Coeff1);
+                     fm = MUSCL_FM (s_In[sj][time_level][DENS], vm, si    , NoTimeCorr);
+                     fp = MUSCL_FM (s_In[sj][time_level][DENS], vp, si + 1, NoTimeCorr);
 #                    elif ( HYBRID_SCHEME == HYBRID_THIRD )
 //                   access Rc[time_level][i, i-1, i-2, i+1], Pc[time_level][i, i-1]
-                     fm = THIRD_FM (s_In[sj][time_level][DENS], vm, si    , Coeff1);
-                     fp = THIRD_FM (s_In[sj][time_level][DENS], vp, si + 1, Coeff1);
+                     fm = THIRD_FM (s_In[sj][time_level][DENS], vm, si    , NoTimeCorr);
+                     fp = THIRD_FM (s_In[sj][time_level][DENS], vp, si + 1, NoTimeCorr);
 #                    endif
 
 #                    ifdef CONSERVE_MASS
