@@ -49,62 +49,140 @@ void GB_CoarseIdx( const int i, const int j, const int k, const int Oct, const i
 
 
 
+// second derivative (times dh^2) along one direction of the 12^3 coarse region
+// --> same stencils as ELBDM_SecondDerivative() in InterpolateGhostZone.cpp: 8th order in the center and one-sided at the edges
+__constant__ const real GB_D2[GB_CRS_NXT][GB_CRS_NXT] = {
+#define C( a, b )  (real)( (a)/(b) )
+   { C( 15.0,   4.0), C(-77.0,   6.0), C(107.0,   6.0), C(-13.0,   1.0), C( 61.0,  12.0), C(  -5.0,   6.0), 0, 0, 0, 0, 0, 0 },
+   { C(  5.0,   6.0), C( -5.0,   4.0), C( -1.0,   3.0), C(  7.0,   6.0), C( -1.0,   2.0), C(   1.0,  12.0), 0, 0, 0, 0, 0, 0 },
+   { C( -1.0,  12.0), C(  4.0,   3.0), C( -5.0,   2.0), C(  4.0,   3.0), C( -1.0,  12.0), 0, 0, 0, 0, 0, 0, 0 },
+   { C(  1.0,  90.0), C( -3.0,  20.0), C(  3.0,   2.0), C(-49.0,  18.0), C(  3.0,   2.0), C(  -3.0,  20.0), C(1.0, 90.0), 0, 0, 0, 0, 0 },
+   { C( -1.0, 560.0), C(  8.0, 315.0), C( -1.0,   5.0), C(  8.0,   5.0), C(-205.0, 72.0), C(   8.0,   5.0), C(-1.0, 5.0), C(8.0, 315.0),
+     C( -1.0, 560.0), 0, 0, 0 },
+   { 0, C( -1.0, 560.0), C(  8.0, 315.0), C( -1.0,   5.0), C(  8.0,   5.0), C(-205.0, 72.0), C(   8.0,   5.0), C(-1.0, 5.0), C(8.0, 315.0),
+     C( -1.0, 560.0), 0, 0 },
+   { 0, 0, C( -1.0, 560.0), C(  8.0, 315.0), C( -1.0,   5.0), C(  8.0,   5.0), C(-205.0, 72.0), C(   8.0,   5.0), C(-1.0, 5.0), C(8.0, 315.0),
+     C( -1.0, 560.0), 0 },
+   { 0, 0, 0, C( -1.0, 560.0), C(  8.0, 315.0), C( -1.0,   5.0), C(  8.0,   5.0), C(-205.0, 72.0), C(   8.0,   5.0), C(-1.0, 5.0), C(8.0, 315.0),
+     C( -1.0, 560.0) },
+   { 0, 0, 0, 0, 0, C(1.0, 90.0), C(  -3.0,  20.0), C(  3.0,   2.0), C(-49.0,  18.0), C(  3.0,   2.0), C( -3.0,  20.0), C(  1.0,  90.0) },
+   { 0, 0, 0, 0, 0, 0, 0, C( -1.0,  12.0), C(  4.0,   3.0), C( -5.0,   2.0), C(  4.0,   3.0), C( -1.0,  12.0) },
+   { 0, 0, 0, 0, 0, 0, C(   1.0,  12.0), C( -1.0,   2.0), C(  7.0,   6.0), C( -1.0,   3.0), C( -5.0,   4.0), C(  5.0,   6.0) },
+   { 0, 0, 0, 0, 0, 0, C(  -5.0,   6.0), C( 61.0,  12.0), C(-13.0,   1.0), C(107.0,   6.0), C(-77.0,   6.0), C( 15.0,   4.0) }
+#undef C
+};
+
+
+
 //-------------------------------------------------------------------------------------------------------
-// Function    :  GB_SecondDerivative
-// Description :  Second derivative (times dh^2) of the coarse wave function along one direction
+// Function    :  GB_AddLaplacian
+// Description :  Out[] += Coeff * (second derivative of In[] along one direction) in the 12^3 coarse region
 //
-// Note        :  1. Same stencils as ELBDM_SecondDerivative() in InterpolateGhostZone.cpp
+// Note        :  1. One thread per line; 144 threads
+//                2. All loops must be unrolled so that the matrix elements become constants of the instructions
+//
+// Parameter   :  Dir : 0/1/2 --> x/y/z
 //-------------------------------------------------------------------------------------------------------
-__device__ static
-double GB_SecondDerivative( const real g_CrsPsi[][2][2][ CUBE(PS1) ], const int t, const int v, const int ijk[3], const int d,
-                            const int Oct, const int Nbr[27] )
+template <int Dir>
+__device__ static __forceinline__
+void GB_AddLaplacian( real Out[], const real In[], const real Coeff )
 {
 
-   const int c = ijk[d];
-   const int b = ( c < GB_CRS_NXT-1-c ) ? c : GB_CRS_NXT-1-c;    // distance to the closest boundary of the region
-   const int s = ( c < GB_CRS_NXT/2 ) ? 1 : -1;                  // pointing into the region
+   const int Stride = ( Dir == 0 ) ? 1 : ( Dir == 1 ) ? GB_CRS_NXT : SQR(GB_CRS_NXT);
+   const int S1     = ( Dir == 0 ) ? GB_CRS_NXT : 1;
+   const int S2     = ( Dir == 2 ) ? GB_CRS_NXT : SQR(GB_CRS_NXT);
 
-   double Sum = 0.0;
-
-   for (int n=-4; n<=5; n++)
+   for (int t=threadIdx.x; t<SQR(GB_CRS_NXT); t+=blockDim.x)
    {
-      double Coeff;
+      const int Start = ( t%GB_CRS_NXT )*S1 + ( t/GB_CRS_NXT )*S2;
+      real Line[GB_CRS_NXT];
 
-      if ( b >= 2 )
+#     pragma unroll
+      for (int i=0; i<GB_CRS_NXT; i++)    Line[i] = In[ Start + i*Stride ];
+
+#     pragma unroll
+      for (int o=0; o<GB_CRS_NXT; o++)
       {
-         const int m = ( n < 0 ) ? -n : n;
+         real Sum = (real)0.0;
 
-         if      ( b >= 4 )
-            Coeff = ( m == 0 ) ? -205.0/72.0 : ( m == 1 ) ? 8.0/5.0 : ( m == 2 ) ? -1.0/5.0  : ( m == 3 ) ? 8.0/315.0 : ( m == 4 ) ? -1.0/560.0 : 0.0;
-         else if ( b == 3 )
-            Coeff = ( m == 0 ) ?  -49.0/18.0 : ( m == 1 ) ? 3.0/2.0 : ( m == 2 ) ? -3.0/20.0 : ( m == 3 ) ? 1.0/90.0 : 0.0;
-         else
-            Coeff = ( m == 0 ) ?   -5.0/2.0  : ( m == 1 ) ? 4.0/3.0 : ( m == 2 ) ? -1.0/12.0 : 0.0;
-      }
+#        pragma unroll
+         for (int i=0; i<GB_CRS_NXT; i++)
+            if ( GB_D2[o][i] != (real)0.0 )  Sum += GB_D2[o][i]*Line[i];
 
-      else if ( b == 1 )
-         Coeff = ( n == -1 ) ? 5.0/6.0 : ( n == 0 ) ? -5.0/4.0 : ( n == 1 ) ? -1.0/3.0 : ( n == 2 ) ? 7.0/6.0 : ( n == 3 ) ? -1.0/2.0 :
-                 ( n ==  4 ) ? 1.0/12.0 : 0.0;
-
-      else
-         Coeff = ( n ==  0 ) ? 15.0/4.0 : ( n == 1 ) ? -77.0/6.0 : ( n == 2 ) ? 107.0/6.0 : ( n == 3 ) ? -13.0 : ( n == 4 ) ? 61.0/12.0 :
-                 ( n ==  5 ) ? -5.0/6.0 : 0.0;
-
-      if ( Coeff != 0.0 )
-      {
-         int q[3] = { ijk[0], ijk[1], ijk[2] };
-         q[d] += ( b >= 2 ) ? n : n*s;
-
-         int Slot, Cell;
-         GB_CoarseIdx( q[0], q[1], q[2], Oct, Nbr, Slot, Cell );
-
-         Sum += Coeff*g_CrsPsi[Slot][t][v][Cell];
+         Out[ Start + o*Stride ] += Coeff*Sum;
       }
    }
 
-   return Sum;
+   __syncthreads();
 
-} // FUNCTION : GB_SecondDerivative
+} // FUNCTION : GB_AddLaplacian
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  GB_Interpolate
+// Description :  Interpolate 12 coarse cells to the central 8 fine cells along one direction
+//
+// Note        :  1. Two fields in Array[]; one thread per line
+//                2. The results are stored in the first 8 cells of each line
+//
+// Parameter   :  Dir : 0/1/2 --> x/y/z; must be called in this order
+//-------------------------------------------------------------------------------------------------------
+template <int Dir>
+__device__ static __forceinline__
+void GB_Interpolate( real Array[][ CUBE(GB_CRS_NXT) ], const GB_Matrix_t &Matrix )
+{
+
+   const int N1     = ( Dir == 0 ) ? GB_CRS_NXT : PS1;                                    // number of lines
+   const int N2     = ( Dir == 2 ) ? PS1        : GB_CRS_NXT;
+   const int Stride = ( Dir == 0 ) ? 1 : ( Dir == 1 ) ? GB_CRS_NXT : SQR(GB_CRS_NXT);
+   const int S1     = ( Dir == 0 ) ? GB_CRS_NXT : 1;                                      // strides between lines
+   const int S2     = ( Dir == 2 ) ? GB_CRS_NXT : SQR(GB_CRS_NXT);
+
+   for (int t=threadIdx.x; t<2*N1*N2; t+=blockDim.x)
+   {
+      real *Line = Array[ t/(N1*N2) ] + ( t%N1 )*S1 + ( t%(N1*N2)/N1 )*S2;
+      real  In[GB_CRS_NXT];
+
+#     pragma unroll
+      for (int i=0; i<GB_CRS_NXT; i++)    In[i] = Line[i*Stride];
+
+#     pragma unroll
+      for (int o=0; o<PS1; o++)
+      {
+         real Sum = (real)0.0;
+
+#        pragma unroll
+         for (int i=0; i<GB_CRS_NXT; i++)    Sum += Matrix.M[o][i]*In[i];
+
+         Line[o*Stride] = Sum;
+      }
+   }
+
+   __syncthreads();
+
+} // FUNCTION : GB_Interpolate
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  GB_Quad
+// Description :  Quadratic interpolation of fine cell i along one direction
+//
+// Parameter   :  In     : Coarse data, where the fine cells 0/1 lie in the coarse cell 1
+//                Stride : Index stride of In[]
+//                Wgt    : Weights of the left fine cell; reversed for the right one
+//-------------------------------------------------------------------------------------------------------
+__device__ static __forceinline__
+real GB_Quad( const real In[], const int Stride, const int i, const real Wgt[3] )
+{
+
+   const real *C    = In + (i/2)*Stride;
+   const bool Right = i & 1;
+
+   return ( (Right) ? Wgt[2] : Wgt[0] )*C[0] + Wgt[1]*C[Stride] + ( (Right) ? Wgt[0] : Wgt[2] )*C[2*Stride];
+
+} // FUNCTION : GB_Quad
 
 
 
@@ -136,118 +214,125 @@ real GB_CoarsePot( const real g_CrsPot[][2][ CUBE(PS1) ], const int i, const int
 // Description :  Wave function of the ghost blocks
 //
 // Note        :  1. Hermite interpolation in time (see ELBDM_HermiteInTime()) and three matrix multiplications in space
-//                2. One block per ghost block; 144 threads
+//                2. One block per ghost block; 144 threads (one thread per line of the coarse region)
+//                3. Contribution of the old/new time: rotate( Phase, H*Psi + D*i*Laplacian(Psi) )
+//                   --> rotate the old contribution by the phase difference, add the new one, and rotate the sum
+//                       so that all steps are done in place
 //
 // Parameter   :  g_Blk    : Array to store the wave function (NULL --> do not store)
 //                g_Dens   : Array to store the density       (NULL --> do not store)
 //                g_CrsPsi, g_CrsPot, g_Nbr, g_CF : See the top of this file
-//                g_Matrix : Interpolation matrix [8][12]
+//                Matrix   : Interpolation matrix
+//                Hermite  : Coefficients of the interpolation in time (see CUAPI_GhostBlock_Interpolate())
 //                Block0   : Block index of the first ghost block
 //                IntTime  : 0/1 --> use the data at the old/new time directly; 2 --> interpolation in time
-//                Weight   : Target time normalized to 0/1 at the old/new times
-//                EtaDt    : ELBDM_ETA*dt, with dt the evolution time-step between the old and new times
-//                Kin      : 0.5*EtaDt/(ELBDM_ETA*dh)^2
-//                KDK      : Whether the KDK scheme is adopted
 //-------------------------------------------------------------------------------------------------------
 __global__
 void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1) ], real g_Dens[][ CUBE(PS1) ],
                                             const real g_CrsPsi[][2][2][ CUBE(PS1) ], const real g_CrsPot[][2][ CUBE(PS1) ],
-                                            const int g_Nbr[][27], const int g_CF[][2], const real g_Matrix[],
-                                            const int Block0, const int IntTime, const double Weight, const double EtaDt,
-                                            const double Kin, const bool KDK )
+                                            const int g_Nbr[][27], const int g_CF[][2], const GB_Matrix_t Matrix,
+                                            const GB_Hermite_t Hermite, const int Block0, const int IntTime )
 {
 
    __shared__ real s_Psi[2][ CUBE(GB_CRS_NXT) ];
+   __shared__ real s_Crs   [ CUBE(GB_CRS_NXT) ];
 
    const int  P   = blockIdx.x;
    const int  Oct = g_CF[P][1];
    const int *Nbr = g_Nbr[ g_CF[P][0] ];
 
-   const double h   = Weight;
-   const double H_O = 1.0 - h*h*( 3.0 - 2.0*h );
-   const double H_N =       h*h*( 3.0 - 2.0*h );
-   const double D_O = h*(1.0-h)*(1.0-h);
-   const double D_N = -h*h*( 1.0 - h );
+#  define COARSE_LOOP( n )                                                                                               \
+   for (int n=threadIdx.x, Slot, Cell;                                                                                   \
+        n<CUBE(GB_CRS_NXT)  &&                                                                                           \
+        ( GB_CoarseIdx( n%GB_CRS_NXT, n/GB_CRS_NXT%GB_CRS_NXT, n/SQR(GB_CRS_NXT), Oct, Nbr, Slot, Cell ), true );        \
+        n+=blockDim.x)
 
 
 // 1. coarse wave function at the target time
-   for (int n=threadIdx.x; n<CUBE(GB_CRS_NXT); n+=blockDim.x)
+   if ( IntTime != 2 )
    {
-      const int ijk[3] = { n%GB_CRS_NXT, n/GB_CRS_NXT%GB_CRS_NXT, n/SQR(GB_CRS_NXT) };
-      int Slot, Cell;
-      GB_CoarseIdx( ijk[0], ijk[1], ijk[2], Oct, Nbr, Slot, Cell );
-
-      if ( IntTime != 2 )
+      COARSE_LOOP( n )
       {
          s_Psi[0][n] = g_CrsPsi[Slot][IntTime][0][Cell];
          s_Psi[1][n] = g_CrsPsi[Slot][IntTime][1][Cell];
-         continue;
       }
-
-      double Lap[2][2];
-      for (int t=0; t<2; t++)
-      for (int v=0; v<2; v++)
-      {
-         Lap[t][v] = 0.0;
-         for (int d=0; d<3; d++)    Lap[t][v] += GB_SecondDerivative( g_CrsPsi, t, v, ijk, d, Oct, Nbr );
-      }
-
-      const double RO     = g_CrsPsi[Slot][0][0][Cell];
-      const double IO     = g_CrsPsi[Slot][0][1][Cell];
-      const double RN     = g_CrsPsi[Slot][1][0][Cell];
-      const double IN     = g_CrsPsi[Slot][1][1][Cell];
-      const double PhiO   = EtaDt*g_CrsPot[Slot][0][Cell];
-      const double PhiN   = EtaDt*g_CrsPot[Slot][1][Cell];
-      const double ReO    = H_O*RO - D_O*Kin*Lap[0][1];
-      const double ImO    = H_O*IO + D_O*Kin*Lap[0][0];
-      const double ReN    = H_N*RN - D_N*Kin*Lap[1][1];
-      const double ImN    = H_N*IN + D_N*Kin*Lap[1][0];
-      const double Target = ( KDK ) ? PhiO*( h - 0.5*h*h ) + 0.5*PhiN*h*h : h*( (1.0-h)*PhiO + h*PhiN );
-      const double RotO   = Target;
-      const double RotN   = Target - ( ( KDK ) ? 0.5*( PhiO + PhiN ) : PhiN );
-      double cO, sO, cN, sN;
-      sincos( RotO, &sO, &cO );
-      sincos( RotN, &sN, &cN );
-
-      const double Re     = ( cO*ReO + sO*ImO ) + ( cN*ReN + sN*ImN );
-      const double Im     = ( cO*ImO - sO*ReO ) + ( cN*ImN - sN*ReN );
-      const bool   Valid  = ( fabs(PhiO) < 10.0 )  &&  ( fabs(PhiN) < 10.0 )  &&  ( fabs(Re) < HUGE_NUMBER )  &&  ( fabs(Im) < HUGE_NUMBER );
-
-      s_Psi[0][n] = ( Valid ) ? (real)Re : (real)( (1.0-h)*RO + h*RN );
-      s_Psi[1][n] = ( Valid ) ? (real)Im : (real)( (1.0-h)*IO + h*IN );
    }
+
+   else
+   {
+      for (int n=threadIdx.x; n<CUBE(GB_CRS_NXT); n+=blockDim.x)
+      {
+         s_Psi[0][n] = (real)0.0;
+         s_Psi[1][n] = (real)0.0;
+      }
+
+      for (int t=0; t<2; t++)
+      {
+//       avoid indexing the parameters by a variable, which would copy them to the slow local memory
+         const real H    = ( t == 0 ) ? Hermite.H  [0]    : Hermite.H  [1];
+         const real D    = ( t == 0 ) ? Hermite.D  [0]    : Hermite.D  [1];
+         const real RotO = ( t == 0 ) ? Hermite.Rot[0][0] : Hermite.Rot[1][0];
+         const real RotN = ( t == 0 ) ? Hermite.Rot[0][1] : Hermite.Rot[1][1];
+
+//       real/imaginary parts
+         for (int v=0; v<2; v++)
+         {
+            const real Dv = ( v == 0 ) ? D : -D;
+
+            COARSE_LOOP( n )
+            {
+               const real Psi = g_CrsPsi[Slot][t][v][Cell];
+
+               s_Crs   [n]  = Psi;
+               s_Psi[v][n] += H*Psi;
+            }
+
+            __syncthreads();
+
+            GB_AddLaplacian<0>( s_Psi[1-v], s_Crs, Dv );
+            GB_AddLaplacian<1>( s_Psi[1-v], s_Crs, Dv );
+            GB_AddLaplacian<2>( s_Psi[1-v], s_Crs, Dv );
+         }
+
+//       phase rotation
+         COARSE_LOOP( n )
+         {
+            const real PotO  = g_CrsPot[Slot][0][Cell];
+            const real PotN  = g_CrsPot[Slot][1][Cell];
+            const real Phase = RotO*PotO + RotN*PotN;
+            const real Cos_P = COS( Phase );
+            const real Sin_P = SIN( Phase );
+            const real Re    = Cos_P*s_Psi[0][n] + Sin_P*s_Psi[1][n];
+            const real Im    = Cos_P*s_Psi[1][n] - Sin_P*s_Psi[0][n];
+
+            s_Psi[0][n] = Re;
+            s_Psi[1][n] = Im;
+
+//          linear interpolation in cells with invalid results
+            if ( t == 1 )
+            {
+               const bool Valid = ( FABS(Hermite.EtaDt*PotO) < (real)10.0 )  &&  ( FABS(Hermite.EtaDt*PotN) < (real)10.0 )  &&
+                                  ( FABS(Re) < (real)HUGE_NUMBER )  &&  ( FABS(Im) < (real)HUGE_NUMBER );
+
+               if ( !Valid )
+               for (int v=0; v<2; v++)
+                  s_Psi[v][n] = ( (real)1.0 - Hermite.Weight )*g_CrsPsi[Slot][0][v][Cell] + Hermite.Weight*g_CrsPsi[Slot][1][v][Cell];
+            }
+         }
+
+         __syncthreads();
+      } // for (int t=0; t<2; t++)
+   } // if ( IntTime != 2 ) ... else ...
 
    __syncthreads();
 
+#  undef COARSE_LOOP
+
 
 // 2. interpolation in space along x, y, and z
-//    --> store 8 output cells in the first 8 cells of each line
-   for (int d=0; d<3; d++)
-   {
-      const int N1     = ( d == 0 ) ? GB_CRS_NXT : PS1;                                    // number of lines
-      const int N2     = ( d == 2 ) ? PS1        : GB_CRS_NXT;
-      const int Stride = ( d == 0 ) ? 1 : ( d == 1 ) ? GB_CRS_NXT : SQR(GB_CRS_NXT);
-      const int S1     = ( d == 0 ) ? GB_CRS_NXT : 1;                                      // strides between lines
-      const int S2     = ( d == 2 ) ? GB_CRS_NXT : SQR(GB_CRS_NXT);
-
-      for (int t=threadIdx.x; t<2*N1*N2; t+=blockDim.x)
-      {
-         real     *Line = s_Psi[ t/(N1*N2) ] + ( t%N1 )*S1 + ( t%(N1*N2)/N1 )*S2;
-         real      In[GB_CRS_NXT];
-
-         for (int i=0; i<GB_CRS_NXT; i++)    In[i] = Line[i*Stride];
-
-         for (int o=0; o<PS1; o++)
-         {
-            real Sum = (real)0.0;
-            for (int i=0; i<GB_CRS_NXT; i++)    Sum += g_Matrix[ o*GB_CRS_NXT + i ]*In[i];
-
-            Line[o*Stride] = Sum;
-         }
-      }
-
-      __syncthreads();
-   }
+   GB_Interpolate<0>( s_Psi, Matrix );
+   GB_Interpolate<1>( s_Psi, Matrix );
+   GB_Interpolate<2>( s_Psi, Matrix );
 
 
 // 3. store the results
@@ -294,19 +379,27 @@ void CUFLU_ELBDM_GhostBlock_InterpolatePot( real g_Blk[][3][ CUBE(PS1) ], const 
    const real Wgt[3] = { ( Quad ) ? (real)( +5.0/32.0) : (real)+0.125, ( Quad ) ? (real)(+30.0/32.0) : (real)1.0,
                          ( Quad ) ? (real)( -3.0/32.0) : (real)-0.125 };
 
+   const int NC = PS1/2 + 2;     // number of coarse cells along each direction
+   const int C0 = GB_CRS_GHOST - 1;
+
+   __shared__ real s_X0[NC*NC*NC], s_X1[NC*NC*PS1], s_X2[NC*PS1*PS1];
+
+// coarse potential at the target time
+   for (int n=threadIdx.x; n<NC*NC*NC; n+=blockDim.x)
+      s_X0[n] = GB_CoarsePot( g_CrsPot, C0+n%NC, C0+n/NC%NC, C0+n/(NC*NC), Oct, Nbr, WO, WN );
+   __syncthreads();
+
+// interpolation along x, y, and z
+   for (int n=threadIdx.x; n<NC*NC*PS1; n+=blockDim.x)
+      s_X1[n] = GB_Quad( s_X0 + n/PS1*NC, 1, n%PS1, Wgt );
+   __syncthreads();
+
+   for (int n=threadIdx.x; n<NC*PS1*PS1; n+=blockDim.x)
+      s_X2[n] = GB_Quad( s_X1 + n/SQR(PS1)*NC*PS1 + n%PS1, PS1, n/PS1%PS1, Wgt );
+   __syncthreads();
+
    for (int n=threadIdx.x; n<CUBE(PS1); n+=blockDim.x)
-   {
-      const int i = n%PS1, j = n/PS1%PS1, k = n/SQR(PS1);
-      real Sum = (real)0.0;
-
-      for (int c=0; c<3; c++)
-      for (int b=0; b<3; b++)
-      for (int a=0; a<3; a++)
-         Sum += Wgt[ (k&1) ? 2-c : c ]*Wgt[ (j&1) ? 2-b : b ]*Wgt[ (i&1) ? 2-a : a ]
-                *GB_CoarsePot( g_CrsPot, GB_CRS_GHOST+i/2+a-1, GB_CRS_GHOST+j/2+b-1, GB_CRS_GHOST+k/2+c-1, Oct, Nbr, WO, WN );
-
-      g_Blk[Block0+P][2][n] = Sum;
-   }
+      g_Blk[Block0+P][2][n] = GB_Quad( s_X2 + n%SQR(PS1), SQR(PS1), n/SQR(PS1), Wgt );
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_InterpolatePot
 
@@ -385,108 +478,161 @@ void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_G
                                     const real RhoSubtract, const real Const )
 {
 
-   __shared__ real s_Bnd[ CUBE(GB_POT_NXT) ];
-
-   const int  B     = GB_POT_NXT;
    const int  P     = blockIdx.x;
    const int  Group = g_Group[P/8];
    const int  Pos   = g_LocalPos[P%8];                   // also the octant of the father patch
    const int *Table = g_Table[Group];
    const int *Nbr   = g_Nbr  [Group];
-   const int  i0    = (  Pos      & 1 )*PS1 + PS1;       // first cell of the target patch in the patch group including ghost zones
-   const int  j0    = ( (Pos>>1)  & 1 )*PS1 + PS1;
-   const int  k0    = ( (Pos>>2)  & 1 )*PS1 + PS1;
-   const int  Shift = POT_GHOST_SIZE % 2;
-   const real Wgt[3] = { (real)( +5.0/32.0), (real)(+30.0/32.0), (real)( -3.0/32.0) };
+   const int  Cr0[3] = { (  Pos      & 1 )*PS1 + PS1 - RHO_GHOST_SIZE,     // first cell of the source term in the patch group
+                         ( (Pos>>1)  & 1 )*PS1 + PS1 - RHO_GHOST_SIZE,     // including ghost zones
+                         ( (Pos>>2)  & 1 )*PS1 + PS1 - RHO_GHOST_SIZE };
 
 
-// 1. boundary potential in the outermost layer
-   for (int n=threadIdx.x; n<CUBE(GB_POT_NXT); n+=blockDim.x)
+// 1. density filter
+//    --> work on one xy plane at a time and only store the five planes covered by the stencil in shared memory
+//        F1/F2/E --> sum of the 6 nearest cells/6 second nearest cells along the axes/12 cells along the edges
    {
-      const int i = n%B, j = n/B%B, k = n/SQR(B);
+   const int ND = RHO_NXT + 4;
+   __shared__ real s_Rho[5][ SQR(ND) ];
 
-      if ( i > 0  &&  i < B-1  &&  j > 0  &&  j < B-1  &&  k > 0  &&  k < B-1 )
+   for (int k=-4; k<RHO_NXT; k++)
+   {
+//    load the plane k+2
+      for (int n=threadIdx.x; n<SQR(ND); n+=blockDim.x)
       {
-         s_Bnd[n] = (real)0.0;
-         continue;
+         const int gi = Cr0[0] + n%ND - 2;
+         const int gj = Cr0[1] + n/ND - 2;
+         const int gk = Cr0[2] + k    + 2;
+
+         s_Rho[ (k+4)%5 ][n] = g_Dens[ Table[ ( (gk/PS1)*4 + gj/PS1 )*4 + gi/PS1 ] ][ ( (gk%PS1)*PS1 + gj%PS1 )*PS1 + gi%PS1 ];
       }
 
-      const int  gi  = i0 + i - (RHO_GHOST_SIZE+1);
-      const int  gj  = j0 + j - (RHO_GHOST_SIZE+1);
-      const int  gk  = k0 + k - (RHO_GHOST_SIZE+1);
-      const int  Blk = Table[ ( (gk/PS1)*4 + gj/PS1 )*4 + gi/PS1 ];
-      const bool Sib = ( Blk < NPatch );
+      __syncthreads();
 
-//    with sibling patches   : potential of the sibling patch in the previous step + change of the parent level since then
-//    without sibling patches: parent level
-      const real WO  = ( Sib ) ? WO0 - WO1 : WO0;
-      const real WN  = ( Sib ) ? WN0 - WN1 : WN0;
-      const bool ri  = ( i + Shift ) & 1,  rj = ( j + Shift ) & 1,  rk = ( k + Shift ) & 1;
-      real Sum = (real)0.0;
+      if ( k < 0 )   continue;
 
-      for (int c=0; c<3; c++)
-      for (int b=0; b<3; b++)
-      for (int a=0; a<3; a++)
-         Sum += Wgt[ (rk) ? 2-c : c ]*Wgt[ (rj) ? 2-b : b ]*Wgt[ (ri) ? 2-a : a ]
-                *GB_CoarsePot( g_CrsPot, ( i + Shift )/2 + a, ( j + Shift )/2 + b, ( k + Shift )/2 + c, Pos, Nbr, WO, WN );
+      for (int n=threadIdx.x; n<SQR(RHO_NXT); n+=blockDim.x)
+      {
+         const int   t  = ( n/RHO_NXT + 2 )*ND + n%RHO_NXT + 2;
+         const real *M2 = s_Rho[ (k  )%5 ] + t;
+         const real *M1 = s_Rho[ (k+1)%5 ] + t;
+         const real *Z0 = s_Rho[ (k+2)%5 ] + t;
+         const real *P1 = s_Rho[ (k+3)%5 ] + t;
+         const real *P2 = s_Rho[ (k+4)%5 ] + t;
 
-      if ( Sib )  Sum += g_Blk[Blk][2][ ( (gk%PS1)*PS1 + gj%PS1 )*PS1 + gi%PS1 ];
+         const real C  = Z0[0];
+         const real F1 = Z0[-1] + Z0[1] + Z0[  -ND] + Z0[  ND] + M1[0] + P1[0];
+         const real F2 = Z0[-2] + Z0[2] + Z0[-2*ND] + Z0[2*ND] + M2[0] + P2[0];
+         const real E  = Z0[-ND-1] + Z0[-ND+1] + Z0[ND-1] + Z0[ND+1]
+                       + M1[-1] + M1[1] + M1[-ND] + M1[ND] + P1[-1] + P1[1] + P1[-ND] + P1[ND];
 
-      s_Bnd[n] = Sum;
+         const real Lap   = (real)( 4.0/3.0 )*F1 - (real)( 1.0/12.0 )*F2 - (real)7.5*C;
+         const real Quad  = F2 - (real)4.0*F1 + (real)18.0*C;
+         const real Mixed = E  - (real)4.0*F1 + (real)12.0*C;
+
+         g_Rho[P][ k*SQR(RHO_NXT) + n ] = C - RhoSubtract + (real)( 1.0/12.0 )*Lap + (real)( 1.0/360.0 )*Quad
+                                        + (real)( 2.0/360.0 + 1.0/180.0 )*Mixed;
+      }
+
+      __syncthreads();
+   } // for (int k=-4; k<RHO_NXT; k++)
    }
 
-   __syncthreads();
 
-
-// 2. source term
-   for (int n=threadIdx.x; n<CUBE(RHO_NXT); n+=blockDim.x)
+// 2. boundary potential
+//    --> work on one face at a time: interpolate the coarse potential along the normal direction and then within the face
+//    with sibling patches   : potential of the sibling patch in the previous step + change of the parent level since then
+//    without sibling patches: parent level
+//    --> s_F0/s_F1[0/1]: coarse potential without/with sibling patches
    {
-      const int i = n%RHO_NXT, j = n/RHO_NXT%RHO_NXT, k = n/SQR(RHO_NXT);
+   const int  B      = GB_POT_NXT;
+   const int  NC     = GB_CRS_NXT;
+   const int  Shift  = POT_GHOST_SIZE % 2;
+   const real Wgt[3] = { (real)( +5.0/32.0), (real)(+30.0/32.0), (real)( -3.0/32.0) };
 
-//    2-1. density filter: F1/F2/E --> sum of the 6 nearest cells/6 second nearest cells along the axes/12 cells along the edges
-      real C=(real)0.0, F1=(real)0.0, F2=(real)0.0, E=(real)0.0;
+   __shared__ real s_F0[2][ SQR(NC) ], s_F1[2][ NC*B ], s_F2[ SQR(B) ];
 
-      for (int dk=-2; dk<=2; dk++)
-      for (int dj=-2; dj<=2; dj++)
-      for (int di=-2; di<=2; di++)
+// unrolled so that the directions are known at compile time
+#  pragma unroll
+   for (int d0=0; d0<3; d0++)                                     // normal direction
+   for (int Side=0; Side<2; Side++)
+   {
+      const int d1 = ( d0 == 0 ) ? 1 : 0;                         // directions within the face
+      const int d2 = ( d0 == 2 ) ? 1 : 2;
+      const int f0 = ( Side ) ? B-1 : 0;                          // index of the face
+      const int c0 = ( f0 + Shift )/2;
+      const bool r = ( f0 + Shift ) & 1;
+
+      for (int n=threadIdx.x; n<2*SQR(NC); n+=blockDim.x)
       {
-         const int r2 = di*di + dj*dj + dk*dk;
+         const int  v  = n/SQR(NC);
+         const real WO = ( v == 0 ) ? WO0 : WO0 - WO1;
+         const real WN = ( v == 0 ) ? WN0 : WN0 - WN1;
+         int  ijk[3];
+         real Sum = (real)0.0;
 
-         if ( r2 > 2  &&  !( r2 == 4  &&  ( di == 0 || dj == 0 )  &&  ( dj == 0 || dk == 0 )  &&  ( di == 0 || dk == 0 ) ) )
+         ijk[d1] = n%NC;
+         ijk[d2] = n/NC%NC;
+
+#        pragma unroll
+         for (int a=0; a<3; a++)
+         {
+            ijk[d0] = c0 + a;
+            Sum += ( (r) ? Wgt[2-a] : Wgt[a] )*GB_CoarsePot( g_CrsPot, ijk[0], ijk[1], ijk[2], Pos, Nbr, WO, WN );
+         }
+
+         s_F0[v][ n%SQR(NC) ] = Sum;
+      }
+      __syncthreads();
+
+      for (int n=threadIdx.x; n<2*NC*B; n+=blockDim.x)
+      {
+         const int m = n%(NC*B);
+         s_F1[ n/(NC*B) ][m] = GB_Quad( s_F0[ n/(NC*B) ] + m/B*NC, 1, m%B + Shift, Wgt );
+      }
+      __syncthreads();
+
+      for (int n=threadIdx.x; n<SQR(B); n+=blockDim.x)
+      {
+         const int b1 = n%B;
+         const int b2 = n/B;
+
+//       edges and corners belong to several faces and must be counted only once: x faces first, then y, and then z
+         if (  ( d0 >= 1  &&  ( b1 == 0 || b1 == B-1 ) )  ||  ( d0 == 2  &&  ( b2 == 0 || b2 == B-1 ) )  )
+         {
+            s_F2[n] = (real)0.0;
             continue;
+         }
 
-         const int  gi  = i0 + i + di - RHO_GHOST_SIZE;
-         const int  gj  = j0 + j + dj - RHO_GHOST_SIZE;
-         const int  gk  = k0 + k + dk - RHO_GHOST_SIZE;
-         const real Rho = g_Dens[ Table[ ( (gk/PS1)*4 + gj/PS1 )*4 + gi/PS1 ] ][ ( (gk%PS1)*PS1 + gj%PS1 )*PS1 + gi%PS1 ];
+         int g[3];
+         g[d0] = Cr0[d0] + f0 - 1;
+         g[d1] = Cr0[d1] + b1 - 1;
+         g[d2] = Cr0[d2] + b2 - 1;
 
-         if      ( r2 == 0 )  C   = Rho;
-         else if ( r2 == 1 )  F1 += Rho;
-         else if ( r2 == 2 )  E  += Rho;
-         else                 F2 += Rho;
+         const int  Blk = Table[ ( (g[2]/PS1)*4 + g[1]/PS1 )*4 + g[0]/PS1 ];
+         const bool Sib = ( Blk < NPatch );
+         real Pot = GB_Quad( s_F1[ (Sib)?1:0 ] + b1, B, b2 + Shift, Wgt );
+
+         if ( Sib )  Pot += g_Blk[Blk][2][ ( (g[2]%PS1)*PS1 + g[1]%PS1 )*PS1 + g[0]%PS1 ];
+
+         s_F2[n] = Pot;
       }
+      __syncthreads();
 
-      const real Lap   = (real)( 4.0/3.0 )*F1 - (real)( 1.0/12.0 )*F2 - (real)7.5*C;
-      const real Quad  = F2 - (real)4.0*F1 + (real)18.0*C;
-      const real Mixed = E  - (real)4.0*F1 + (real)12.0*C;
-
-      real RHS = C - RhoSubtract + (real)( 1.0/12.0 )*Lap + (real)( 1.0/360.0 )*Quad + (real)( 2.0/360.0 + 1.0/180.0 )*Mixed;
-
-//    2-2. boundary potential
-      if ( i == 0  ||  i == RHO_NXT-1  ||  j == 0  ||  j == RHO_NXT-1  ||  k == 0  ||  k == RHO_NXT-1 )
+//    add the contribution to the adjacent cells
+      for (int n=threadIdx.x; n<SQR(RHO_NXT); n+=blockDim.x)
       {
-         const real *U = s_Bnd + ( (k+1)*B + j+1 )*B + i+1;
-         real S[4] = { (real)0.0, (real)0.0, (real)0.0, (real)0.0 };
+         const real *U   = s_F2 + ( n/RHO_NXT + 1 )*B + n%RHO_NXT + 1;
+         const real  Sum = (real)14.0*U[0] + (real)3.0*( U[-1] + U[1] + U[-B] + U[B] ) + ( U[-B-1] + U[-B+1] + U[B-1] + U[B+1] );
+         int t[3];
+         t[d0] = ( Side ) ? RHO_NXT-1 : 0;
+         t[d1] = n%RHO_NXT;
+         t[d2] = n/RHO_NXT;
 
-         for (int dk=-1; dk<=1; dk++)
-         for (int dj=-1; dj<=1; dj++)
-         for (int di=-1; di<=1; di++)
-            S[ di*di + dj*dj + dk*dk ] += U[ ( dk*B + dj )*B + di ];
-
-         RHS -= ( (real)14.0*S[1] + (real)3.0*S[2] + S[3] )*(real)( 1.0/30.0 )/Const;
+         g_Rho[P][ ( t[2]*RHO_NXT + t[1] )*RHO_NXT + t[0] ] -= Sum*(real)( 1.0/30.0 )/Const;
       }
-
-      g_Rho[P][n] = RHS;
+      __syncthreads();
+   } // d0, Side
    }
 
 } // FUNCTION : CUPOT_ELBDM_GhostBlock_Source

@@ -52,6 +52,8 @@ const real PMS_Lambda[PMS_N] = {
 //
 // Note        :  1. Direct multiplication by the 16x16 matrix sqrt(2/17)*sin( pi*(m+1)*(n+1)/17 )
 //                2. Even/odd symmetry with respect to the center of the line reduces the operations by a factor of two
+//                3. GPU: all loops must be unrolled so that the matrix elements become constants of the instructions
+//                   --> neither table lookup nor index calculation at run time
 //
 // Parameter   :  Array  : 16^3 array to be updated
 //                Start  : Index of the first element of the target line
@@ -63,6 +65,9 @@ static void Matrix_SineTransform( real Array[], const int Start, const int Strid
 
    real Even[PMS_N/2], Odd[PMS_N/2];
 
+#  ifdef __CUDACC__
+#  pragma unroll
+#  endif
    for (int n=0; n<PMS_N/2; n++)
    {
       const real L = Array[ Start + n*Stride ];
@@ -72,12 +77,17 @@ static void Matrix_SineTransform( real Array[], const int Start, const int Strid
       Odd [n] = L - R;
    }
 
+#  ifdef __CUDACC__
+#  pragma unroll
+#  endif
    for (int m=0; m<PMS_N; m++)
    {
       const real *In = ( m & 1 ) ? Odd : Even;
       real Sum = (real)0.0;
 
-#     ifndef __CUDACC__
+#     ifdef __CUDACC__
+#     pragma unroll
+#     else
 #     pragma omp simd reduction( +:Sum )
 #     endif
       for (int n=0; n<PMS_N/2; n++)    Sum += PMS_Sin[ ( (m+1)*(n+1) ) % 34 ]*In[n];

@@ -682,4 +682,22 @@ typedef void (*IntSchemeFunc_t)( real CData[], const int CSize[3], const int CSt
 
 
 
+// parameters of the GPU kernels for OPT__GHOST_BLOCK = 2, which are passed by value (see CUFLU_ELBDM_GhostBlock.cu)
+#if ( defined GPU  &&  MODEL == ELBDM )
+struct GB_Matrix_t
+{
+   real M[ PATCH_SIZE ][ PATCH_SIZE/2 + 8 ];    // interpolation matrix in space
+};
+
+struct GB_Hermite_t
+{
+   real H  [2];                                 // weights of the wave function at the old/new times
+   real D  [2];                                 // weights of its Laplacian
+   real Rot[2][2];                              // phase rotation = Rot[step][0]*(old potential) + Rot[step][1]*(new potential)
+   real EtaDt, Weight;
+};
+#endif
+
+
+
 #endif  // #ifndef __TYPEDEF_H__

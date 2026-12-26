@@ -1037,7 +1037,6 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
    CUAPI_GhostBlock_Send( GB_CRSPOT,   0, 2*NSlot*BlockSize );
    CUAPI_GhostBlock_Send( GB_NBR,      0, (size_t)NCenter*27*sizeof(int) );
    CUAPI_GhostBlock_Send( GB_CF,       0, (size_t)GB.NCF*2*sizeof(int) );
-   CUAPI_GhostBlock_Send( GB_MATRIX,   0, PS1*GB_CRS_NXT*sizeof(real) );
    CUAPI_GhostBlock_Send( GB_LOCALPOS, 0, 8*sizeof(int) );
 
    CUAPI_GhostBlock_Interpolate( GB.NCF, GB.NPatch, IntTime, WN, GB_Dev.EtaDt, GB_Dev.Kin, OPT__ELBDM_KDK, WO, WN,

@@ -899,7 +899,6 @@
 #endif
 
 
-// patch size (number of cells of a single patch in the x/y/z directions)
 // host and device arrays of the ghost blocks on GPU (see CUAPI_GhostBlock.cu)
 #if ( defined GPU  &&  MODEL == ELBDM )
 #  define GB_BLK          0
@@ -915,6 +914,7 @@
 #endif
 
 
+// patch size (number of cells of a single patch in the x/y/z directions)
 #define PS1             ( 1*PATCH_SIZE )
 #define PS2             ( 2*PATCH_SIZE )
 #define PS2P1           ( PS2 + 1 )
