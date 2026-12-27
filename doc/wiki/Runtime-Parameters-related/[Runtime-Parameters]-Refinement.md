@@ -415,17 +415,34 @@ Must compile with [[--model | [Installation]-Option-List#--model]]=ELBDM
 and enabled [OPT__FLAG_SPECTRAL](#OPT__FLAG_SPECTRAL).
 
 <a name="OPT__FLAG_WAVE_ERROR"></a>
-* #### `OPT__FLAG_WAVE_ERROR` &ensp; (0=off, 1=on) &ensp; [0]
+* #### `OPT__FLAG_WAVE_ERROR` &ensp; (0=off, 1=empirical error, 2=error of the wave solver) &ensp; [0]
     * **Description:**
 Refinement criterion: predicted error of the wave function on wave levels.
-A 15-point high-pass stencil applied along x, y, and z measures the energy in waves that this level cannot resolve
-(shorter than about three cells per wavelength), weighted by the error they cause within one regrid interval.
+A high-pass stencil applied along x, y, and z measures the energy in waves that this level cannot resolve,
+weighted by the error they cause within one regrid interval.
 A patch is flagged if this energy exceeds `Refine^2*(M + DensFloor*PATCH_SIZE^3)`, where `M` is the sum of the density over all
-cells of the patch. `Refine` is thus roughly the tolerated relative error of the wave function per regrid interval.
-Specify the thresholds on different levels in the input file `Input__Flag_WaveError` with four columns:
+cells of the patch. `Refine` is thus the tolerated relative error of the wave function per regrid interval.
+        * `2` (recommended): the weight at each wavelength is an upper bound of the error of the wave solver itself
+([OPT__GRAMFE_UNITARY](%5BRuntime-Parameters%5D-ELBDM#OPT__GRAMFE_UNITARY) with `DT__FLUID=0.35`, four steps), computed from its
+evolution matrices for plane waves (see `tool/table_maker/Flag_WaveError`). It does not depend on any simulation.
+Each threshold corresponds to a minimum resolution, which is the same on all levels:
+
+| threshold | 0.01 | 0.003 | 0.0015 | 0.001 |
+|---|---|---|---|---|
+| a single wave is flagged below (cells per wavelength along x, y, or z) | 2.9 | 3.1 | 3.6 | 3.7 |
+
+        * `1`: older weight fitted to the error of one halo with self-gravity. It also flags waves with up to
+six cells per wavelength when `Refine` is 0.003.
+
+        Specify the thresholds on different levels in the input file `Input__Flag_WaveError` with four columns:
 `Refine` (negative=off), `Keep` (threshold for patches that are already refined; negative=`Refine/4`),
-`DensFloor` (density below which the relative error is unimportant), and
+`DensFloor` (below this density, the error is measured relative to `DensFloor` instead of the local density), and
 `Buffer` (also flag siblings within this number of cells of the unresolved waves, 0 ~ `PATCH_SIZE`).
+Recommended for comoving simulations: `0.003  0.0015  50  4` on all levels. `DensFloor=50` is roughly the local density at the
+virial radius of a halo in units of the mean density. `Buffer=4` is the distance a barely resolved wave travels within
+[REGRID_COUNT](#REGRID_COUNT)=4 steps with `DT__FLUID=0.35`.
+In tests with three halos, `Refine` &#8805; 0.005 refined too late in a collapse, and 0.001 required 2 to 3 times more patches without
+a significant gain. `Keep=Refine/4` required up to twice as many patches as `Keep=Refine/2`.
 An example file can be found at `example/input/Input__Flag_WaveError`.
 The criterion does not use `FLAG_BUFFER_SIZE`.
 The predicted error on each level and the number of patches above several thresholds are recorded in the file `Record__FlagWaveError`.

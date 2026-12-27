@@ -241,7 +241,10 @@ static bool HasCoarseNeighbor( const int lv, const int PID0 )
 static void UnfoldDensity( const int lv, const double PrepTime, const int SaveSg_Pot )
 {
 
-   const real Fil[4]            = { (real)+0.61675855, (real)-0.15740276, (real)+0.05080908, (real)-0.01016487 };
+// filters to shift the wave function and the density by half a cell
+// --> exact for polynomials up to the third order; remaining coefficients minimize the maximum error above three cells per wavelength
+   const real FilP[4]           = { (real)+0.61400903, (real)-0.14911684, (real)+0.04134334, (real)-0.00623553 };
+   const real Fil [4]           = { (real)+0.61724716, (real)-0.15938792, (real)+0.05198555, (real)-0.00984479 };
    const bool IntPhase_No       = false;
    const bool DE_Consistency_No = false;
    const real MinDens_No        = -1.0;
@@ -314,8 +317,8 @@ static void UnfoldDensity( const int lv, const double PrepTime, const int SaveSg
 
 #                    pragma omp simd
                      for (int n=Idx0+Lo[0]; n<Idx0+Hi[0]; n++)
-                        Out[n] = Fil[0]*( InD[n    ] + InD[n+  s] ) + Fil[1]*( InD[n-  s] + InD[n+2*s] )
-                               + Fil[2]*( InD[n-2*s] + InD[n+3*s] ) + Fil[3]*( InD[n-3*s] + InD[n+4*s] );
+                        Out[n] = FilP[0]*( InD[n    ] + InD[n+  s] ) + FilP[1]*( InD[n-  s] + InD[n+2*s] )
+                               + FilP[2]*( InD[n-2*s] + InD[n+3*s] ) + FilP[3]*( InD[n-3*s] + InD[n+4*s] );
                   }
                } // for (int d=0; d<3; d++)
 

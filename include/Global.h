@@ -187,8 +187,8 @@ extern double           FlagTable_Jeans[NLEVEL-1];              // per-level thr
 extern bool             OPT__FLAG_SPECTRAL;
 extern int              OPT__FLAG_SPECTRAL_N;
 extern bool             OPT__FLAG_SPECTRAL_LOCAL;
-extern bool             OPT__FLAG_WAVE_ERROR;
-#define WAVE_ERROR_NGHOST  8     // number of ghost cells for OPT__FLAG_WAVE_ERROR (>= 7; multiple of 2)
+extern int              OPT__FLAG_WAVE_ERROR;
+#define WAVE_ERROR_NGHOST  8     // number of ghost cells for OPT__FLAG_WAVE_ERROR (>= 8; multiple of 2)
 extern double           FlagTable_WaveError[NLEVEL-1][4];
 extern double           FlagTable_Spectral[NLEVEL-1][2];
 

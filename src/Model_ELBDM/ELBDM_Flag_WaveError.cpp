@@ -8,9 +8,18 @@
 // --> fitted to the error of a halo with self-gravity, i.e., it includes the errors due to unresolved waves and the time-step
 //     and not only the (much smaller) error of the local spectral solver
 // --> transfer function: ~0.7, 0.15, 5e-3 at 2, 2.5, 3 cells per wavelength along x/y/z; < 7e-3 above 3
-static const int    NTap = 8;
-static const double Tap[NTap] = {  0.1004, -0.0946,  0.0775, -0.0549,
-                                   0.0349, -0.0186,  0.0066, -0.0010 };
+static const int    NTap1 = 8;
+static const double Tap1[NTap1] = {  0.1004, -0.0946,  0.0775, -0.0549,
+                                     0.0349, -0.0186,  0.0066, -0.0010 };
+
+// OPT__FLAG_WAVE_ERROR == 2: 17-point stencil whose transfer function is an upper bound of the error of the wave solver itself
+// --> error after four steps with OPT__GRAMFE_UNITARY and DT__FLUID = 0.35, computed for plane waves from the evolution matrices
+//     --> no simulation data is involved --> see tool/table_maker/Flag_WaveError
+// --> transfer function: 1.1, 1.1e-1, 5.5e-3, 1.8e-3 at 2, 2.6, 3, 3.5 cells per wavelength along x/y/z; < 3e-4 above 4
+static const int    NTap2 = 9;
+static const double Tap2[NTap2] = { +0.151036, -0.142546, +0.119715,
+                                    -0.089249, +0.058555, -0.033181,
+                                    +0.015549, -0.005526, +0.001166 };
 
 
 
@@ -39,6 +48,9 @@ void ELBDM_WaveError_Prepare( const real *Var, double Error[], double Mass[], do
    const int NG   = WAVE_ERROR_NGHOST;
    const int Size = PS2 + 2*NG;
    const int Stride[3] = { 1, Size, SQR(Size) };
+
+   const int     NTap = ( OPT__FLAG_WAVE_ERROR == 2 ) ? NTap2 : NTap1;
+   const double *Tap  = ( OPT__FLAG_WAVE_ERROR == 2 ) ? Tap2  : Tap1;
 
    for (int t=0; t<8; t++)    Error[t] = Mass[t] = 0.0;
 

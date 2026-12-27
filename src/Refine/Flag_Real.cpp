@@ -336,8 +336,9 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 #        if ( MODEL == ELBDM )
          if ( FlagWaveErr )
          {
+//          the stencil only requires the ghost zones along x, y, z
             Prepare_PatchData( lv, Time[lv], WaveErr_Var, NULL, WAVE_ERROR_NGHOST, NPG, &PID0, _REAL|_IMAG, _NONE,
-                               OPT__FLU_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No, OPT__BC_FLU, OPT__BC_POT,
+                               OPT__FLU_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_06, IntPhase_No, OPT__BC_FLU, OPT__BC_POT,
                                MinDens, MinPres, MinTemp, MinEntr, DE_Consistency_No );
 
             ELBDM_WaveError_Prepare( WaveErr_Var, WaveErr_Err, WaveErr_M, WaveErr_Cell );
