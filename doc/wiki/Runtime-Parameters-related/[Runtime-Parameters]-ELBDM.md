@@ -212,10 +212,11 @@ Replaces `OPT__RESTRICT_ORDER`, [OPT__RES_PHASE](#OPT__RES_PHASE), and [OPT__RES
 whenever the child patches are on a wave level.
         * `1`: The density is the average over eight child cells plus a fourth-order correction in flux form, which conserves mass exactly.
 The wave function is rescaled to this density.
-        * `2`: Only restrict the wave function and compute the density from it (recommended).
+        * `2`: Do not rescale the wave function to the restricted density (recommended).
 The density varies on half the wavelength of the wave function, so rescaling the wave function to a restricted density
 causes errors at coarse-fine boundaries when the coarse level resolves the wave function by only about four cells per wavelength.
-Refined parent cells do not contribute to the total mass.
+The density of refined parent cells is the same as in `1` and thus differs slightly from the square of the wave function.
+It serves as the source of gravity on the parent level, which would otherwise miss the mass of structures that are only resolved on finer levels.
 [OPT__RESCALE_REFINE_MASS](#OPT__RESCALE_REFINE_MASS) must be enabled to conserve mass when removing patches.
 Parent patches on fluid levels are the same as `1`.
     * **Restriction:**

@@ -82,6 +82,8 @@ For [[--mhd | [Installation]-Option-List#--mhd]] only.
 * #### `OPT__POT_INT_SCHEME` &ensp; (only 4 & 5 in ["Supported interpolation schemes"](#INT_TABLE)) &ensp; [4]
     * **Description:**
 Interpolation scheme for preparing the ghost-zone potential for the Poisson solver.
+The potential is defined at cell centres, so the non-conservative scheme `5` is formally more accurate than `4`, which treats the data
+as cell averages.
     * **Restriction:**
 
 <a name="OPT__RHO_INT_SCHEME"></a>
