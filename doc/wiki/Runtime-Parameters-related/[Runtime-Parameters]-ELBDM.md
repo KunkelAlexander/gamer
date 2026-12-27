@@ -14,6 +14,7 @@ Parameters described on this page:
 [ELBDM_TAYLOR3_AUTO](#ELBDM_TAYLOR3_AUTO), &nbsp;
 [ELBDM_REMOVE_MOTION_CM](#ELBDM_REMOVE_MOTION_CM), &nbsp;
 [ELBDM_BASE_SPECTRAL](#ELBDM_BASE_SPECTRAL), &nbsp;
+[OPT__ELBDM_KICK_CORR](#OPT__ELBDM_KICK_CORR), &nbsp;
 [OPT__GRAMFE_UNITARY](#OPT__GRAMFE_UNITARY), &nbsp;
 [GRAMFE_UNITARY_TABLE](#GRAMFE_UNITARY_TABLE), &nbsp;
 [ELBDM_MATCH_PHASE](#ELBDM_MATCH_PHASE), &nbsp;
@@ -263,6 +264,22 @@ slightly (relative density error of the order of 0.1%). It requires one addition
 about doubles the time for preparing the input data of the Poisson solver.
     * **Restriction:**
 Only for [[POT_STENCIL_ORDER | [Runtime-Parameters]-Gravity#POT_STENCIL_ORDER]]=6.
+
+<a name="OPT__ELBDM_KICK_CORR"></a>
+* #### `OPT__ELBDM_KICK_CORR` &ensp; (0=off, 1=on) &ensp; [0]
+    * **Description:**
+Corrected kick for the KDK scheme. The leading timestep error of KDK consists of a small oscillating part and a part that
+accumulates. This option removes the latter by using &Phi; &minus; dt<sup>2</sup>/24 &middot; (|&nabla;&Phi;|<sup>2</sup> + &Phi;<sub>2</sub>)
+instead of &Phi; in both half-kicks, where &nabla;<sup>2</sup>&Phi;<sub>2</sub> = &minus;8&pi;G &nabla;&middot;(&rho;&nabla;&Phi;).
+It is still a pure phase rotation and therefore conserves mass. It does not allow for a larger timestep of the wave solver
+([[DT__FLUID | [Runtime-Parameters]-Timestep#DT__FLUID]]), whose limit is set by a resonance of the splitting scheme.
+It requires a second solution of the Poisson equation and one additional MPI exchange of the potential in each step,
+and memory for two more cell-centered fields.
+The potential in the output files includes the correction.
+Results with different numbers of MPI processes agree to about 1e-9 instead of machine precision.
+    * **Restriction:**
+Must work with `OPT__ELBDM_KDK=1`, self-gravity, periodic boundary conditions, and
+[[POT_STENCIL_ORDER | [Runtime-Parameters]-Gravity#POT_STENCIL_ORDER]]=6. Does not support `OPT__MINIMIZE_MPI_BARRIER`.
 
 <a name="OPT__GHOST_BLOCK"></a>
 * #### `OPT__GHOST_BLOCK` &ensp; (0=off, 1=on, 2=on and use GPU) &ensp; [0]

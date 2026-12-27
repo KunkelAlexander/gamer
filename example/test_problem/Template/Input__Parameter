@@ -304,6 +304,7 @@ ELBDM_RESCALE_MASS_STEPS     100          # number of steps between mass rescali
 ELBDM_BASE_SPECTRAL           0           # adopt the spectral method to evolve base-level wave function (must enable SUPPORT_FFTW) [0]
 OPT__GRAMFE_UNITARY           0           # mass-conserving evolution matrix for the local spectral solver (WAVE_GRAMFE with GRAMFE_MATMUL only) [0]
 GRAMFE_UNITARY_TABLE          none        # path of the table for OPT__GRAMFE_UNITARY [none]
+OPT__ELBDM_KICK_CORR          0           # corrected kick with a smaller time-step error (for OPT__ELBDM_KDK and POT_STENCIL_ORDER=6 only) [0]
 ELBDM_MATCH_PHASE             1           # match child phases with father phases during data restriction [1] ##ELBDM_HYBRID ONLY##
 ELBDM_FIRST_WAVE_LEVEL       -1           # level at which to switch to the wave solver (must >=1) [-1] ##ELBDM_HYBRID ONLY##
 
