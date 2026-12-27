@@ -853,7 +853,10 @@ PrecomputedInterpolationContext::PrecomputedInterpolationContext( size_t nInput,
 {
 
    char filename[2*MAX_STRING];
+   if (  strcmp( SPEC_INT_FITTED_TABLE_PATH, "none" ) == 0  )
    sprintf( filename, "%s/interpolation_tables/N=%ld.bin", SPEC_INT_TABLE_PATH, nInput );
+   else
+   sprintf( filename, "%s/N=%ld.bin", SPEC_INT_FITTED_TABLE_PATH, nInput );
 
    size_t size   = 2*(nInput - 2)*nInput;
    double* table = (double*) malloc( size*sizeof(double) );

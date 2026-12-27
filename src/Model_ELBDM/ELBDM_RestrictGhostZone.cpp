@@ -26,7 +26,7 @@
 //                   --> father on a wave level : rescale the restricted wave function to the restricted density
 //                       father on a fluid level: store the phase, matched to the previous phase if ELBDM_MATCH_PHASE is on
 //                4. Ghost zones are filled by Prepare_PatchData() without additional MPI communication, since
-//                   Flu_ParaBuf always covers FLU_GHOST_SIZE >= 2 cells
+//                   Flu_ParaBuf always covers FLU_GHOST_SIZE >= 5 cells
 //                5. Patch groups are processed in batches to limit the memory consumption
 //                   --> The results are written back only after all batches are done, because the ghost zones across
 //                       coarse-fine boundaries are interpolated from the father level
@@ -43,6 +43,10 @@
 //                   --> Enable OPT__RESCALE_REFINE_MASS to conserve mass when removing sons.
 //                8. If the sons have sons themselves, average the density stored on level "FaLv+1" instead of the square of the
 //                   wave function for the same reason
+//                9. OPT__RESTRICT_GHOST == 2: use a 12-point stencil for the wave function, whose coefficients minimize the error for
+//                   more than 2.5 father cells per wavelength (amplitude error < 2e-6)
+//                   --> The amplitude error of the sixth-order stencil is 0.5% (0.1%) for 3 (4) father cells per wavelength. It is
+//                       applied in every step and reduces the kinetic energy of waves leaving the refined region
 //
 // Parameter   :  FaLv     : Father level to be corrected
 //                SonFluSg : Fluid sandglass at level "FaLv+1"
@@ -54,7 +58,11 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
 {
 
    const int  SonLv    = FaLv + 1;
-   const int  NGhost   = 2;                              // number of fine ghost cells: fixed by the six-point stencil below
+   const bool Wide     = ( OPT__RESTRICT_GHOST == 2 );   // see note 9
+   const int  NPt      = ( Wide ) ? 12 : 6;              // number of points of the stencil for the wave function
+   const int  NGhost   = 5;                              // number of fine ghost cells: fixed by the 12-point stencil below
+   const int  DisR     = NGhost - 2;                     // offset of the density array, which only requires two ghost cells
+   const int  DisP     = NGhost + 1 - NPt/2;             // offset of the first point of the stencil for the wave function
    const int  NFine    = PS2 + 2*NGhost;
    const int  NBox     = PS1 + 2;                        // father cells including one layer of ghost cells
    const int  NPG      = amr->NPatchComma[SonLv][1]/8;
@@ -62,7 +70,12 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
    const bool FaWave   = amr->use_wave_flag[FaLv];
    const bool WaveOnly = ( FaWave  &&  OPT__RESTRICT_GHOST == 2 );  // see note 7
 
-   const double C6[6]  = { 3.0/256.0, -25.0/256.0, 150.0/256.0, 150.0/256.0, -25.0/256.0, 3.0/256.0 };
+   const double C06[ 6] = { 3.0/256.0, -25.0/256.0, 150.0/256.0, 150.0/256.0, -25.0/256.0, 3.0/256.0 };
+   const double C12[12] = { -3.0318872401063516e-04, +2.9949508511511410e-03, -1.5063784451419458e-02,
+                            +5.2697006644247917e-02, -1.5561100851759005e-01, +6.1528602423093059e-01,
+                            +6.1528602410705502e-01, -1.5561100842444936e-01, +5.2697006592704508e-02,
+                            -1.5063784431492189e-02, +2.9949508463431953e-03, -3.0318872347066432e-04 };
+   const double *CPt    = ( Wide ) ? C12 : C06;
 
 #  ifdef GAMER_DEBUG
    if ( !amr->use_wave_flag[SonLv] )   Aux_Error( ERROR_INFO, "level %d does not use the wave scheme !!\n", SonLv );
@@ -143,7 +156,7 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
             double Sum = 0.0;
             for (int dk=0; dk<2; dk++)
             for (int dj=0; dj<2; dj++)
-            for (int di=0; di<2; di++)    Sum += Rho[2*k+dk][2*j+dj][2*i+di];
+            for (int di=0; di<2; di++)    Sum += Rho[ DisR+2*k+dk ][ DisR+2*j+dj ][ DisR+2*i+di ];
 
             Box[k][j][i] = 0.125*Sum;
          }
@@ -221,7 +234,7 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
             for (int i=0; i<PS1; i++)
             {
                double Sum = 0.0;
-               for (int c=0; c<6; c++)    Sum += C6[c]*In[k][j][2*i+c];
+               for (int c=0; c<NPt; c++)  Sum += CPt[c]*In[k][j][ DisP+2*i+c ];
                Tmp[k][j][i] = Sum;
             }
 
@@ -231,7 +244,7 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
             for (int j=0; j<PS1; j++)
             {
                double Sum = 0.0;
-               for (int c=0; c<6; c++)    Sum += C6[c]*Tmp[k][2*j+c][i];
+               for (int c=0; c<NPt; c++)  Sum += CPt[c]*Tmp[k][ DisP+2*j+c ][i];
                Tmp[k][j][i] = Sum;
             }
 
@@ -240,7 +253,7 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
             for (int k=0; k<PS1; k++)
             {
                double Sum = 0.0;
-               for (int c=0; c<6; c++)    Sum += C6[c]*Tmp[2*k+c][j][i];
+               for (int c=0; c<NPt; c++)  Sum += CPt[c]*Tmp[ DisP+2*k+c ][j][i];
                Psi[v][k][j][i] = Sum;
             }
          } // for (int v=0; v<2; v++)

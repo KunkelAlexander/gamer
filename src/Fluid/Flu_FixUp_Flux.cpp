@@ -110,6 +110,57 @@ void Flu_FixUp_Flux( const int lv, const long TVar )
 #     endif
 
 
+//    local spectral method on wave levels: rescale the entire patch by a single factor
+//    --> conserves mass exactly and leaves the phase unchanged
+//    --> the fluxes of the two levels through individual cells differ by oscillating terms even if both solutions are accurate since
+//        they are defined by the density of the respective grids. Correcting each column of cells separately turns these terms into
+//        noise in the wave function, which dominates the error at the coarse-fine boundary. They cancel in the sum over a face
+#     if ( MODEL == ELBDM  &&  WAVE_SCHEME == WAVE_GRAMFE )
+      if ( OPT__GRAMFE_UNITARY  &&  lv < TOP_LEVEL  &&  amr->use_wave_flag[lv]  &&  amr->use_wave_flag[lv+1] )
+      {
+         double dMass = 0.0, Mass = 0.0;
+         bool   AnyFace = false;
+
+         for (int s=0; s<6; s++)
+         {
+            const real (*FluxPtr)[PS1][PS1] = amr->patch[0][lv][PID]->flux[s];
+
+            if ( FluxPtr == NULL )  continue;
+
+            AnyFace = true;
+
+            for (int m=0; m<PS1; m++)
+            for (int n=0; n<PS1; n++)
+               dMass += (double)FluxPtr[FLUX_DENS][m][n]*Const[s];
+         }
+
+         if ( !AnyFace )   continue;
+
+         real *Dens = amr->patch[FluSg][lv][PID]->fluid[DENS][0][0];
+         real *Real = amr->patch[FluSg][lv][PID]->fluid[REAL][0][0];
+         real *Imag = amr->patch[FluSg][lv][PID]->fluid[IMAG][0][0];
+
+         for (int t=0; t<CUBE(PS1); t++)  Mass += Dens[t];
+
+         const double Factor = 1.0 + dMass/Mass;
+
+//       skip unphysical corrections
+         if ( !( Factor > 0.0 )  ||  !Aux_IsFinite( Factor ) )   continue;
+
+         const real Rescale = (real)sqrt( Factor );
+
+         for (int t=0; t<CUBE(PS1); t++)
+         {
+            Real[t] *= Rescale;
+            Imag[t] *= Rescale;
+            Dens[t]  = SQR( Real[t] ) + SQR( Imag[t] );
+         }
+
+         continue;
+      }
+#     endif
+
+
 //    2. correct fluid variables by the difference between the coarse-grid and fine-grid fluxes
 //    loop over all six faces of a given patch
       for (int s=0; s<6; s++)
@@ -119,21 +170,19 @@ void Flu_FixUp_Flux( const int lv, const long TVar )
          if ( FluxPtr == NULL  )  continue;
 
 
-//       local spectral method: distribute the correction over all PS1 cells of the column normal to the face
-//       --> rescale the density (and the wave function on wave levels) by one factor per column, which leaves the phase unchanged
+//       local spectral method on fluid levels next to a wave level: distribute the correction over all PS1 cells of the column
+//       normal to the face
+//       --> rescale the density by one factor per column, which leaves the phase unchanged
 //       --> correcting only the cell adjacent to the face would introduce small-scale noise
 #        if ( MODEL == ELBDM  &&  WAVE_SCHEME == WAVE_GRAMFE )
 //       --> apply to all faces next to wave levels, including the faces of patches on a fluid level (ELBDM_HYBRID)
          if ( OPT__GRAMFE_UNITARY  &&  lv < TOP_LEVEL  &&  amr->use_wave_flag[lv+1] )
          {
-            const bool FaIsWave   = amr->use_wave_flag[lv];
             const int didx_normal = ( s/2 == 0 ) ? 1 : ( s/2 == 1 ) ? PS1 : SQR(PS1);
             const int didx_m      = didx[s/2][1];
             const int didx_n      = didx[s/2][0];
 
             real *Dens = amr->patch[FluSg][lv][PID]->fluid[DENS][0][0];
-            real *Real = amr->patch[FluSg][lv][PID]->fluid[REAL][0][0];
-            real *Imag = amr->patch[FluSg][lv][PID]->fluid[IMAG][0][0];
 
             for (int m=0; m<PS1; m++)
             for (int n=0; n<PS1; n++)
@@ -148,22 +197,7 @@ void Flu_FixUp_Flux( const int lv, const long TVar )
 //             skip unphysical corrections
                if ( !( Factor > 0.0 )  ||  !Aux_IsFinite( Factor ) )   continue;
 
-               const double Rescale = sqrt( Factor );
-
-               for (int t=0; t<PS1; t++)
-               {
-                  const int Idx = Idx0 + t*didx_normal;
-
-                  if ( FaIsWave )
-                  {
-                     Real[Idx] *= Rescale;
-                     Imag[Idx] *= Rescale;
-                     Dens[Idx]  = SQR( Real[Idx] ) + SQR( Imag[Idx] );
-                  }
-
-                  else
-                     Dens[Idx] *= Factor;
-               }
+               for (int t=0; t<PS1; t++)  Dens[ Idx0 + t*didx_normal ] *= Factor;
             }
 
             continue;

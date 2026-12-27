@@ -1696,6 +1696,7 @@ void Aux_TakeNote()
       fprintf( Note, "INT_OPP_SIGN_0TH_ORDER         % d\n",      INT_OPP_SIGN_0TH_ORDER        );
 #     ifdef SUPPORT_SPECTRAL_INT
       fprintf( Note, "SPEC_INT_TABLE_PATH            %s\n",       SPEC_INT_TABLE_PATH           );
+      fprintf( Note, "SPEC_INT_FITTED_TABLE_PATH     %s\n",       SPEC_INT_FITTED_TABLE_PATH           );
       fprintf( Note, "SPEC_INT_GHOST_BOUNDARY        % d\n",      SPEC_INT_GHOST_BOUNDARY       );
 #     if ( MODEL == ELBDM )
       fprintf( Note, "SPEC_INT_XY_INSTEAD_DEPHA      % d\n",      SPEC_INT_XY_INSTEAD_DEPHA     );

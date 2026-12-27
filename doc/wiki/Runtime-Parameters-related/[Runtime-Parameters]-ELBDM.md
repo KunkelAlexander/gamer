@@ -32,6 +32,7 @@ Parameters described on this page:
 [OPT__GHOST_BLOCK](#OPT__GHOST_BLOCK), &nbsp;
 [OPT__INT_TIME_HERMITE](#OPT__INT_TIME_HERMITE), &nbsp;
 [OPT__RES_PHASE_VORTEX](#OPT__RES_PHASE_VORTEX), &nbsp;
+[SPEC_INT_FITTED_TABLE_PATH](#SPEC_INT_FITTED_TABLE_PATH), &nbsp;
 [SPEC_INT_TABLE_PATH](#SPEC_INT_TABLE_PATH), &nbsp;
 [SPEC_INT_XY_INSTEAD_DEPHA](#SPEC_INT_XY_INSTEAD_DEPHA), &nbsp;
 [SPEC_INT_VORTEX_THRESHOLD](#SPEC_INT_VORTEX_THRESHOLD), &nbsp;
@@ -220,7 +221,8 @@ causes errors at coarse-fine boundaries when the coarse level resolves the wave 
 The density of refined parent cells is the same as in `1` and thus differs slightly from the square of the wave function.
 It serves as the source of gravity on the parent level, which would otherwise miss the mass of structures that are only resolved on finer levels.
 [OPT__RESCALE_REFINE_MASS](#OPT__RESCALE_REFINE_MASS) must be enabled to conserve mass when removing patches.
-Parent patches on fluid levels are the same as `1`.
+The wave function is restricted with a 12-point stencil, whose amplitude error is below 2e-6 for more than 2.5 coarse cells per wavelength
+(sixth-order stencil: 5e-3 for 3 cells). Otherwise waves leaving the refined region lose kinetic energy in every step.
     * **Restriction:**
 Child patches on fluid levels still use `OPT__RESTRICT_ORDER`. Does not support passive scalars.
 
@@ -323,6 +325,15 @@ Requires self-gravity, [[OPT__INT_TIME | [Runtime-Parameters]-Interpolation#OPT_
 [OPT__INT_PHASE](#OPT__INT_PHASE)=0,
 and either `OPT__ELBDM_KDK` or `OPT__INT_KICK_REMOVAL`.
 Falls back to linear interpolation next to non-periodic boundaries of the simulation domain.
+
+<a name="SPEC_INT_FITTED_TABLE_PATH"></a>
+* #### `SPEC_INT_FITTED_TABLE_PATH` &ensp; (none=off) &ensp; [none]
+    * **Description:**
+Path to more accurate tables for the spectral interpolation with up to 32 input cells, for example the ghost zones of the wave
+function. The tables are in `tool/table_maker/Spectral_Interpolation_Fitted/tables`. The error for waves with 3-6 coarse cells per
+wavelength is 4-40 times smaller for the same cost. This strongly reduces the loss of kinetic energy when waves cross coarse-fine boundaries.
+    * **Restriction:**
+Same as [SPEC_INT_TABLE_PATH](#SPEC_INT_TABLE_PATH), which must be set as well.
 
 <a name="SPEC_INT_TABLE_PATH"></a>
 * #### `SPEC_INT_TABLE_PATH` &ensp; (none) &ensp; [none]

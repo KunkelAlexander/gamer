@@ -419,6 +419,7 @@ INT_MONO_COEFF_B              2.0         # coefficient for ensuring the interpo
 MONO_MAX_ITER                 10          # maximum number of iterations to reduce INT_MONO_COEFF when interpolation fails (0=off) [10]
 INT_OPP_SIGN_0TH_ORDER        1           # switch to 0th-order interpolation if adjacent values change signs [HYDRO:1; ELBDM:0]
 SPEC_INT_TABLE_PATH           ./          # path to tables for spectral interpolation ##ELBDM & SUPPORT_SPECTRAL_INT ONLY##
+SPEC_INT_FITTED_TABLE_PATH    none        # path to more accurate tables for spectral interpolation (see tool/table_maker/Spectral_Interpolation_Fitted) [none] ##ELBDM & SUPPORT_SPECTRAL_INT ONLY##
 SPEC_INT_XY_INSTEAD_DEPHA     1           # interpolate x and y (real and imaginary parts in current implementation)
                                           # around vortices instead of density and phase for the spectral interpolation,
                                           # which has the advantage of being well-defined across vortices [1] ##ELBDM & SUPPORT_SPECTRAL_INT ONLY##
