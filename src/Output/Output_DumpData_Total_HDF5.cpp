@@ -3076,6 +3076,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__IntTime_Hermite      = OPT__INT_TIME_HERMITE;
    InputPara.Opt__ELBDM_KDK              = OPT__ELBDM_KDK;
    InputPara.Opt__ELBDM_KickCorr         = OPT__ELBDM_KICK_CORR;
+   InputPara.Opt__Dt_GravityLeaf         = OPT__DT_GRAVITY_LEAF;
    InputPara.Opt__Int_KickRemoval        = OPT__INT_KICK_REMOVAL;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    InputPara.Opt__Hybrid_Match_Phase     = ELBDM_MATCH_PHASE;
@@ -4210,6 +4211,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__IntTime_Hermite",  HOFFSET(InputPara_t,Opt__IntTime_Hermite), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ELBDM_KDK",          HOFFSET(InputPara_t,Opt__ELBDM_KDK        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ELBDM_KickCorr",     HOFFSET(InputPara_t,Opt__ELBDM_KickCorr   ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__Dt_GravityLeaf",     HOFFSET(InputPara_t,Opt__Dt_GravityLeaf   ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Int_KickRemoval",    HOFFSET(InputPara_t,Opt__Int_KickRemoval  ), H5T_NATIVE_INT              );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    H5Tinsert( H5_TypeID, "Opt__Hybrid_Match_Phase", HOFFSET(InputPara_t,Opt__Hybrid_Match_Phase), H5T_NATIVE_INT              );

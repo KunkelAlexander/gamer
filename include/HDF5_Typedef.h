@@ -831,6 +831,7 @@ struct InputPara_t
    int    Opt__IntTime_Hermite;
    int    Opt__ELBDM_KDK;
    int    Opt__ELBDM_KickCorr;
+   int    Opt__Dt_GravityLeaf;
    int    Opt__Int_KickRemoval;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    int    Opt__Hybrid_Match_Phase;

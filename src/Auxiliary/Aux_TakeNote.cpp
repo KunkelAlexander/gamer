@@ -1606,6 +1606,7 @@ void Aux_TakeNote()
       fprintf( Note, "ABL_POT_PARTS                  %d\n", ABL_POT_PARTS );
       fprintf( Note, "OPT__ELBDM_KDK                % d\n",      OPT__ELBDM_KDK                );
       fprintf( Note, "OPT__ELBDM_KICK_CORR          % d\n",      OPT__ELBDM_KICK_CORR          );
+      fprintf( Note, "OPT__DT_GRAVITY_LEAF          % d\n",      OPT__DT_GRAVITY_LEAF          );
 #     endif
       fprintf( Note, "OPT__FLU_INT_SCHEME             %s\n",      ( OPT__FLU_INT_SCHEME == INT_MINMOD3D ) ? "MINMOD3D" :
                                                                   ( OPT__FLU_INT_SCHEME == INT_MINMOD1D ) ? "MINMOD1D" :

@@ -14,6 +14,7 @@ Parameters described on this page:
 [ELBDM_TAYLOR3_AUTO](#ELBDM_TAYLOR3_AUTO), &nbsp;
 [ELBDM_REMOVE_MOTION_CM](#ELBDM_REMOVE_MOTION_CM), &nbsp;
 [ELBDM_BASE_SPECTRAL](#ELBDM_BASE_SPECTRAL), &nbsp;
+[OPT__DT_GRAVITY_LEAF](#OPT__DT_GRAVITY_LEAF), &nbsp;
 [OPT__ELBDM_KICK_CORR](#OPT__ELBDM_KICK_CORR), &nbsp;
 [OPT__GRAMFE_UNITARY](#OPT__GRAMFE_UNITARY), &nbsp;
 [GRAMFE_UNITARY_TABLE](#GRAMFE_UNITARY_TABLE), &nbsp;
@@ -280,6 +281,18 @@ Results with different numbers of MPI processes agree to about 1e-9 instead of m
     * **Restriction:**
 Must work with `OPT__ELBDM_KDK=1`, self-gravity, periodic boundary conditions, and
 [[POT_STENCIL_ORDER | [Runtime-Parameters]-Gravity#POT_STENCIL_ORDER]]=6. Does not support `OPT__MINIMIZE_MPI_BARRIER`.
+
+<a name="OPT__DT_GRAVITY_LEAF"></a>
+* #### `OPT__DT_GRAVITY_LEAF` &ensp; (0=off, 1=on) &ensp; [0]
+    * **Description:**
+Relax the gravity timestep `DT__GRAVITY` on levels with refined patches. By default, it takes into account all cells
+of the refined patches adjacent to a coarse-fine boundary. If the refined region is small, these patches include the deepest part of
+the potential although their data are overwritten by the next level afterwards. This option only considers the cells up to
+four cells inside the boundary, which are required by the ghost zones of the next level.
+Recommended only together with [OPT__ELBDM_KICK_CORR](#OPT__ELBDM_KICK_CORR), since the larger timestep otherwise increases the error
+on the finest level.
+    * **Restriction:**
+Has no effect without `OPT__FIXUP_RESTRICT`.
 
 <a name="OPT__GHOST_BLOCK"></a>
 * #### `OPT__GHOST_BLOCK` &ensp; (0=off, 1=on, 2=on and use GPU) &ensp; [0]

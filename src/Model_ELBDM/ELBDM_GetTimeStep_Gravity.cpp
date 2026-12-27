@@ -19,7 +19,9 @@ static real GetMaxPot( const int lv );
 //                       Comoving coordinates : dt = delta(scale_factor) / ( Hubble_parameter*scale_factor^3 )
 //                   --> We convert dt back to the physical time interval, which equals "delta(scale_factor)"
 //                       in the comoving coordinates, in Mis_GetTimeStep()
-//                2. Time-step is set to restrict the real-space rotation angle to be "DT__GRAVITY*2*pi"
+//                2. OPT__DT_GRAVITY_LEAF: ignore the cells that will be overwritten by the next level and are not required by its
+//                   ghost zones
+//                3. Time-step is set to restrict the real-space rotation angle to be "DT__GRAVITY*2*pi"
 //                   --> dt = DT__GRAVITY*2*pi/Eta/Max(Pot)
 //
 // Parameter   :  lv : Target refinement level
@@ -63,6 +65,10 @@ real GetMaxPot( const int lv )
    double x0, y0, z0, x, y, z;
    int    SibPID;
    bool   Skip, AnyCell=false;
+
+// OPT__DT_GRAVITY_LEAF: refined patches adjacent to coarse-fine boundaries are only used for interpolating the ghost zones of the
+// next level, which requires NEdge cells inside the boundary
+   const int NEdge = 4;
 
 
 // get the maximum potential in this rank
@@ -109,6 +115,24 @@ real GetMaxPot( const int lv )
       else           AnyCell = true;
 
 
+//    mark the required cells of refined patches (in units of NEdge^3 cells --> [z][y][x])
+      const bool CheckCell = ( OPT__DT_GRAVITY_LEAF  &&  OPT__FIXUP_RESTRICT  &&  amr->patch[0][lv][PID]->son != -1 );
+      bool Need[2][2][2] = { { {false,false}, {false,false} }, { {false,false}, {false,false} } };
+
+      if ( CheckCell )
+      for (int s=0; s<26; s++)
+      {
+         SibPID = amr->patch[0][lv][PID]->sibling[s];
+
+         if ( SibPID < 0  ||  amr->patch[0][lv][SibPID]->son != -1 )    continue;
+
+         for (int k=TABLE_01( s, 'z', 0, 0, 1 ); k<=TABLE_01( s, 'z', 0, 1, 1 ); k++)
+         for (int j=TABLE_01( s, 'y', 0, 0, 1 ); j<=TABLE_01( s, 'y', 0, 1, 1 ); j++)
+         for (int i=TABLE_01( s, 'x', 0, 0, 1 ); i<=TABLE_01( s, 'x', 0, 1, 1 ); i++)
+            Need[k][j][i] = true;
+      }
+
+
 //    calculate the potential
       const double dh = amr->dh[lv];
 
@@ -119,6 +143,8 @@ real GetMaxPot( const int lv )
       for (int k=0; k<PATCH_SIZE; k++) {  z = z0 + (double)k*dh;
       for (int j=0; j<PATCH_SIZE; j++) {  y = y0 + (double)j*dh;
       for (int i=0; i<PATCH_SIZE; i++) {  x = x0 + (double)i*dh;
+
+         if ( CheckCell  &&  !Need[ k/NEdge ][ j/NEdge ][ i/NEdge ] )   continue;
 
          PotG   = amr->patch[ amr->PotSg[lv] ][lv][PID]->pot[k][j][i];
 #        ifdef QUARTIC_SELF_INTERACTION

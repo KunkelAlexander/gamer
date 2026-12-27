@@ -522,6 +522,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__RES_PHASE_VORTEX",      &OPT__RES_PHASE_VORTEX,           false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__ELBDM_KDK",             &OPT__ELBDM_KDK,                  false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__ELBDM_KICK_CORR",       &OPT__ELBDM_KICK_CORR,            false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__DT_GRAVITY_LEAF",       &OPT__DT_GRAVITY_LEAF,            false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__INT_KICK_REMOVAL",      &OPT__INT_KICK_REMOVAL,           false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "ELBDM_POT_OFFSET",           &ELBDM_POT_OFFSET,                0.0,             NoMin_double,  NoMax_double   );
    ReadPara->Add( "ABL_DT_BASE",                &ABL_DT_BASE,                     0.0,             NoMin_double,  NoMax_double   );
