@@ -1967,6 +1967,10 @@ void FillIn_KeyInfo( KeyInfo_t &KeyInfo, const int NFieldStored )
       KeyInfo.NPatch        [lv] = NPatchTotal       [lv];
       KeyInfo.AdvanceCounter[lv] = AdvanceCounter    [lv];
       KeyInfo.dTime_AllLv   [lv] = dTime_AllLv       [lv];
+#     if ( MODEL == ELBDM )
+      KeyInfo.MassLedger     [lv] = MassLedger_All [lv];
+      KeyInfo.MassLedger_Rate[lv] = MassLedger_Rate[lv];
+#     endif
 #     if ( MODEL == ELBDM  &&  ELBDM_SCHEME == ELBDM_HYBRID )
       KeyInfo.UseWaveScheme [lv] = amr->use_wave_flag[lv];
 #     endif
@@ -3077,6 +3081,8 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__ELBDM_KDK              = OPT__ELBDM_KDK;
    InputPara.Opt__ELBDM_KickCorr         = OPT__ELBDM_KICK_CORR;
    InputPara.Opt__Dt_GravityLeaf         = OPT__DT_GRAVITY_LEAF;
+   InputPara.Opt__MassLedger             = OPT__MASS_LEDGER;
+   InputPara.MassLedger_NStep            = MASS_LEDGER_NSTEP;
    InputPara.Opt__Int_KickRemoval        = OPT__INT_KICK_REMOVAL;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    InputPara.Opt__Hybrid_Match_Phase     = ELBDM_MATCH_PHASE;
@@ -3371,6 +3377,10 @@ void GetCompound_KeyInfo( hid_t &H5_TypeID )
    H5Tinsert( H5_TypeID, "Time",                 HOFFSET(KeyInfo_t,Time                ), H5_TypeID_Arr_NLvDouble );
    H5Tinsert( H5_TypeID, "CellSize",             HOFFSET(KeyInfo_t,CellSize            ), H5_TypeID_Arr_NLvDouble );
    H5Tinsert( H5_TypeID, "dTime_AllLv",          HOFFSET(KeyInfo_t,dTime_AllLv         ), H5_TypeID_Arr_NLvDouble );
+#  if ( MODEL == ELBDM )
+   H5Tinsert( H5_TypeID, "MassLedger",           HOFFSET(KeyInfo_t,MassLedger          ), H5_TypeID_Arr_NLvDouble );
+   H5Tinsert( H5_TypeID, "MassLedger_Rate",      HOFFSET(KeyInfo_t,MassLedger_Rate     ), H5_TypeID_Arr_NLvDouble );
+#  endif
 #  ifdef GRAVITY
    H5Tinsert( H5_TypeID, "AveDens_Init",         HOFFSET(KeyInfo_t,AveDens_Init        ), H5T_NATIVE_DOUBLE       );
 #  endif
@@ -4213,6 +4223,8 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__ELBDM_KDK",          HOFFSET(InputPara_t,Opt__ELBDM_KDK        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ELBDM_KickCorr",     HOFFSET(InputPara_t,Opt__ELBDM_KickCorr   ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Dt_GravityLeaf",     HOFFSET(InputPara_t,Opt__Dt_GravityLeaf   ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__MassLedger",         HOFFSET(InputPara_t,Opt__MassLedger       ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "MassLedger_NStep",        HOFFSET(InputPara_t,MassLedger_NStep      ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Int_KickRemoval",    HOFFSET(InputPara_t,Opt__Int_KickRemoval  ), H5T_NATIVE_INT              );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    H5Tinsert( H5_TypeID, "Opt__Hybrid_Match_Phase", HOFFSET(InputPara_t,Opt__Hybrid_Match_Phase), H5T_NATIVE_INT              );

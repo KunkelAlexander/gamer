@@ -90,6 +90,16 @@ void Flu_FixUp_Flux( const int lv, const long TVar )
 #  endif // #ifdef GAMER_DEBUG
 
 
+// collect the mismatch of all patches instead of correcting it immediately
+#  if ( MODEL == ELBDM )
+   if ( ELBDM_MassLedger_Active(lv) )
+   {
+      ELBDM_MassLedger_FixUp( lv );
+      return;
+   }
+#  endif
+
+
 #  pragma omp parallel for schedule( runtime )
    for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
    {

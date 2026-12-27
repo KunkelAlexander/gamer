@@ -274,6 +274,10 @@ void Init_GAMER( int *argc, char ***argv )
       Buf_GetBufferData( lv, amr->FluSg[lv], amr->MagSg[lv], NULL_INT, DATA_GENERAL, _DENS|_REAL|_IMAG, _NONE,
                          Flu_ParaBuf, USELB_YES );
    }
+
+// the initial density of the unrefined patches is an average, which differs from the square of the wave function
+// --> the total mass would change in the first step
+   if ( OPT__INIT != INIT_BY_RESTART  &&  OPT__RESTRICT_GHOST == 2  &&  OPT__FIXUP_RESTRICT )  ELBDM_SyncLeafDensity();
 #  endif
 
 

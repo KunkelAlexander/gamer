@@ -1507,7 +1507,7 @@ void Aux_Check_Parameter()
    if ( OPT__RESTRICT_GHOST  &&  !OPT__FIXUP_RESTRICT )
       Aux_Message( stderr, "WARNING : OPT__RESTRICT_GHOST has no effect during the evolution since OPT__FIXUP_RESTRICT is off !!\n" );
 
-   if ( OPT__RESTRICT_GHOST == 2  &&  !OPT__RESCALE_REFINE_MASS )
+   if ( OPT__RESTRICT_GHOST == 2  &&  !OPT__RESCALE_REFINE_MASS  &&  !OPT__MASS_LEDGER )
       Aux_Message( stderr, "WARNING : OPT__RESTRICT_GHOST == 2 requires OPT__RESCALE_REFINE_MASS to conserve mass when removing patches !!\n" );
 
    if ( OPT__RESTRICT_GHOST  &&  OPT__RESTRICT_ORDER > 2 )
@@ -1675,6 +1675,19 @@ void Aux_Check_Parameter()
 #  endif // #if ( MODEL == ELBDM )
 
 #  if ( MODEL == ELBDM )
+   if ( OPT__MASS_LEDGER )
+   {
+#     ifndef CONSERVE_MASS
+      Aux_Error( ERROR_INFO, "OPT__MASS_LEDGER must work with CONSERVE_MASS !!\n" );
+#     endif
+
+      if ( !OPT__FIXUP_FLUX  ||  !OPT__FIXUP_RESTRICT  ||  !OPT__GRAMFE_UNITARY )
+         Aux_Error( ERROR_INFO, "OPT__MASS_LEDGER must work with OPT__FIXUP_FLUX, OPT__FIXUP_RESTRICT, and OPT__GRAMFE_UNITARY !!\n" );
+
+      if ( ELBDM_RESCALE_MASS_ERROR )
+         Aux_Error( ERROR_INFO, "OPT__MASS_LEDGER does not support ELBDM_RESCALE_MASS_ERROR !!\n" );
+   }
+
    if ( OPT__ELBDM_KICK_CORR )
    {
       if ( !OPT__ELBDM_KDK  ||  !OPT__SELF_GRAVITY )

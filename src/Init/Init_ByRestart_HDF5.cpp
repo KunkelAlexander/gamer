@@ -260,6 +260,13 @@ void Init_ByRestart_HDF5( const char *FileName )
    LoadField( "Time",                  KeyInfo.Time,                 H5_SetID_KeyInfo, H5_TypeID_KeyInfo,    Fatal,  NullPtr,              -1, NonFatal );
    LoadField( "CellSize",              KeyInfo.CellSize,             H5_SetID_KeyInfo, H5_TypeID_KeyInfo,    Fatal,  NullPtr,              -1, NonFatal );
    LoadField( "dTime_AllLv",           KeyInfo.dTime_AllLv,          H5_SetID_KeyInfo, H5_TypeID_KeyInfo, NonFatal,  NullPtr,              -1, NonFatal );
+#  if ( MODEL == ELBDM )
+   if ( OPT__MASS_LEDGER )
+   {
+   LoadField( "MassLedger",            MassLedger_All,               H5_SetID_KeyInfo, H5_TypeID_KeyInfo, NonFatal,  NullPtr,              -1, NonFatal );
+   LoadField( "MassLedger_Rate",       MassLedger_Rate,              H5_SetID_KeyInfo, H5_TypeID_KeyInfo, NonFatal,  NullPtr,              -1, NonFatal );
+   }
+#  endif
 #  ifdef GRAVITY
    LoadField( "AveDens_Init",         &KeyInfo.AveDens_Init,         H5_SetID_KeyInfo, H5_TypeID_KeyInfo,    Fatal,  NullPtr,              -1, NonFatal );
 #  endif
@@ -2409,6 +2416,8 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__ELBDM_KDK",          &RS.Opt__ELBDM_KDK,          SID, TID, NonFatal, &RT.Opt__ELBDM_KDK,          1, NonFatal );
    LoadField( "Opt__ELBDM_KickCorr",     &RS.Opt__ELBDM_KickCorr,     SID, TID, NonFatal, &RT.Opt__ELBDM_KickCorr,     1, NonFatal );
    LoadField( "Opt__Dt_GravityLeaf",     &RS.Opt__Dt_GravityLeaf,     SID, TID, NonFatal, &RT.Opt__Dt_GravityLeaf,     1, NonFatal );
+   LoadField( "Opt__MassLedger",         &RS.Opt__MassLedger,         SID, TID, NonFatal, &RT.Opt__MassLedger,         1, NonFatal );
+   LoadField( "MassLedger_NStep",        &RS.MassLedger_NStep,        SID, TID, NonFatal, &RT.MassLedger_NStep,        1, NonFatal );
    LoadField( "Opt__Int_KickRemoval",    &RS.Opt__Int_KickRemoval,    SID, TID, NonFatal, &RT.Opt__Int_KickRemoval,    1, NonFatal );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    LoadField( "Opt__Hybrid_Match_Phase", &RS.Opt__Hybrid_Match_Phase, SID, TID, NonFatal, &RT.Opt__Hybrid_Match_Phase,  1, NonFatal );

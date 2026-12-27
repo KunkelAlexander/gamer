@@ -860,6 +860,10 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
          if ( OPT__FIXUP_FLUX  &&  ! DisableFixupFlux )
          {
 #           ifdef LOAD_BALANCE
+//          OPT__MASS_LEDGER only requires the sum of all fluxes --> no need to exchange them
+#           if ( MODEL == ELBDM )
+            if ( !ELBDM_MassLedger_Active(lv) )
+#           endif
             TIMING_FUNC(   Buf_GetBufferData( lv, NULL_INT, NULL_INT, NULL_INT, COARSE_FINE_FLUX,
                                               FixUpVar_Flux, _NONE, NULL_INT, USELB_YES ),
                            Timer_GetBuf[lv][6],   TIMER_ON   );

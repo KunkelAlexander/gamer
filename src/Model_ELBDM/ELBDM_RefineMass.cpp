@@ -13,6 +13,7 @@
 //    GAMER_REFINE_MASS_CAP       : maximum allowed |factor-1| (default 0.5, only a safety net; clamped patches are counted)
 static bool   RM_Rescale = false;
 static bool   RM_Log     = false;
+static bool   RM_Ledger  = false;      // deposit the mass change to the ledger instead of rescaling (OPT__MASS_LEDGER)
 static bool   RM_Armed   = false;      // only true inside the regrid of the evolution loop (not during initialization)
 static double RM_Cap     = 0.5;
 
@@ -122,7 +123,7 @@ void ELBDM_RefineMass_Init()
    RM_Rescale = OPT__RESCALE_REFINE_MASS  ||  ELBDM_EnvSwitch( "GAMER_RESCALE_REFINE_MASS" );
    RM_Log     = ELBDM_EnvSwitch( "GAMER_REFINE_MASS_LOG" );
 
-   if ( !RM_Rescale  &&  !RM_Log )  return;
+   if ( !RM_Rescale  &&  !RM_Log  &&  !OPT__MASS_LEDGER )  return;
 
    RM_Cap = ELBDM_EnvDouble( "GAMER_REFINE_MASS_CAP", 0.5 );
 
@@ -165,7 +166,9 @@ void ELBDM_RefineMass_Init()
 void ELBDM_RefineMass_Begin( const int FaLv )
 {
 
-   if ( !RM_Rescale  &&  !RM_Log )  return;
+   RM_Ledger = ELBDM_MassLedger_Active( FaLv );
+
+   if ( !RM_Rescale  &&  !RM_Log  &&  !RM_Ledger )  return;
 
    for (int t=0; t<RM_NSTAT; t++)   RM_Stat[t] = 0.0;
    RM_MaxDevRef = 0.0;
@@ -225,7 +228,9 @@ void ELBDM_RefineMass_NewSons( const int FaLv, const double FaDensSum, real *FDa
 
    double SonMassEnd = SonMass;
 
-   if ( RM_Rescale  &&  f != 1.0 )
+   if ( RM_Ledger )  ELBDM_MassLedger_Deposit( FaLv, FaMass - SonMass );
+
+   if ( RM_Rescale  &&  !RM_Ledger  &&  f != 1.0 )
    {
       const double SqrtF = sqrt( f );
 
@@ -359,7 +364,9 @@ void ELBDM_RefineMass_End( const int FaLv )
 
          double FaMassEnd = FaMass;
 
-         if ( RM_Rescale  &&  f != 1.0 )
+         if ( RM_Ledger )  ELBDM_MassLedger_Deposit( FaLv, MassAll[t] - FaMass );
+
+         if ( RM_Rescale  &&  !RM_Ledger  &&  f != 1.0 )
          {
             const double SqrtF = sqrt( f );
 
@@ -402,7 +409,7 @@ void ELBDM_RefineMass_End( const int FaLv )
 
 
 // 4. update the buffer copies of the modified fathers
-   if ( RM_Rescale  &&  NAll > 0 )
+   if (  ( RM_Rescale || RM_Ledger )  &&  NAll > 0  )
    {
       if ( ELBDM_IsWaveLevel(FaLv) )
       {

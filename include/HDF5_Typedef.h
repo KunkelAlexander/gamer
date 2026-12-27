@@ -94,6 +94,10 @@ struct KeyInfo_t
    double Time       [NLEVEL];
    double CellSize   [NLEVEL];      // amr->dh[lv]
    double dTime_AllLv[NLEVEL];
+#  if ( MODEL == ELBDM )
+   double MassLedger     [NLEVEL];  // OPT__MASS_LEDGER
+   double MassLedger_Rate[NLEVEL];
+#  endif
 #  ifdef GRAVITY
    double AveDens_Init;             // AveDensity_Init
 #  endif
@@ -832,6 +836,8 @@ struct InputPara_t
    int    Opt__ELBDM_KDK;
    int    Opt__ELBDM_KickCorr;
    int    Opt__Dt_GravityLeaf;
+   int    Opt__MassLedger;
+   int    MassLedger_NStep;
    int    Opt__Int_KickRemoval;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    int    Opt__Hybrid_Match_Phase;

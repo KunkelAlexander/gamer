@@ -15,6 +15,8 @@ Parameters described on this page:
 [ELBDM_REMOVE_MOTION_CM](#ELBDM_REMOVE_MOTION_CM), &nbsp;
 [ELBDM_BASE_SPECTRAL](#ELBDM_BASE_SPECTRAL), &nbsp;
 [OPT__DT_GRAVITY_LEAF](#OPT__DT_GRAVITY_LEAF), &nbsp;
+[OPT__MASS_LEDGER](#OPT__MASS_LEDGER), &nbsp;
+[MASS_LEDGER_NSTEP](#MASS_LEDGER_NSTEP), &nbsp;
 [OPT__ELBDM_KICK_CORR](#OPT__ELBDM_KICK_CORR), &nbsp;
 [OPT__GRAMFE_UNITARY](#OPT__GRAMFE_UNITARY), &nbsp;
 [GRAMFE_UNITARY_TABLE](#GRAMFE_UNITARY_TABLE), &nbsp;
@@ -295,6 +297,32 @@ Recommended only together with [OPT__ELBDM_KICK_CORR](#OPT__ELBDM_KICK_CORR), si
 on the finest level.
     * **Restriction:**
 Has no effect without `OPT__FIXUP_RESTRICT`.
+
+<a name="OPT__MASS_LEDGER"></a>
+* #### `OPT__MASS_LEDGER` &ensp; (0=off, 1=on) &ensp; [0]
+    * **Description:**
+Do not correct the mass mismatch at the coarse-fine boundaries of wave levels immediately, but collect it in a ledger.
+The mass of a grid is the sum of its cell values. Two grids holding exactly the same wave function therefore have slightly different masses
+next to the edge of a refined region. This difference dominates the mismatch of the fluxes. Correcting it in every step with
+`OPT__FIXUP_FLUX` alone changes the wave function although it was correct, and becomes the largest error of well-resolved waves
+at the boundary. The difference is bounded, while real errors accumulate. This option adds up the mismatch of all faces on a level, and
+returns a fraction 1/[MASS_LEDGER_NSTEP](#MASS_LEDGER_NSTEP) of it in each root-level step to all coarse patches next to the boundary,
+using one common factor.
+It also replaces [OPT__RESCALE_REFINE_MASS](#OPT__RESCALE_REFINE_MASS) for patches created or removed between two wave levels.
+Mass in the cells plus the ledger is conserved to machine precision. The mass in `Record__Conservation` fluctuates.
+The ledger is recorded in `Record__MassLedger` and stored in the HDF5 output for restart.
+The fluxes on wave levels no longer have to be exchanged between MPI processes, which leaves a single reduction per root-level step.
+    * **Restriction:**
+Must work with [OPT__GRAMFE_UNITARY](#OPT__GRAMFE_UNITARY), `OPT__FIXUP_FLUX`, and `OPT__FIXUP_RESTRICT`.
+Does not support [ELBDM_RESCALE_MASS_ERROR](#ELBDM_RESCALE_MASS_ERROR).
+Has no effect on the boundaries next to fluid levels, which still use the immediate correction.
+
+<a name="MASS_LEDGER_NSTEP"></a>
+* #### `MASS_LEDGER_NSTEP` &ensp; (&#8805;1) &ensp; [200]
+    * **Description:**
+Number of root-level steps over which the ledger of [OPT__MASS_LEDGER](#OPT__MASS_LEDGER) is returned.
+It should be longer than the time in which the wave function changes at the boundary.
+    * **Restriction:**
 
 <a name="OPT__GHOST_BLOCK"></a>
 * #### `OPT__GHOST_BLOCK` &ensp; (0=off, 1=on, 2=on and use GPU) &ensp; [0]

@@ -151,7 +151,9 @@ bool                 OPT__OUTPUT_ENTHALPY;
 double               DT__PHASE, FlagTable_EngyDensity[NLEVEL-1][2], ELBDM_POT_OFFSET;
 double               ABL_DT_BASE = 0.0, ABL_DT_RATIO = 4.0, ABL_DT_TABLE = 0.0;
 int                  ABL_ORACLE_POT = 0, ABL_ORACLE_GHOST = 0, ABL_ORACLE_RESTRICT = 0, ABL_POT_PARTS = 0, ABL_ORACLE_RHO = 0;
-bool                 OPT__FLAG_ENGY_DENSITY, OPT__INT_PHASE, OPT__RES_PHASE, OPT__RES_PHASE_VORTEX, OPT__INT_KICK_REMOVAL, OPT__ELBDM_KDK, OPT__ELBDM_KICK_CORR, OPT__DT_GRAVITY_LEAF;
+bool                 OPT__FLAG_ENGY_DENSITY, OPT__INT_PHASE, OPT__RES_PHASE, OPT__RES_PHASE_VORTEX, OPT__INT_KICK_REMOVAL, OPT__ELBDM_KDK, OPT__ELBDM_KICK_CORR, OPT__DT_GRAVITY_LEAF, OPT__MASS_LEDGER;
+int                  MASS_LEDGER_NSTEP;
+double               MassLedger_All[NLEVEL], MassLedger_Rate[NLEVEL];
 bool                 OPT__OUTPUT_ELBDM_VEL, OPT__OUTPUT_ELBDM_Q_POT, OPT__OUTPUT_ELBDM_Q_STRESS;
 bool                 ELBDM_TAYLOR3_AUTO;
 double               ELBDM_TAYLOR3_COEFF;
@@ -737,6 +739,7 @@ int main( int argc, char *argv[] )
 #  if ( MODEL == ELBDM )
    ELBDM_RescaleWaveMass_Init();
    ELBDM_RefineMass_Init();
+   ELBDM_MassLedger_Init();
 #  endif
 
 
@@ -768,6 +771,11 @@ int main( int argc, char *argv[] )
 //    ---------------------------------------------------------------------------------------------------
       if ( OPT__CORR_AFTER_ALL_SYNC == CORR_AFTER_SYNC_EVERY_STEP )
       TIMING_FUNC(   Flu_CorrAfterAllSync(),          Timer_Main[6],   TIMER_ON   );
+
+#     if ( MODEL == ELBDM )
+      if ( OPT__MASS_LEDGER )
+      TIMING_FUNC(   ELBDM_MassLedger_Update(),       Timer_Main[6],   TIMER_ON   );
+#     endif
 
 //    it may be unnecessary to call MHD_SameInterfaceB() here, since we already call it every sub-step
 //    in EvolveLevel() after the fluid solver and fix-up operations
