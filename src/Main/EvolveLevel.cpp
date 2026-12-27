@@ -158,6 +158,11 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 #     if ( MODEL == ELBDM  &&  defined GRAVITY )
       const bool UseKDK = OPT__ELBDM_KDK  &&  UsePot;
       const double PreKick = UseKDK ? 0.5*dt_SubStep : 0.0;
+
+//    corrected kick: the potential depends on the time-step
+      if ( UseKDK )
+      TIMING_FUNC(   ELBDM_KickCorr_SetTimeStep( lv, dt_SubStep ),
+                     Timer_Gra_Advance[lv],   TIMER_ON   );
 #     else
       const bool UseKDK = false;
       const double PreKick = 0.0;
@@ -460,6 +465,12 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
             TIMING_FUNC(   Buf_GetBufferData( lv, NULL_INT, NULL_INT, SaveSg_Pot, POT_FOR_POISSON,
                                               _POTE, _NONE, Pot_ParaBuf, USELB_YES ),
                            Timer_GetBuf[lv][1],   TIMER_ON   );
+
+#           if ( MODEL == ELBDM )
+            if ( UsePot )
+            TIMING_FUNC(   ELBDM_KickCorr_UpdateBuffer( lv, SaveSg_Pot ),
+                           Timer_Gra_Advance[lv],   TIMER_ON   );
+#           endif
 
 //          update the fluid data in the buffer patches without MPI communication if possible
             if ( UsePot  &&  OPT__SELF_GRAVITY  &&  !OPT__MINIMIZE_MPI_BARRIER )
@@ -940,10 +951,17 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 //          opt-in local mass conservation at (de)refinement (no-ops unless enabled)
 #           if ( MODEL == ELBDM )
             ELBDM_RefineMass_Begin( lv_refine );
+#           ifdef GRAVITY
+            ELBDM_KickCorr_Refine_Begin( lv_refine );
+#           endif
 #           endif
 
             TIMING_FUNC(   Refine( lv_refine, USELB_YES ),
                            Timer_Refine[lv_refine],   TIMER_ON   );
+
+#           if ( MODEL == ELBDM  &&  defined GRAVITY )
+            TIMING_FUNC(   ELBDM_KickCorr_Refine_End( lv_refine ),   Timer_Refine[lv_refine],   TIMER_ON   );
+#           endif
 
             Time          [lv_refine+1]                            = Time[lv_refine];
             amr->FluSgTime[lv_refine+1][ amr->FluSg[lv_refine+1] ] = Time[lv_refine];

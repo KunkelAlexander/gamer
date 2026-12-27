@@ -2407,6 +2407,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__Ghost_Block",     &RS.Opt__Ghost_Block,     SID, TID, NonFatal, &RT.Opt__Ghost_Block,     1, NonFatal );
    LoadField( "Opt__IntTime_Hermite",  &RS.Opt__IntTime_Hermite,  SID, TID, NonFatal, &RT.Opt__IntTime_Hermite,  1, NonFatal );
    LoadField( "Opt__ELBDM_KDK",          &RS.Opt__ELBDM_KDK,          SID, TID, NonFatal, &RT.Opt__ELBDM_KDK,          1, NonFatal );
+   LoadField( "Opt__ELBDM_KickCorr",     &RS.Opt__ELBDM_KickCorr,     SID, TID, NonFatal, &RT.Opt__ELBDM_KickCorr,     1, NonFatal );
    LoadField( "Opt__Int_KickRemoval",    &RS.Opt__Int_KickRemoval,    SID, TID, NonFatal, &RT.Opt__Int_KickRemoval,    1, NonFatal );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    LoadField( "Opt__Hybrid_Match_Phase", &RS.Opt__Hybrid_Match_Phase, SID, TID, NonFatal, &RT.Opt__Hybrid_Match_Phase,  1, NonFatal );

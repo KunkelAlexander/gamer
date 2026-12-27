@@ -320,6 +320,9 @@ void Init_GAMER( int *argc, char ***argv )
 
          if ( lv > 0 )
          Buf_GetBufferData( lv, NULL_INT, NULL_INT, amr->PotSg[lv], POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES );
+#        if ( MODEL == ELBDM )
+         ELBDM_KickCorr_UpdateBuffer( lv, amr->PotSg[lv] );
+#        endif
 
          if ( MPI_Rank == 0 )    Aux_Message( stdout, "done\n" );
       } // for (int lv=0; lv<NLEVEL; lv++)

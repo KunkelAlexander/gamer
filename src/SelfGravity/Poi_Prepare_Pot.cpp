@@ -5,6 +5,20 @@
 
 
 
+// return the potential of a patch
+// --> depends on ELBDM_KickCorr_Mode for OPT__ELBDM_KICK_CORR
+static const real (*GetPot( const int lv, const int Sg, const int PID, real *Work ))[PS1][PS1]
+{
+#  if ( MODEL == ELBDM )
+   return ( const real (*)[PS1][PS1] )ELBDM_KickCorr_GetPot( lv, Sg, PID, Work );
+#  else
+   return amr->patch[Sg][lv][PID]->pot;
+#  endif
+}
+
+
+
+
 //-------------------------------------------------------------------------------------------------------
 // Function    :  Poi_Prepare_Pot
 // Description :  Fill up the h_Pot_Array_P_In array with the coarse-grid (lv-1) potential for the Poisson solver
@@ -142,6 +156,7 @@ void Poi_Prepare_Pot( const int lv, const double PrepTime, real h_Pot_Array_P_In
 //    CPot : store the coarse-grid potential for interpolation
       real (*CPot)[CWidth][CWidth] = new real [CWidth][CWidth][CWidth];
 
+      real   Work[2][ CUBE(PS1) ];
       double x0, y0, z0, x, y, z;
       real   CPot_IntT;
       int    FaPID, FaSibPID, PID0, Idx_Start_Out[3], Idx_End_Out[3], Idx_Start_In[3], BC_Sibling;
@@ -159,6 +174,9 @@ void Poi_Prepare_Pot( const int lv, const double PrepTime, real h_Pot_Array_P_In
 
 //       a. fill up the central region of CPot[] (excluding ghost zones)
 // ------------------------------------------------------------------------------------------------------------
+         const real (*FaPot     )[PS1][PS1] = GetPot( FaLv, PotSg,      FaPID, Work[0] );
+         const real (*FaPot_IntT)[PS1][PS1] = ( PotIntTime ) ? GetPot( FaLv, PotSg_IntT, FaPID, Work[1] ) : NULL;
+
          x0 = amr->patch[0][FaLv][FaPID]->EdgeL[0] + dh_2;
          y0 = amr->patch[0][FaLv][FaPID]->EdgeL[1] + dh_2;
          z0 = amr->patch[0][FaLv][FaPID]->EdgeL[2] + dh_2;
@@ -167,7 +185,7 @@ void Poi_Prepare_Pot( const int lv, const double PrepTime, real h_Pot_Array_P_In
          for (int ji=0, jo=CGhost; ji<PS1; ji++, jo++)  {  y = y0 + ji*dh;
          for (int ii=0, io=CGhost; ii<PS1; ii++, io++)  {  x = x0 + ii*dh;
 
-            CPot[ko][jo][io] = amr->patch[PotSg][FaLv][FaPID]->pot[ki][ji][ii];
+            CPot[ko][jo][io] = FaPot[ki][ji][ii];
 
 //          subtract external potential
             if ( OPT__EXT_POT )
@@ -177,7 +195,7 @@ void Poi_Prepare_Pot( const int lv, const double PrepTime, real h_Pot_Array_P_In
 //          temporal interpolation
             if ( PotIntTime )
             {
-               CPot_IntT = amr->patch[PotSg_IntT][FaLv][FaPID]->pot[ki][ji][ii];
+               CPot_IntT = FaPot_IntT[ki][ji][ii];
 
 //             subtract external potential
                if ( OPT__EXT_POT )
@@ -206,6 +224,9 @@ void Poi_Prepare_Pot( const int lv, const double PrepTime, real h_Pot_Array_P_In
 //          b1. if the target sibling patch exists --> copy data directly
             if ( FaSibPID >= 0 )
             {
+               FaPot      = GetPot( FaLv, PotSg, FaSibPID, Work[0] );
+               FaPot_IntT = ( PotIntTime ) ? GetPot( FaLv, PotSg_IntT, FaSibPID, Work[1] ) : NULL;
+
                x0 = amr->patch[0][FaLv][FaSibPID]->EdgeL[0] + dh_2;
                y0 = amr->patch[0][FaLv][FaSibPID]->EdgeL[1] + dh_2;
                z0 = amr->patch[0][FaLv][FaSibPID]->EdgeL[2] + dh_2;
@@ -216,7 +237,7 @@ void Poi_Prepare_Pot( const int lv, const double PrepTime, real h_Pot_Array_P_In
                for (int jo=Idx_Start_Out[1], ji=Idx_Start_In[1]; jo<=Idx_End_Out[1]; jo++, ji++)  {  y = y0 + ji*dh;
                for (int io=Idx_Start_Out[0], ii=Idx_Start_In[0]; io<=Idx_End_Out[0]; io++, ii++)  {  x = x0 + ii*dh;
 
-                  CPot[ko][jo][io] = amr->patch[PotSg][FaLv][FaSibPID]->pot[ki][ji][ii];
+                  CPot[ko][jo][io] = FaPot[ki][ji][ii];
 
 //                subtract external potential
                   if ( OPT__EXT_POT )
@@ -226,7 +247,7 @@ void Poi_Prepare_Pot( const int lv, const double PrepTime, real h_Pot_Array_P_In
 //                temporal interpolation
                   if ( PotIntTime )
                   {
-                     CPot_IntT = amr->patch[PotSg_IntT][FaLv][FaSibPID]->pot[ki][ji][ii];
+                     CPot_IntT = FaPot_IntT[ki][ji][ii];
 
 //                   subtract external potential
                      if ( OPT__EXT_POT )

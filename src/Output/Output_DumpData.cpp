@@ -266,6 +266,10 @@ void Output_DumpData( const int Stage )
          const int    AllLv             = -1;
 
          LB_Init_LoadBalance( Redistribute_Yes, SendGridData_Yes, ParWeight, ResetLB_Yes, SortRealPatch_Yes, AllLv );
+
+#        if ( MODEL == ELBDM  &&  defined GRAVITY )
+         ELBDM_KickCorr_Rebuild();
+#        endif
       }
 #     endif // #ifdef LOAD_BALANCE
 

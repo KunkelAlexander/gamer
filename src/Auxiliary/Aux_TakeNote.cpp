@@ -1605,6 +1605,7 @@ void Aux_TakeNote()
       fprintf( Note, "ABL_ORACLE_POT/GHOST/RESTRICT  %d %d %d\n", ABL_ORACLE_POT, ABL_ORACLE_GHOST, ABL_ORACLE_RESTRICT );
       fprintf( Note, "ABL_POT_PARTS                  %d\n", ABL_POT_PARTS );
       fprintf( Note, "OPT__ELBDM_KDK                % d\n",      OPT__ELBDM_KDK                );
+      fprintf( Note, "OPT__ELBDM_KICK_CORR          % d\n",      OPT__ELBDM_KICK_CORR          );
 #     endif
       fprintf( Note, "OPT__FLU_INT_SCHEME             %s\n",      ( OPT__FLU_INT_SCHEME == INT_MINMOD3D ) ? "MINMOD3D" :
                                                                   ( OPT__FLU_INT_SCHEME == INT_MINMOD1D ) ? "MINMOD1D" :

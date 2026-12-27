@@ -96,6 +96,11 @@ void Init_Parallelization()
 #  endif
    Rho_ParaBuf = MAX( RHO_GHOST_SIZE, IntGhostSize_Rho );
 
+#  if ( MODEL == ELBDM )
+// see ELBDM_KickCorr.cpp
+   if ( OPT__ELBDM_KICK_CORR )   Rho_ParaBuf = MAX( Rho_ParaBuf, PS1 );
+#  endif
+
 // see Poi_MatrixSolver.cpp
    if ( OPT__SELF_GRAVITY  &&  POT_STENCIL_ORDER == 6 )
    {

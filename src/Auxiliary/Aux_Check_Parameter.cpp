@@ -1674,6 +1674,29 @@ void Aux_Check_Parameter()
    }
 #  endif // #if ( MODEL == ELBDM )
 
+#  if ( MODEL == ELBDM )
+   if ( OPT__ELBDM_KICK_CORR )
+   {
+      if ( !OPT__ELBDM_KDK  ||  !OPT__SELF_GRAVITY )
+         Aux_Error( ERROR_INFO, "OPT__ELBDM_KICK_CORR must work with OPT__ELBDM_KDK and OPT__SELF_GRAVITY !!\n" );
+
+      if ( POT_STENCIL_ORDER != 6 )
+         Aux_Error( ERROR_INFO, "OPT__ELBDM_KICK_CORR must work with POT_STENCIL_ORDER = 6 !!\n" );
+
+      if ( OPT__BC_POT != BC_POT_PERIODIC )
+         Aux_Error( ERROR_INFO, "OPT__ELBDM_KICK_CORR only supports the periodic boundary condition of gravity !!\n" );
+
+      if ( Pot_ParaBuf < RHO_GHOST_SIZE+3 )
+         Aux_Error( ERROR_INFO, "Pot_ParaBuf (%d) < %d for OPT__ELBDM_KICK_CORR !!\n", Pot_ParaBuf, RHO_GHOST_SIZE+3 );
+
+      if ( OPT__MINIMIZE_MPI_BARRIER )
+         Aux_Error( ERROR_INFO, "OPT__ELBDM_KICK_CORR does not support OPT__MINIMIZE_MPI_BARRIER !!\n" );
+
+      if ( ELBDM_POT_OFFSET != 0.0 )
+         Aux_Error( ERROR_INFO, "OPT__ELBDM_KICK_CORR does not support ELBDM_POT_OFFSET !!\n" );
+   }
+#  endif
+
    if ( POT_STENCIL_ORDER == 6 )
    {
 #     if ( RHO_NXT != 16 )

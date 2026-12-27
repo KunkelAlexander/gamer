@@ -910,7 +910,8 @@
 #  define GB_CF           6
 #  define GB_MATRIX       7
 #  define GB_LOCALPOS     8
-#  define GB_NARRAY       9
+#  define GB_OLDPOT       9
+#  define GB_NARRAY       10
 #endif
 
 

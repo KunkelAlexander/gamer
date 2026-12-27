@@ -183,6 +183,27 @@ void Gra_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, co
       return;
    }
 
+// corrected kick: also solve the correction of the potential
+#  if ( MODEL == ELBDM )
+   if ( OPT__ELBDM_KICK_CORR  &&  UsePot )
+   {
+      TIMING_FUNC(   ELBDM_KickCorr_Solve( lv, TimeNew, SaveSg_Pot, Poi_Coeff ),
+                     Timer_Gra_Advance[lv],   ( Timing && lv == 0 )   );
+
+      if ( Gravity )
+      {
+         TIMING_FUNC(   InvokeSolver( GRAVITY_SOLVER, lv, TimeNew, TimeOld, dt, NULL_REAL, SaveSg_Flu, NULL_INT, NULL_INT,
+                                      false, false ),
+                        Timer_Gra_Advance[lv],   ( Timing && lv == 0 )   );
+
+         if ( lv == 0 )    amr->FluSg[0] = SaveSg_Flu;
+      }
+
+      return;
+   }
+#  endif
+
+
 // the base-level Poisson solver is implemented using the FFTW library (with CPUs only)
    if ( lv == 0 )
    {

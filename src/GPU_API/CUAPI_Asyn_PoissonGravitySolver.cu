@@ -102,13 +102,15 @@ extern cudaStream_t *Stream;
 #if ( MODEL == ELBDM )
 int  *GhostBlock_PotPending = NULL;
 int   GhostBlock_NPatch     = 0;
+bool  GhostBlock_OldPot     = false;     // potential at the previous step is stored in GB_OLDPOT instead of GB_BLK
 real  GhostBlock_PotPara[5] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
 
 #if ( RHO_NXT == 16  &&  FLU_GHOST_SIZE == PS1 )
 extern int *d_GB_Group[2];
 void *CUAPI_GhostBlock_Device( const int ID );
 __global__ void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_Group[], const int g_LocalPos[],
-                                               const int g_Table[][64], const real g_Blk[][3][ CUBE(PS1) ], const real g_Dens[][ CUBE(PS1) ],
+                                               const int g_Table[][64], const real g_OldPot[][ CUBE(PS1) ], const int OldStride,
+                                               const int OldOffset, const real g_Dens[][ CUBE(PS1) ],
                                                const real g_CrsPot[][2][ CUBE(PS1) ], const int g_Nbr[][27], const int NPatch,
                                                const real WO0, const real WN0, const real WO1, const real WN1,
                                                const real RhoSubtract, const real Const );
@@ -443,7 +445,9 @@ void CUAPI_Asyn_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_
                                                d_GB_Group[1]    + UsedPatch[s]/8,
                                                (const int  (*))                CUAPI_GhostBlock_Device( GB_LOCALPOS ),
                                                (const int  (*)[64])            CUAPI_GhostBlock_Device( GB_TABLE  ),
-                                               (const real (*)[3][ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_BLK    ),
+                                               (const real (*)   [ CUBE(PS1) ])CUAPI_GhostBlock_Device( ( GhostBlock_OldPot ) ? GB_OLDPOT : GB_BLK ),
+                                               ( GhostBlock_OldPot ) ? 1 : 3,
+                                               ( GhostBlock_OldPot ) ? 0 : 2,
                                                (const real (*)   [ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_DENS   ),
                                                (const real (*)[2][ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_CRSPOT ),
                                                (const int  (*)[27])            CUAPI_GhostBlock_Device( GB_NBR    ),

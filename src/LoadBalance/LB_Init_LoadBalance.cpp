@@ -528,6 +528,9 @@ void LB_RedistributeRealPatch( const int lv, real_par **ParAttFlt_Old, long_par 
    real     *SendBuf_Flu        = ( SendGridData ) ? new real [ SendDataSizeFlu1v*NCOMP_TOTAL ] : NULL;
 #  ifdef GRAVITY
    real     *SendBuf_Pot        = ( SendGridData ) ? new real [ SendDataSizeFlu1v ]             : NULL;
+#  if ( MODEL == ELBDM )
+   real     *SendBuf_KickCorr   = ( SendGridData ) ? ELBDM_KickCorr_PrepareRedistribute( lv )   : NULL;
+#  endif
 #  ifdef STORE_POT_GHOST
    real     *SendBuf_PotExt     = ( SendGridData ) ? new real [ SendDataSizePotExt ]            : NULL;
 #  endif
@@ -578,6 +581,15 @@ void LB_RedistributeRealPatch( const int lv, real_par **ParAttFlt_Old, long_par 
 //       2.3 potential
          SendPtr = SendBuf_Pot + Send_NDisp_Flu1v[TRank] + (long)NDone_Patch[TRank]*FluSize1v;
          memcpy( SendPtr, &amr->patch[PotSg][lv][PID]->pot[0][0][0], FluSize1v*sizeof(real) );
+
+//       correction of the potential
+#        if ( MODEL == ELBDM )
+         if ( SendBuf_KickCorr != NULL )
+         {
+            SendPtr = SendBuf_KickCorr + Send_NDisp_Flu1v[TRank] + (long)NDone_Patch[TRank]*FluSize1v;
+            memcpy( SendPtr, ELBDM_KickCorr_GetTable( lv, PID ), FluSize1v*sizeof(real) );
+         }
+#        endif
 
 //       2.4 potential with ghost zones
 #        ifdef STORE_POT_GHOST
@@ -700,6 +712,12 @@ void LB_RedistributeRealPatch( const int lv, real_par **ParAttFlt_Old, long_par 
 //    --> it's fine since we will calculate potential AFTER invoking LB_Init_LoadBalance() in Init_GAMER()
       MPI_Alltoallv_GAMER( SendBuf_Pot, Send_NCount_Flu1v, Send_NDisp_Flu1v, MPI_GAMER_REAL,
                            RecvBuf_Pot, Recv_NCount_Flu1v, Recv_NDisp_Flu1v, MPI_GAMER_REAL, MPI_COMM_WORLD );
+
+//    correction of the potential
+#     if ( MODEL == ELBDM )
+      ELBDM_KickCorr_Redistribute( lv, SendBuf_KickCorr, Send_NCount_Flu1v, Send_NDisp_Flu1v, Recv_NCount_Flu1v, Recv_NDisp_Flu1v,
+                                   NRecv_Total_Patch );
+#     endif
 
 //    4.4 potential with ghost zones
 #     ifdef STORE_POT_GHOST
@@ -921,6 +939,11 @@ void LB_RedistributeRealPatch( const int lv, real_par **ParAttFlt_Old, long_par 
    if ( amr->NPatchComma[lv][1] != amr->num[lv] )
       Aux_Error( ERROR_INFO, "amr->NPatchComma[%d][1] (%d) != amr->num[%d] (%d) !!\n",
                  lv, amr->NPatchComma[lv][1], lv, amr->num[lv] );
+
+
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_KickCorr_RecordPosition( lv );
+#  endif
 
 
 // 7. record LB_IdxList_Real

@@ -14,6 +14,12 @@
 #define PMAT_NBATCH     64                                        // number of patch groups prepared at a time
 
 
+#if ( MODEL == ELBDM )
+// corrected kick (see ELBDM_KickCorr.cpp)
+extern int  ELBDM_KickCorr_Mode;                                  // potential to be used
+extern real (*ELBDM_KickCorr_Block)[ CUBE(PS1) ];                 // source term in all patches and ghost blocks
+#endif
+
 // data shared by the functions in this file and Poi_Close() during Poi_MatrixSolver()
 static int    Iteration = 0;                                      // 0: boundary potential from the coarse level
 static bool   WarmStart = false;                                  // iteration 0: add the correction of the previous step
@@ -413,6 +419,15 @@ static void PrepareSource( const int lv, const double PrepTime, real Src[][RHO_N
                            const int *PID0_List )
 {
 
+#  if ( MODEL == ELBDM )
+// second Poisson equation of the corrected kick
+   if ( ELBDM_KickCorr_Mode == 2  &&  !UseBlock )
+   {
+      ELBDM_KickCorr_PrepareSource( lv, PrepTime, Const, Src, NPG, PID0_List );
+      return;
+   }
+#  endif
+
    const int  M           = PMAT_RHO_NXT;
 #  ifdef COMOVING
    const bool Comoving    = true;
@@ -486,9 +501,11 @@ static void PrepareSource( const int lv, const double PrepTime, real Src[][RHO_N
                for (int k=Lo[2]; k<Hi[2]; k++)
                for (int j=Lo[1]; j<Hi[1]; j++)
                {
-                  if ( Block < NPatch )
+                  if ( Block < NPatch  ||  ELBDM_KickCorr_Mode == 2 )
                   {
-                     const real *In = amr->patch[FluSg][lv][Block]->fluid[DENS][ k-Off[2] ][ j-Off[1] ];
+                     const real *In = ( ELBDM_KickCorr_Mode == 2 )
+                                      ? ELBDM_KickCorr_Block[Block] + ( ( k-Off[2] )*PS1 + j-Off[1] )*PS1
+                                      : amr->patch[FluSg][lv][Block]->fluid[DENS][ k-Off[2] ][ j-Off[1] ];
 
                      for (int i=Lo[0]; i<Hi[0]; i++)  Rho[k][j][i] = In[ i-Off[0] ];
                   }
@@ -682,6 +699,9 @@ void Poi_Matrix_PrepareRHS( const int lv, const double PrepTime, real h_Rho_Arra
 #  pragma omp parallel
    {
       real Bnd[ CUBE(PMAT_POT_NXT) ], Cor[ CUBE(PMAT_POT_NXT) ], Crs[ CUBE(POT_NXT) ];
+#     if ( MODEL == ELBDM )
+      real Work[ CUBE(PS1) ];
+#     endif
 
 #     pragma omp for schedule( static )
       for (int p=0; p<8*NPG; p++)
@@ -718,7 +738,12 @@ void Poi_Matrix_PrepareRHS( const int lv, const double PrepTime, real h_Rho_Arra
 
             if ( SibPID < 0 )    continue;
 
+#           if ( MODEL == ELBDM )
+            const real (*SibPot)[PS1][PS1] = ( Iteration > 0 ) ? amr->patch[PotSg][lv][SibPID]->pot
+                                                               : ( const real (*)[PS1][PS1] )ELBDM_KickCorr_GetPot( lv, PotSg, SibPID, Work );
+#           else
             const real (*SibPot)[PS1][PS1] = amr->patch[PotSg][lv][SibPID]->pot;
+#           endif
 
             int Lo[3], Hi[3], Off[3], Lyr[3];
             for (int d=0; d<3; d++)
@@ -846,6 +871,9 @@ void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot,
    WarmTime  = TimeOld;
    WarmStart = ( amr->PotSg[lv] != SaveSg_Pot  &&  TimeOld < TimeNew  &&  TimeOld >= TimeC_Min  &&  TimeOld <= TimeC_Max );
    Unfold    = UseUnfoldedDensity( lv );
+#  if ( MODEL == ELBDM )
+   if ( ELBDM_KickCorr_Mode == 2 )  Unfold = false;
+#  endif
    DensSg    = SaveSg_Pot;
 
    const int NIter = ( WarmStart ) ? POT_NEIGHBOR_ITER : MAX( POT_NEIGHBOR_ITER, 2 );
@@ -855,10 +883,14 @@ void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot,
 #  if ( MODEL == ELBDM )
 // ghost blocks: also replace the interpolation of the density by that of the wave function
    UseBlock          = ELBDM_GhostBlock_Enabled( lv );
+
+// corrected kick: compute the source term of the correction in all patches and ghost blocks
+   if ( ELBDM_KickCorr_Mode == 2  &&  UseBlock )   ELBDM_GhostBlock_PrepareKickCorr( lv, TimeNew, Const );
+
    Poi_Matrix_UseGPU = ( UseBlock  &&  WarmStart  &&  NIter == 0  &&  !Unfold  &&
                          ELBDM_GhostBlock_SendDensityToGPU( lv, TimeNew, WarmTime ) );
 
-   if ( UseBlock  &&  !Poi_Matrix_UseGPU )
+   if ( UseBlock  &&  !Poi_Matrix_UseGPU  &&  ELBDM_KickCorr_Mode != 2 )
    {
       ELBDM_GhostBlock_SetTable( lv );
 
@@ -922,7 +954,16 @@ void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot,
 // 4. free memory
 // --> the fluid solver can reuse the ghost blocks in the next step if this level is not synchronized with its parent level yet
 #  if ( MODEL == ELBDM )
-   if ( TimeNew >= Time[lv-1]  ||  Mis_CompareRealValue( TimeNew, Time[lv-1], NULL, false )  )  ELBDM_GhostBlock_Invalidate( lv );
+// --> still required by the second Poisson equation of the corrected kick
+   if (  ELBDM_KickCorr_Mode != 1  &&
+         ( TimeNew >= Time[lv-1]  ||  Mis_CompareRealValue( TimeNew, Time[lv-1], NULL, false ) )  )
+      ELBDM_GhostBlock_Invalidate( lv );
+
+   if ( ELBDM_KickCorr_Mode == 2 )
+   {
+      delete [] ELBDM_KickCorr_Block;
+      ELBDM_KickCorr_Block = NULL;
+   }
 #  endif
 
    if ( Unfold )

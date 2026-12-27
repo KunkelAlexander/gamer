@@ -496,6 +496,7 @@ bool ELBDM_GhostBlock_Enabled( const int lv );
 void ELBDM_GhostBlock_SetTable( const int lv );
 void ELBDM_GhostBlock_Invalidate( const int lv );
 bool ELBDM_GhostBlock_IsReady( const int lv, const double PrepTime );
+void ELBDM_GhostBlock_PrepareKickCorr( const int lv, const double PrepTime, const double Const );
 bool ELBDM_GhostBlock_PreparePsi( const int lv, const double PrepTime );
 void ELBDM_GhostBlock_PreparePot( const int lv, const double PrepTime );
 void ELBDM_GhostBlock_Assemble( const int lv, const double PrepTime, const int NPG, const int *PID0_List,
@@ -691,6 +692,26 @@ bool   ELBDM_RefineMass_Active();
 void   ELBDM_RefineMass_NewSons( const int FaLv, const double FaDensSum, real *FData );
 void   ELBDM_RefineMass_RemoveSons( const int FaLv, const int FaPID, const int SonPID0 );
 void   ELBDM_RefineMass_End( const int FaLv );
+#ifdef GRAVITY
+const real* ELBDM_KickCorr_GetPot( const int lv, const int Sg, const int PID, real *Work );
+void   ELBDM_KickCorr_SetTimeStep( const int lv, const double dt );
+void   ELBDM_KickCorr_PrepareSource( const int lv, const double PrepTime, const double Const,
+                                     real Src[][RHO_NXT][RHO_NXT][RHO_NXT], const int NPG, const int *PID0_List );
+void   ELBDM_KickCorr_PrepareBlock( const int lv, const double PrepTime, const double Const, const int NPatch, const int NCF,
+                                    const int *CF_PID, const int *CF_Oct );
+void   ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_Pot, const double Poi_Coeff );
+void   ELBDM_KickCorr_UpdateBuffer( const int lv, const int Sg );
+void   ELBDM_KickCorr_Refine_Begin( const int FaLv );
+void   ELBDM_KickCorr_Refine_End( const int FaLv );
+#ifdef LOAD_BALANCE
+real*  ELBDM_KickCorr_PrepareRedistribute( const int lv );
+const real* ELBDM_KickCorr_GetTable( const int lv, const int PID );
+void   ELBDM_KickCorr_Redistribute( const int lv, real *SendBuf, long *Send_NCount, long *Send_NDisp, long *Recv_NCount, long *Recv_NDisp,
+                                    const int NRecv );
+void   ELBDM_KickCorr_RecordPosition( const int lv );
+void   ELBDM_KickCorr_Rebuild();
+#endif
+#endif
 #ifdef SUPPORT_FFTW
 void   CPU_ELBDMSolver_FFT( const real dt, const double PrepTime, const int SaveSg );
 #endif

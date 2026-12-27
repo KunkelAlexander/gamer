@@ -463,7 +463,8 @@ void CUFLU_ELBDM_GhostBlock_Assemble( real g_Fluid[][FLU_NIN][ CUBE(FLU_NXT) ], 
 // Parameter   :  g_Rho       : Array to store the source term
 //                g_Group     : Indices of the target patch groups
 //                g_LocalPos  : Position (x + 2*y + 4*z) of the eight patches in a patch group
-//                g_Blk       : Potential at the previous step
+//                g_OldPot    : Potential at the previous step
+//                OldStride   : The potential of block B is stored in g_OldPot[ B*OldStride + OldOffset ]
 //                g_Dens      : Density at the target time
 //                NPatch      : Block indices >= NPatch are ghost blocks
 //                WO/WN[2]    : Weights of the coarse potential at the old/new times for the [target time/previous step]
@@ -472,7 +473,8 @@ void CUFLU_ELBDM_GhostBlock_Assemble( real g_Fluid[][FLU_NIN][ CUBE(FLU_NXT) ], 
 //-------------------------------------------------------------------------------------------------------
 __global__
 void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_Group[], const int g_LocalPos[],
-                                    const int g_Table[][64], const real g_Blk[][3][ CUBE(PS1) ], const real g_Dens[][ CUBE(PS1) ],
+                                    const int g_Table[][64], const real g_OldPot[][ CUBE(PS1) ], const int OldStride,
+                                    const int OldOffset, const real g_Dens[][ CUBE(PS1) ],
                                     const real g_CrsPot[][2][ CUBE(PS1) ], const int g_Nbr[][27], const int NPatch,
                                     const real WO0, const real WN0, const real WO1, const real WN1,
                                     const real RhoSubtract, const real Const )
@@ -613,7 +615,7 @@ void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_G
          const bool Sib = ( Blk < NPatch );
          real Pot = GB_Quad( s_F1[ (Sib)?1:0 ] + b1, B, b2 + Shift, Wgt );
 
-         if ( Sib )  Pot += g_Blk[Blk][2][ ( (g[2]%PS1)*PS1 + g[1]%PS1 )*PS1 + g[0]%PS1 ];
+         if ( Sib )  Pot += g_OldPot[ Blk*OldStride + OldOffset ][ ( (g[2]%PS1)*PS1 + g[1]%PS1 )*PS1 + g[0]%PS1 ];
 
          s_F2[n] = Pot;
       }
