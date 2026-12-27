@@ -381,6 +381,13 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
       const double dt_Kick = dt_SubStep;
 #     endif
 
+//    include the mass only resolved on finer levels in the source of gravity
+#     if ( MODEL == ELBDM )
+      if ( UsePot  &&  OPT__SELF_GRAVITY )
+      TIMING_FUNC(   ELBDM_CoveredDensity( lv, SaveSg_Flu, 1-SaveSg_Flu, false ),
+                     Timer_Gra_Advance[lv],   TIMER_ON   );
+#     endif
+
       if ( OPT__VERBOSE  &&  MPI_Rank == 0 )
          Aux_Message( stdout, "   Lv %2d: Gra_AdvanceDt, counter = %8ld ... ", lv, AdvanceCounter[lv] );
 

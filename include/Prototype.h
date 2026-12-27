@@ -674,6 +674,7 @@ bool   ELBDM_Flag_EngyDensity( const int i, const int j, const int k, const real
 bool   ELBDM_Flag_Interference( const int i, const int j, const int k, const real Var1D[], const double QPThreshold,
                                 const double DensThreshold, const double LapPhaseThreshold, const bool OnlyAtExtrema );
 void   ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFluSg );
+void   ELBDM_CoveredDensity( const int lv, const int FluSgNew, const int FluSgOld, const bool Buffer );
 real   ELBDM_UnwrapPhase( const real Phase_Ref, const real Phase_Wrapped );
 real   ELBDM_SetTaylor3Coeff( const real dt, const real dh, const real Eta );
 void   ELBDM_RemoveMotionCM();

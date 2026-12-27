@@ -343,6 +343,17 @@ void ELBDM_RefineMass_End( const int FaLv )
             Aux_Error( ERROR_INFO, "derefined father (FaLv %d, PID %d) still has sons (%d) !!\n",
                        FaLv, PID, amr->patch[0][FaLv][PID]->son );
 
+//       the density of refined patches can differ from the square of the wave function (OPT__RESTRICT_GHOST == 2)
+         if ( Wave )
+         {
+            real (*Fluid)[PS1][PS1][PS1] = amr->patch[FluSg][FaLv][PID]->fluid;
+
+            for (int k=0; k<PS1; k++)
+            for (int j=0; j<PS1; j++)
+            for (int i=0; i<PS1; i++)
+               Fluid[DENS][k][j][i] = SQR( Fluid[REAL][k][j][i] ) + SQR( Fluid[IMAG][k][j][i] );
+         }
+
          const double FaMass = SumDens( FaLv, PID )*dv;
          const double f      = MassFactor( MassAll[t], FaMass, RM_MaxDevDe, RM_Stat[RM_NCLAMP_DE], RM_Stat[RM_NSKIP_DE] );
 

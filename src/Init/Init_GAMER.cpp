@@ -255,6 +255,28 @@ void Init_GAMER( int *argc, char ***argv )
 #  endif
 
 
+// restore the wave function of refined patches after restart for OPT__RESTRICT_GHOST == 2
+// --> the density of these patches differs from the square of the wave function (see ELBDM_RestrictGhostZone()), while the
+//     wave function reconstructed from the density and phase in the restart file does not
+#  if ( MODEL == ELBDM )
+   if ( OPT__INIT == INIT_BY_RESTART  &&  OPT__RESTRICT_GHOST == 2  &&  OPT__FIXUP_RESTRICT )
+   for (int lv=MAX_LEVEL-1; lv>=0; lv--)
+   {
+      if ( NPatchTotal[lv+1] == 0  ||  !amr->use_wave_flag[lv] )  continue;
+
+      Flu_FixUp_Restrict( lv, amr->FluSg[lv+1], amr->FluSg[lv], amr->MagSg[lv+1], amr->MagSg[lv], NULL_INT, NULL_INT,
+                          _DENS|_REAL|_IMAG, _NONE, OPT__RESTRICT_GHOST );
+
+#     ifdef LOAD_BALANCE
+      LB_GetBufferData( lv, amr->FluSg[lv], amr->MagSg[lv], NULL_INT, DATA_RESTRICT, _DENS|_REAL|_IMAG, _NONE, NULL_INT );
+#     endif
+
+      Buf_GetBufferData( lv, amr->FluSg[lv], amr->MagSg[lv], NULL_INT, DATA_GENERAL, _DENS|_REAL|_IMAG, _NONE,
+                         Flu_ParaBuf, USELB_YES );
+   }
+#  endif
+
+
 // ensure B field consistency on the shared interfaces between sibling patches
 #  ifdef MHD
    if ( OPT__SAME_INTERFACE_B == SAME_INTERFACE_B_YES )

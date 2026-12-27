@@ -36,8 +36,13 @@
 //                       wave function is only resolved by ~4 cells per wavelength on the father level
 //                       --> rescaling the wave function would introduce errors, which enter the coarse cells next to
 //                           coarse-fine boundaries when evolving the father level
-//                   --> mass in the father cells is only approximately conserved, but these cells do not contribute to the total
-//                       mass as long as they are refined. Enable OPT__RESCALE_REFINE_MASS to conserve mass when removing sons.
+//                   --> The stored density is still the conservative one in note 2 and thus differs from the square of the
+//                       wave function. It is only used as the source of gravity on the father level.
+//                       --> Otherwise gravity on the father level would miss the mass of the structures that are only
+//                           resolved on finer levels. See also ELBDM_CoveredDensity().
+//                   --> Enable OPT__RESCALE_REFINE_MASS to conserve mass when removing sons.
+//                8. If the sons have sons themselves, average the density stored on level "FaLv+1" instead of the square of the
+//                   wave function for the same reason
 //
 // Parameter   :  FaLv     : Father level to be corrected
 //                SonFluSg : Fluid sandglass at level "FaLv+1"
@@ -70,6 +75,10 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
    real (*FluIn)[2][NFine][NFine][NFine] = new real [ MIN(NPG,NPGBatch) ][2][NFine][NFine][NFine];
    real (*FaOut)[3][PS1][PS1][PS1]       = new real [ NPG               ][3][PS1][PS1][PS1];
 
+// density stored on level "FaLv+1" (see note 8)
+   const bool UseSonDens = ( OPT__RESTRICT_GHOST == 2  &&  SonLv < TOP_LEVEL  &&  NPatchTotal[SonLv+1] > 0 );
+   real (*DensIn)[NFine][NFine][NFine]   = ( UseSonDens ) ? new real [ MIN(NPG,NPGBatch) ][NFine][NFine][NFine] : NULL;
+
    for (int t=0; t<NPG; t++)  PID0[t] = 8*t;
 
 
@@ -85,6 +94,12 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
 
       Prepare_PatchData( SonLv, amr->FluSgTime[SonLv][SonFluSg], FluIn[0][0][0][0], NULL, NGhost, NPGNow, PID0+Disp,
                          _REAL|_IMAG, _NONE, OPT__FLU_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No,
+                         OPT__BC_FLU, BC_POT_NONE, NoFloor, NoFloor, NoFloor, NoFloor, DE_Consistency_No );
+
+//    --> the interpolation scheme is irrelevant since the exchange across coarse-fine faces will be compensated
+      if ( UseSonDens )
+      Prepare_PatchData( SonLv, amr->FluSgTime[SonLv][SonFluSg], DensIn[0][0][0], NULL, NGhost, NPGNow, PID0+Disp,
+                         _DENS, _NONE, INT_CQUAD, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No,
                          OPT__BC_FLU, BC_POT_NONE, NoFloor, NoFloor, NoFloor, NoFloor, DE_Consistency_No );
 
 
@@ -117,7 +132,8 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
          for (int k=0; k<NFine; k++)
          for (int j=0; j<NFine; j++)
          for (int i=0; i<NFine; i++)
-            Rho[k][j][i] = (real)( Re[k][j][i]*Re[k][j][i] + Im[k][j][i]*Im[k][j][i] );
+            Rho[k][j][i] = ( UseSonDens ) ? DensIn[t][k][j][i]
+                                          : (real)( Re[k][j][i]*Re[k][j][i] + Im[k][j][i]*Im[k][j][i] );
 
 //       3-1. average over 2^3 cells
          for (int k=0; k<NBox; k++)
@@ -239,7 +255,7 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
          {
             const double R    = Psi[0][k][j][i];
             const double I    = Psi[1][k][j][i];
-            const double Dens = ( WaveOnly ) ? R*R + I*I : New[k][j][i]*Rescale;
+            const double Dens = New[k][j][i]*Rescale;
 
             FaOut[Disp+t][0][k][j][i] = (real)Dens;
 
@@ -313,9 +329,80 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
 
    delete [] PID0;
    delete [] FluIn;
+   delete [] DensIn;
    delete [] FaOut;
 
 } // FUNCTION : ELBDM_RestrictGhostZone
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_CoveredDensity
+// Description :  Correct the density of refined patches after evolving the wave function, so that the source of gravity
+//                includes the mass that is only resolved on finer levels
+//
+// Note        :  1. For OPT__RESTRICT_GHOST == 2 on wave levels
+//                   --> ELBDM_RestrictGhostZone() stores the conservative density of the finer level, which differs from the
+//                       square of the restricted wave function
+//                   --> Add this difference at the previous time to the density at the current time
+//                2. Refined patches only; does not change the wave function
+//                3. No MPI communication. For buffer patches, whether or not they are refined is determined by the data.
+//
+// Parameter   :  lv       : Target refinement level
+//                FluSgNew : Sandglass of the evolved data
+//                FluSgOld : Sandglass of the data at the previous time
+//                Buffer   : true/false --> work on the sibling-buffer/real patches
+//-------------------------------------------------------------------------------------------------------
+void ELBDM_CoveredDensity( const int lv, const int FluSgNew, const int FluSgOld, const bool Buffer )
+{
+
+   if ( OPT__RESTRICT_GHOST != 2  ||  !OPT__FIXUP_RESTRICT  ||  !amr->use_wave_flag[lv]  ||  lv == TOP_LEVEL )   return;
+   if ( NPatchTotal[lv+1] == 0 )    return;
+
+   const int  PID_Start = ( Buffer ) ? amr->NPatchComma[lv][1] : 0;
+   const int  PID_End   = ( Buffer ) ? amr->NPatchComma[lv][3] : amr->NPatchComma[lv][1];
+#  ifdef FLOAT8
+   const real RoundOff  = 1.0e-11;
+#  else
+   const real RoundOff  = 1.0e-5;
+#  endif
+
+#  pragma omp parallel for schedule( runtime )
+   for (int PID=PID_Start; PID<PID_End; PID++)
+   {
+      if ( !Buffer  &&  amr->patch[0][lv][PID]->son == -1 )    continue;
+
+      if ( amr->patch[FluSgNew][lv][PID]->fluid == NULL  ||  amr->patch[FluSgOld][lv][PID]->fluid == NULL )    continue;
+
+            real *New_D = amr->patch[FluSgNew][lv][PID]->fluid[DENS][0][0];
+      const real *New_R = amr->patch[FluSgNew][lv][PID]->fluid[REAL][0][0];
+      const real *New_I = amr->patch[FluSgNew][lv][PID]->fluid[IMAG][0][0];
+      const real *Old_D = amr->patch[FluSgOld][lv][PID]->fluid[DENS][0][0];
+      const real *Old_R = amr->patch[FluSgOld][lv][PID]->fluid[REAL][0][0];
+      const real *Old_I = amr->patch[FluSgOld][lv][PID]->fluid[IMAG][0][0];
+
+      real Diff[ CUBE(PS1) ];
+      bool Refined = !Buffer;
+
+      for (int t=0; t<CUBE(PS1); t++)
+      {
+         Diff[t] = Old_D[t] - ( SQR(Old_R[t]) + SQR(Old_I[t]) );
+
+         if ( FABS(Diff[t]) > RoundOff*Old_D[t] )  Refined = true;
+      }
+
+      if ( !Refined )   continue;
+
+      for (int t=0; t<CUBE(PS1); t++)
+      {
+         const real Dens = SQR(New_R[t]) + SQR(New_I[t]);
+
+//       keep the density positive
+         New_D[t] = MAX( Dens + Diff[t], (real)0.1*Dens );
+      }
+   } // for (int PID=PID_Start; PID<PID_End; PID++)
+
+} // FUNCTION : ELBDM_CoveredDensity
 
 
 

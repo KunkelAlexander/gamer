@@ -129,6 +129,9 @@ void Poi_GetBufferDensity( const int lv, const int FluSg, const bool WithKick )
             for (int i=0; i<PS1; i++)
                Fluid[DENS][k][j][i] = SQR( Fluid[REAL][k][j][i] ) + SQR( Fluid[IMAG][k][j][i] );
          }
+
+//       same correction as for the real patches
+         ELBDM_CoveredDensity( lv, FluSg, 1-FluSg, true );
       }
 
       return;
