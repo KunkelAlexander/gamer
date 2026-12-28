@@ -438,11 +438,14 @@ six cells per wavelength when `Refine` is 0.003.
 `Refine` (negative=off), `Keep` (threshold for patches that are already refined; negative=`Refine/4`),
 `DensFloor` (below this density, the error is measured relative to `DensFloor` instead of the local density), and
 `Buffer` (also flag siblings within this number of cells of the unresolved waves, 0 ~ `PATCH_SIZE`).
-Recommended for comoving simulations: `0.003  0.0015  50  4` on all levels. `DensFloor=50` is roughly the local density at the
+Recommended for comoving simulations: `0.0015  0.0015  50  4` on all levels, i.e., the same threshold to create and to remove
+patches. The resolution is always measured on the level that would remain, so patches are only removed where the next coarser level
+has more than 3.6 cells per wavelength. `DensFloor=50` is roughly the local density at the
 virial radius of a halo in units of the mean density. `Buffer=4` is the distance a barely resolved wave travels within
 [REGRID_COUNT](#REGRID_COUNT)=4 steps with `DT__FLUID=0.35`.
-In tests with three halos, `Refine` &#8805; 0.005 refined too late in a collapse, and 0.001 required 2 to 3 times more patches without
-a significant gain. `Keep=Refine/4` required up to twice as many patches as `Keep=Refine/2`.
+A single threshold of 0.003 increased the density error 2 to 6 times in one of the test halos, and 0.001 required 2 to 3 times more
+patches without a significant gain. `Keep < Refine` reduces the number of patches that are created and removed repeatedly,
+but refines later. In the tests it did not reduce the error or the number of patches.
 An example file can be found at `example/input/Input__Flag_WaveError`.
 The criterion does not use `FLAG_BUFFER_SIZE`.
 The predicted error on each level and the number of patches above several thresholds are recorded in the file `Record__FlagWaveError`.
