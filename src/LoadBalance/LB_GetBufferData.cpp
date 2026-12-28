@@ -194,6 +194,17 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
    long *Recv_NDisp  = new long [MPI_NRank];
 
 
+// entire patches are required for ParaBuf == PS1 regardless of the sibling directions
+// --> send each patch only once instead of once per direction (bit 26 represents the entire patch)
+// --> only used for DATA_GENERAL, DATA_AFTER_REFINE, POT_FOR_POISSON, and POT_AFTER_REFINE
+#  ifdef MHD
+   const bool EntirePatch = ( ParaBuf == PS1  &&  !ExchangeMag );
+#  else
+   const bool EntirePatch = ( ParaBuf == PS1 );
+#  endif
+#  define SIB_TO_EXCHANGE( sib )    (  ( EntirePatch && (sib) != 0 ) ? (1<<26) : (sib)  )
+
+
 // 1. set up the number of elements to be sent and received in each cell and the send/recv lists
 // ============================================================================================================
    switch ( GetBufMode )
@@ -368,16 +379,20 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
             for (int t=0; t<Send_NList[r]; t++)
             {
-               if ( Send_SibList[r][t] != 0 )
+               const int SSib = SIB_TO_EXCHANGE( Send_SibList[r][t] );
+
+               if ( SSib != 0 )
                for (int s=0; s<27; s++)
-                  if ( Send_SibList[r][t] & (1<<s) )  Send_NCount[r] += (long)DataUnit_Buf[s];
+                  if ( SSib & (1<<s) )  Send_NCount[r] += (long)DataUnit_Buf[s];
             }
 
             for (int t=0; t<Recv_NList[r]; t++)
             {
-               if ( Recv_SibList[r][t] != 0 )
+               const int RSib = SIB_TO_EXCHANGE( Recv_SibList[r][t] );
+
+               if ( RSib != 0 )
                for (int s=0; s<27; s++)
-                  if ( Recv_SibList[r][t] & (1<<s) )  Recv_NCount[r] += (long)DataUnit_Buf[s];
+                  if ( RSib & (1<<s) )  Recv_NCount[r] += (long)DataUnit_Buf[s];
             }
          }
          break; // cases DATA_GENERAL, DATA_AFTER_REFINE, POT_FOR_POISSON, POT_AFTER_REFINE
@@ -612,7 +627,7 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
             for (int t=0; t<Send_NList[r]; t++)
             {
                const int SPID = Send_IDList [r][t];   // both SPID and SSib are sorted
-               const int SSib = Send_SibList[r][t];
+               const int SSib = SIB_TO_EXCHANGE( Send_SibList[r][t] );
 
 #              ifdef GAMER_DEBUG
                if ( ExchangeFlu )
@@ -1143,7 +1158,7 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
             for (int t=0; t<Recv_NList[r]; t++)
             {
                const int RPID = Recv_IDList [r][ Recv_IDList_IdxTable[r][t] ];   // Recv_IDList is unsorted
-               const int RSib = Recv_SibList[r][t];                              // Recv_SibList is sorted
+               const int RSib = SIB_TO_EXCHANGE( Recv_SibList[r][t] );           // Recv_SibList is sorted
 
 #              ifdef GAMER_DEBUG
                if ( ExchangeFlu )

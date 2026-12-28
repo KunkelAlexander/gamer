@@ -676,6 +676,12 @@ bool   ELBDM_Flag_Interference( const int i, const int j, const int k, const rea
                                 const double DensThreshold, const double LapPhaseThreshold, const bool OnlyAtExtrema );
 void   ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFluSg );
 bool   ELBDM_PotSync_IsCoarse( const int lv );
+bool   ELBDM_PotSync_GetBufferPot( const int lv, const int PotSg );
+#ifdef LOAD_BALANCE
+bool   ELBDM_PotSync_GetBufferFluid( const int lv, const int FluSg );
+void   ELBDM_PotSync_FixUp_Begin( const int lv );
+bool   ELBDM_PotSync_FixUp_End( const int lv );
+#endif
 void   ELBDM_PotSync_Begin( const int lv, const double TimeOld, const double TimeNew, const double dt );
 void   ELBDM_PotSync_Solve( const int SyncLv, const double Time_t );
 void   ELBDM_CoveredDensity( const int lv, const int FluSgNew, const int FluSgOld, const bool Buffer );

@@ -244,6 +244,9 @@ void Gra_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, co
 
 //       note that the MPI bandwidth achieved in the following command may be much lower than normal
 //       because of switching back from the MPI buffer used by FFTW
+#        if ( MODEL == ELBDM )
+         if (  !ELBDM_PotSync_GetBufferPot( lv, SaveSg_Pot )  )
+#        endif
          TIMING_FUNC(   Buf_GetBufferData( lv, NULL_INT, NULL_INT, SaveSg_Pot, POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES ),
                         Timer_GetBuf[lv][1],   Timing  );
 

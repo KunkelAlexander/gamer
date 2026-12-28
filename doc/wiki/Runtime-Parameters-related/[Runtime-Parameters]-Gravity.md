@@ -123,8 +123,12 @@ at the end of a coarse step relies on the density predicted by the coarse level 
 leads to errors of a few percent in a fast changing potential (e.g., mergers).
 The recommended value is `MAX_LEVEL`-1. It is as accurate as sharing the time-step among all these levels
 ([[OPT__DT_SYNC_LV | [Runtime-Parameters]-Timestep#OPT__DT_SYNC_LV]]) but much cheaper, especially for large simulation domains: each coarse level
-requires one additional solution of the Poisson equation and three MPI exchanges (density, wave function, and potential) per step
-of level `OPT__POT_SYNC_LV`, but no additional steps of the wave function.
+requires one additional solution of the Poisson equation and the MPI exchange of the density and potential per step
+of level `OPT__POT_SYNC_LV`, but no additional steps of the wave function. The wave function is only exchanged next to the coarse-fine
+boundaries. This option also reduces the MPI traffic after the fix-up operations since only the changed patches are exchanged.
+It works best together with [[OPT__ELBDM_KICK_CORR | [Runtime-Parameters]-ELBDM#OPT__ELBDM_KICK_CORR]]=1,
+[[OPT__DT_GRAVITY_LEAF | [Runtime-Parameters]-ELBDM#OPT__DT_GRAVITY_LEAF]]=1, and [[DT__GRAVITY | [Runtime-Parameters]-Timestep#DT__GRAVITY]]=0.25,
+which reduce the number of steps on level `OPT__POT_SYNC_LV` and thus the number of synchronized Poisson solvers.
 Set [[OPT__DT_SYNC_LV | [Runtime-Parameters]-Timestep#OPT__DT_SYNC_LV]]=0 when using this option. If the highest populated level is lower than
 `OPT__POT_SYNC_LV`, that level is used instead.
     * **Restriction:**

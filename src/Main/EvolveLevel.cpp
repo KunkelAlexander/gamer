@@ -683,8 +683,18 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 //    8. update MPI buffers
 // ===============================================================================================
 //    exchange the updated fluid field in the buffer patches
+#     if ( MODEL == ELBDM  &&  defined GRAVITY  &&  defined LOAD_BALANCE )
+      if ( PotByFiner )
+      TIMING_FUNC(   FluBufferDone = ELBDM_PotSync_GetBufferFluid( lv, SaveSg_Flu ),
+                     Timer_GetBuf[lv][2],   TIMER_ON   );
+#     endif
+
       if ( !FluBufferDone )
-      TIMING_FUNC(   Buf_GetBufferData( lv, SaveSg_Flu, SaveSg_Mag, NULL_INT, DATA_GENERAL,
+      TIMING_FUNC(
+#                    if ( MODEL == ELBDM  &&  defined GRAVITY  &&  defined LOAD_BALANCE )
+                     if (  !( PotByFiner && ELBDM_PotSync_GetBufferFluid( lv, SaveSg_Flu ) )  )
+#                    endif
+                     Buf_GetBufferData( lv, SaveSg_Flu, SaveSg_Mag, NULL_INT, DATA_GENERAL,
                                         _TOTAL, _MAG, Flu_ParaBuf, USELB_YES ),
                      Timer_GetBuf[lv][2],   TIMER_ON   );
 
@@ -804,6 +814,12 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
          Hydro_RestoreEint_Backup( lv, amr->FluSg[lv], amr->MagSg[lv] );
 #        endif
 
+//       OPT__POT_SYNC_LV: only exchange the data changed by the fix-up operations
+#        if ( MODEL == ELBDM  &&  defined GRAVITY  &&  defined LOAD_BALANCE )
+         TIMING_FUNC(   ELBDM_PotSync_FixUp_Begin( lv ),
+                        Timer_FixUp[lv],   TIMER_ON   );
+#        endif
+
 //       12-1. use the average data on fine grids to correct the coarse-grid data
          if ( OPT__FIXUP_RESTRICT )
          {
@@ -897,6 +913,14 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 
 //       12-4. exchange the updated data
 //       use data exchange mode DATA_GENERAL for Flu_ParaBuf == PATCH_SIZE in order to support MPI
+         bool FixUpBufferDone = false;
+
+#        if ( MODEL == ELBDM  &&  defined GRAVITY  &&  defined LOAD_BALANCE )
+         TIMING_FUNC(   FixUpBufferDone = ELBDM_PotSync_FixUp_End( lv ),
+                        Timer_GetBuf[lv][3],   TIMER_ON   );
+#        endif
+
+         if ( !FixUpBufferDone )
 #        ifdef MHD
          if ( OPT__FIXUP_FLUX  ||  OPT__FIXUP_RESTRICT  ||  OPT__FIXUP_ELECTRIC )
 #        else
