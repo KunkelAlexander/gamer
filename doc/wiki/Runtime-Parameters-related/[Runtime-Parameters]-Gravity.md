@@ -7,6 +7,7 @@ Parameters described on this page:
 [SOR_MIN_ITER](#SOR_MIN_ITER), &nbsp;
 [POT_STENCIL_ORDER](#POT_STENCIL_ORDER), &nbsp;
 [POT_NEIGHBOR_ITER](#POT_NEIGHBOR_ITER), &nbsp;
+[OPT__POT_SYNC_LV](#OPT__POT_SYNC_LV), &nbsp;
 [MG_MAX_ITER](#MG_MAX_ITER), &nbsp;
 [MG_NPRE_SMOOTH](#MG_NPRE_SMOOTH), &nbsp;
 [MG_NPOST_SMOOTH](#MG_NPOST_SMOOTH), &nbsp;
@@ -104,13 +105,32 @@ Only applicable when adopting the compilation option
 * #### `POT_NEIGHBOR_ITER` &ensp; (&#8805;0) &ensp; [0]
     * **Description:**
 Number of additional iterations per step in which the boundary potential of a patch is replaced by the latest solution of its
-sibling patches. Each iteration requires one MPI exchange of the potential. It is usually unnecessary when all but
-the finest level share the same timestep ([[OPT__DT_SYNC_LV | [Runtime-Parameters]-Timestep#OPT__DT_SYNC_LV]]=`MAX_LEVEL`-1) since the correction of the
-boundary potential from the previous step already acts as an iteration. With sub-cycling on several levels, zero iterations can leave errors of
+sibling patches. Each iteration requires one MPI exchange of the potential. It is usually unnecessary with
+[OPT__POT_SYNC_LV](#OPT__POT_SYNC_LV)=`MAX_LEVEL`-1 since the correction of the
+boundary potential from the previous step already acts as an iteration. With unsynchronized gravity, zero iterations can leave errors of
 a few percent in a fast changing potential (e.g., mergers). At least two iterations are always performed without a previous step
 (e.g., during initialization).
     * **Restriction:**
 Only for [POT_STENCIL_ORDER](#POT_STENCIL_ORDER)=6.
+
+<a name="OPT__POT_SYNC_LV"></a>
+* #### `OPT__POT_SYNC_LV` &ensp; (0=off, 1 &#8804; input < NLEVEL) &ensp; [0]
+    * **Description:**
+Synchronize gravity on levels 0 to `OPT__POT_SYNC_LV` but not the time-steps of the wave function (ELBDM only). Levels below `OPT__POT_SYNC_LV`
+still take their own large steps. Their potential is solved at every step of level `OPT__POT_SYNC_LV`, using the density of the
+finer levels in the refined regions and the wave function interpolated in time elsewhere. Without this option, the potential
+at the end of a coarse step relies on the density predicted by the coarse level in the refined regions. This delays the motion of halos and
+leads to errors of a few percent in a fast changing potential (e.g., mergers).
+The recommended value is `MAX_LEVEL`-1. It is as accurate as sharing the time-step among all these levels
+([[OPT__DT_SYNC_LV | [Runtime-Parameters]-Timestep#OPT__DT_SYNC_LV]]) but much cheaper, especially for large simulation domains: each coarse level
+requires one additional solution of the Poisson equation and three MPI exchanges (density, wave function, and potential) per step
+of level `OPT__POT_SYNC_LV`, but no additional steps of the wave function.
+Set [[OPT__DT_SYNC_LV | [Runtime-Parameters]-Timestep#OPT__DT_SYNC_LV]]=0 when using this option. If the highest populated level is lower than
+`OPT__POT_SYNC_LV`, that level is used instead.
+    * **Restriction:**
+Only for [POT_STENCIL_ORDER](#POT_STENCIL_ORDER)=6, [[OPT__ELBDM_KDK | [Runtime-Parameters]-ELBDM#OPT__ELBDM_KDK]]=1, and
+[[OPT__FIXUP_RESTRICT | [Runtime-Parameters]-Hydro#OPT__FIXUP_RESTRICT]]=1. For `ELBDM_HYBRID`, it must not be lower than the first wave level.
+Does not support OPT__UNFOLD_DENS, OPT__MINIMIZE_MPI_BARRIER, OPT__EXT_POT, OPT__EXT_ACC, source terms, OPT__RESET_FLUID, and particles.
 
 <a name="MG_MAX_ITER"></a>
 * #### `MG_MAX_ITER` &ensp; (&#8805;0; <0 &#8594; set to default) &ensp; [single precision=10, double precision=20]

@@ -374,6 +374,13 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 // ===============================================================================================
 
 
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+//    OPT__POT_SYNC_LV: potential on this level is solved by a finer level (see ELBDM_PotSync.cpp)
+      const bool PotByFiner = ( UsePot  &&  ELBDM_PotSync_IsCoarse(lv) );
+#     else
+      const bool PotByFiner = false;
+#     endif
+
       bool FluBufferDone = false;   // whether the fluid data in the buffer patches have been updated by Poi_KickBufferPatch()
 
 //    4. Poisson + gravity solver
@@ -386,11 +393,18 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
       const double dt_Kick = dt_SubStep;
 #     endif
 
+      if ( !PotByFiner )
+      {
 //    include the mass only resolved on finer levels in the source of gravity
 #     if ( MODEL == ELBDM )
       if ( UsePot  &&  OPT__SELF_GRAVITY )
       TIMING_FUNC(   ELBDM_CoveredDensity( lv, SaveSg_Flu, 1-SaveSg_Flu, false ),
                      Timer_Gra_Advance[lv],   TIMER_ON   );
+#     endif
+
+//    solve the potential on all coarser levels at the same time
+#     if ( MODEL == ELBDM )
+      if ( UsePot  &&  OPT__SELF_GRAVITY  &&  lv <= OPT__POT_SYNC_LV )   ELBDM_PotSync_Solve( lv, TimeNew );
 #     endif
 
       if ( OPT__VERBOSE  &&  MPI_Rank == 0 )
@@ -487,6 +501,7 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
       } // if ( lv == 0 ) ... else ...
 
       if ( OPT__VERBOSE  &&  MPI_Rank == 0 )    Aux_Message( stdout, "done\n" );
+      } // if ( !PotByFiner )
 #     endif // #ifdef GRAVITY
 // ===============================================================================================
 
@@ -681,6 +696,13 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
                      Timer_GetBuf[lv][1],   TIMER_ON   );
 #     endif
 
+
+//    OPT__POT_SYNC_LV: start the step on a coarse level
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+      if ( PotByFiner )
+      TIMING_FUNC(   ELBDM_PotSync_Begin( lv, TimeOld, TimeNew, dt_SubStep ),
+                     Timer_Gra_Advance[lv],   TIMER_ON   );
+#     endif
 
 //    9. update tracer particles
 // ===============================================================================================

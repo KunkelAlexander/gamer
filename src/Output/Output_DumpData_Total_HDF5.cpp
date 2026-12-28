@@ -2934,6 +2934,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Pot_StencilOrder            = POT_STENCIL_ORDER;
    InputPara.Pot_FFT_Symbol              = POT_FFT_SYMBOL;
    InputPara.Pot_NeighborIter            = POT_NEIGHBOR_ITER;
+   InputPara.Opt__PotSyncLv              = OPT__POT_SYNC_LV;
    InputPara.Opt__ExtAcc             = OPT__EXT_ACC;
    InputPara.Opt__ExtPot             = OPT__EXT_POT;
    InputPara.ExtPotTable_Name        = EXT_POT_TABLE_NAME;
@@ -4096,6 +4097,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Pot_StencilOrder",        HOFFSET(InputPara_t,Pot_StencilOrder      ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Pot_FFT_Symbol",          HOFFSET(InputPara_t,Pot_FFT_Symbol        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Pot_NeighborIter",        HOFFSET(InputPara_t,Pot_NeighborIter      ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__PotSyncLv",          HOFFSET(InputPara_t,Opt__PotSyncLv        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ExtAcc",             HOFFSET(InputPara_t,Opt__ExtAcc            ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__ExtPot",             HOFFSET(InputPara_t,Opt__ExtPot            ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "ExtPotTable_Name",        HOFFSET(InputPara_t,ExtPotTable_Name       ), H5_TypeID_VarStr            );

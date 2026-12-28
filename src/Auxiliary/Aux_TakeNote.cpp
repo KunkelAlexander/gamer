@@ -1501,6 +1501,7 @@ void Aux_TakeNote()
       fprintf( Note, "SOR_MIN_ITER                   % d\n",      SOR_MIN_ITER            );
       fprintf( Note, "POT_STENCIL_ORDER              % d\n",      POT_STENCIL_ORDER       );
       fprintf( Note, "POT_NEIGHBOR_ITER              % d\n",      POT_NEIGHBOR_ITER       );
+      fprintf( Note, "OPT__POT_SYNC_LV               % d\n",      OPT__POT_SYNC_LV        );
       fprintf( Note, "POT_FFT_SYMBOL                % d\n",      POT_FFT_SYMBOL          );
 #     elif ( POT_SCHEME == MG )
       fprintf( Note, "MG_MAX_ITER                    % d\n",      MG_MAX_ITER             );

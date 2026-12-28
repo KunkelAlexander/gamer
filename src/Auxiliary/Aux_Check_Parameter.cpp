@@ -1727,6 +1727,31 @@ void Aux_Check_Parameter()
          Aux_Message( stderr, "WARNING : POT_FFT_SYMBOL = 1 is recommended for POT_STENCIL_ORDER = 6 !!\n" );
    }
 
+   if ( OPT__POT_SYNC_LV > 0 )
+   {
+#     if ( MODEL == ELBDM )
+      if ( POT_STENCIL_ORDER != 6  ||  !OPT__SELF_GRAVITY  ||  !OPT__FIXUP_RESTRICT  ||  !OPT__ELBDM_KDK )
+         Aux_Error( ERROR_INFO, "OPT__POT_SYNC_LV must work with POT_STENCIL_ORDER = 6, OPT__SELF_GRAVITY, OPT__FIXUP_RESTRICT, and OPT__ELBDM_KDK !!\n" );
+
+      if ( OPT__MINIMIZE_MPI_BARRIER  ||  OPT__UNFOLD_DENS  ||  OPT__EXT_POT  ||  OPT__EXT_ACC  ||  SrcTerms.Any  ||  OPT__RESET_FLUID )
+         Aux_Error( ERROR_INFO, "OPT__POT_SYNC_LV does not support OPT__MINIMIZE_MPI_BARRIER, OPT__UNFOLD_DENS, OPT__EXT_POT, OPT__EXT_ACC, source terms, and OPT__RESET_FLUID !!\n" );
+
+#     if ( ELBDM_SCHEME == ELBDM_HYBRID )
+      if ( OPT__POT_SYNC_LV < ELBDM_FIRST_WAVE_LEVEL )
+         Aux_Error( ERROR_INFO, "OPT__POT_SYNC_LV (%d) < ELBDM_FIRST_WAVE_LEVEL (%d) !!\n", OPT__POT_SYNC_LV, ELBDM_FIRST_WAVE_LEVEL );
+#     endif
+
+#     if ( defined PARTICLE  ||  defined TRACER  ||  defined FEEDBACK  ||  defined SUPPORT_GRACKLE )
+      Aux_Error( ERROR_INFO, "OPT__POT_SYNC_LV does not support particles, feedback, and Grackle !!\n" );
+#     endif
+#     else // #if ( MODEL == ELBDM )
+      Aux_Error( ERROR_INFO, "OPT__POT_SYNC_LV only supports ELBDM !!\n" );
+#     endif // #if ( MODEL == ELBDM ) ... else ...
+
+      if ( OPT__POT_SYNC_LV >= MAX_LEVEL  &&  MPI_Rank == 0 )
+         Aux_Message( stderr, "WARNING : OPT__POT_SYNC_LV = MAX_LEVEL-1 (%d) is usually sufficient !!\n", MAX_LEVEL-1 );
+   }
+
 #  if ( POT_SCHEME != SOR )
    if ( POT_STENCIL_ORDER != 2 )
       Aux_Error( ERROR_INFO, "POT_STENCIL_ORDER = %d is only supported by the SOR Poisson solver !!\n", POT_STENCIL_ORDER );

@@ -849,6 +849,29 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    BufferIsPhi[lv][Sg] = true;
 
 
+// OPT__POT_SYNC_LV: reuse Psi of the previous potential
+   if ( ELBDM_KickCorr_ReusePsi  &&  SgOld == 1-Sg  &&  Table[lv][SgOld] != NULL  &&  !BufferIsPhi[lv][SgOld] )
+   {
+#     pragma omp parallel for schedule( static )
+      for (int PID=0; PID<amr->num[lv]; PID++)
+      {
+         if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
+
+         real *Pot = amr->patch[Sg][lv][PID]->pot[0][0];
+         real *Psi = Table[lv][Sg][PID][0][0];
+
+         memcpy( Psi, Table[lv][SgOld][PID], CUBE(PS1)*sizeof(real) );
+
+         for (int t=0; t<CUBE(PS1); t++)  Pot[t] -= (real)C*Psi[t];
+      }
+
+      BufferIsPhi[lv][Sg] = false;
+      Coeff      [lv][Sg] = C;
+
+      return;
+   }
+
+
 // 3. Psi
    real *Grad2_Lv0 = NULL;
 
