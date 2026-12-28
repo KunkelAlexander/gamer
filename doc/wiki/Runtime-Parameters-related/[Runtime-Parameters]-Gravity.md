@@ -104,8 +104,10 @@ Only applicable when adopting the compilation option
 * #### `POT_NEIGHBOR_ITER` &ensp; (&#8805;0) &ensp; [0]
     * **Description:**
 Number of additional iterations per step in which the boundary potential of a patch is replaced by the latest solution of its
-sibling patches. Each iteration requires one MPI exchange of the potential. It is usually unnecessary since the correction of the
-boundary potential from the previous step already acts as an iteration. At least two iterations are always performed without a previous step
+sibling patches. Each iteration requires one MPI exchange of the potential. It is usually unnecessary when all but
+the finest level share the same timestep ([[OPT__DT_SYNC_LV | [Runtime-Parameters]-Timestep#OPT__DT_SYNC_LV]]=`MAX_LEVEL`-1) since the correction of the
+boundary potential from the previous step already acts as an iteration. With sub-cycling on several levels, zero iterations can leave errors of
+a few percent in a fast changing potential (e.g., mergers). At least two iterations are always performed without a previous step
 (e.g., during initialization).
     * **Restriction:**
 Only for [POT_STENCIL_ORDER](#POT_STENCIL_ORDER)=6.
