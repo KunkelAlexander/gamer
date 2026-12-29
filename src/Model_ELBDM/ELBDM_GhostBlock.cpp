@@ -760,6 +760,7 @@ extern real (*ELBDM_KickCorr_Block)[ CUBE(PS1) ];
 static struct GhostBlockGPU_t
 {
    bool   Ready, PotReady;
+   bool   PoiOnly;            // only the data required by the Poisson solver are available
    int    lv;
    double Time;               // time of the data on the target level
    double CrsTime[2];         // old and new times of the coarse data
@@ -768,7 +769,7 @@ static struct GhostBlockGPU_t
    int    CrsPotSg[2];        // sandglasses of the coarse potential at the old and new times
    int    NSlot;              // number of coarse patches
    int   *SlotPID;            // patch indices of the coarse patches
-} GB_Dev = { false, false, -1, 0.0, {0.0, 0.0}, false, 0.0, 0.0, {-1, -1}, 0, NULL };
+} GB_Dev = { false, false, false, -1, 0.0, {0.0, 0.0}, false, 0.0, 0.0, {-1, -1}, 0, NULL };
 
 
 
@@ -813,7 +814,7 @@ static int GetWeight( const double Time, real &WO, real &WN )
 //
 // Return      :  false --> use CPU instead, for example, when there is not enough GPU memory
 //-------------------------------------------------------------------------------------------------------
-bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool UsePot )
+static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, const double PoiTimeOld )
 {
 
 #  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
@@ -836,12 +837,30 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
 #  endif
 
    const int FluSgN = ( amr->FluSgTime[FaLv][1] > amr->FluSgTime[FaLv][0] ) ? 1 : 0;
-   const int CrsFluSg[2] = { 1-FluSgN, FluSgN };
+   int       CrsFluSg[2] = { 1-FluSgN, FluSgN };
    int       CrsPotSg[2] = { -1, -1 };
+
+// Poisson solver only: wave function at the new time, and potential at the old and new times
+   const bool PoiOnly = ( PoiTimeOld != NULL_REAL );
+
+   if ( PoiOnly )
+   {
+      int Sg = -1;
+      for (int s=0; s<2; s++)
+         if (  amr->FluSgTime[FaLv][s] >= 0.0  &&  Mis_CompareRealValue( amr->FluSgTime[FaLv][s], PrepTime, NULL, false )  )   Sg = s;
+
+      if ( Sg < 0 )  return false;
+
+      CrsFluSg[0] = CrsFluSg[1] = Sg;
+   }
+
+// OPT__POT_SYNC_LV: the wave function on the parent level is always available at the target time, and there are no data at other times
+   else if ( amr->FluSgTime[FaLv][ CrsFluSg[0] ] < 0.0 )
+      CrsFluSg[0] = CrsFluSg[1];
 
    for (int t=0; t<2; t++)
    {
-      GB_Dev.CrsTime[t] = amr->FluSgTime[FaLv][ CrsFluSg[t] ];
+      GB_Dev.CrsTime[t] = ( PoiOnly ) ? ( ( t == 0 ) ? PoiTimeOld : PrepTime ) : amr->FluSgTime[FaLv][ CrsFluSg[t] ];
 
       if ( GB_Dev.CrsTime[t] < 0.0 )   return false;
 
@@ -857,6 +876,9 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
 
    if ( IntTime < 0 )   return false;
 
+   if ( GB_Dev.CrsTime[0] == GB_Dev.CrsTime[1] )
+      GB_Dev.EtaDt = 0.0;
+   else
    GB_Dev.EtaDt = (real)( ELBDM_ETA*Mis_dTime2dt( GB_Dev.CrsTime[0], GB_Dev.CrsTime[1]-GB_Dev.CrsTime[0] ) );
    GB_Dev.Kin   = 0.5*GB_Dev.EtaDt/SQR( ELBDM_ETA*amr->dh[FaLv] );
 
@@ -950,7 +972,7 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
    static int NBlock_Failed = __INT_MAX__;
 
    const bool Success = (  NBlock < NBlock_Failed  &&
-                           CUAPI_GhostBlock_Allocate( GB_BLK,      3*NBlock*BlockSize                          )  &&
+                           CUAPI_GhostBlock_Allocate( GB_BLK,      ( PoiOnly ) ? 0 : 3*NBlock*BlockSize        )  &&
                            CUAPI_GhostBlock_Allocate( GB_DENS,       NBlock*BlockSize                          )  &&
                            CUAPI_GhostBlock_Allocate( GB_TABLE,    (size_t)GB.NPG*GB_NTABLE*sizeof(int)        )  &&
                            CUAPI_GhostBlock_Allocate( GB_CRSPSI,   ( NoPsi ) ? 0 : 4*NSlotPsi*BlockSize        )  &&
@@ -984,7 +1006,7 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
 
 
 // 5. ghost blocks next to a fluid level
-   if ( !GB_Dev.FaWave )
+   if ( !GB_Dev.FaWave  &&  !PoiOnly )
    {
       if (  !ELBDM_GhostBlock_PreparePsi( lv, PrepTime )  )    Aux_Error( ERROR_INFO, "cannot prepare the ghost blocks !!\n" );
       if ( UsePot )   ELBDM_GhostBlock_PreparePot( lv, PrepTime );
@@ -999,6 +1021,7 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
 
 #  pragma omp parallel
    {
+      if ( !PoiOnly )
 #     pragma omp for schedule( static ) nowait
       for (int PID=0; PID<GB.NPatch; PID++)
       {
@@ -1009,7 +1032,7 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
             memcpy( h_Blk[PID][2], amr->patch[PotSg][lv][PID]->pot, BlockSize );
       }
 
-      if ( !GB_Dev.FaWave )
+      if ( !GB_Dev.FaWave  &&  !PoiOnly )
 #     pragma omp for schedule( static ) nowait
       for (int t=0; t<GB.NCF; t++)
       {
@@ -1095,6 +1118,7 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
 
 
 // 7. send data and compute the ghost blocks on GPU
+   if ( !PoiOnly )
    CUAPI_GhostBlock_Send( GB_BLK,      0, 3*( ( GB_Dev.FaWave ) ? GB.NPatch : NBlock )*BlockSize );
    CUAPI_GhostBlock_Send( GB_TABLE,    0, (size_t)GB.NPG*GB_NTABLE*sizeof(int) );
    if ( !NoPsi )
@@ -1104,13 +1128,15 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
    CUAPI_GhostBlock_Send( GB_CF,       0, (size_t)GB.NCF*2*sizeof(int) );
    CUAPI_GhostBlock_Send( GB_LOCALPOS, 0, 8*sizeof(int) );
 
+   if ( !PoiOnly )
    CUAPI_GhostBlock_Interpolate( GB.NCF, GB.NPatch, IntTime, WN, GB_Dev.EtaDt, GB_Dev.Kin, OPT__ELBDM_KDK, WO, WN,
                                  ( OPT__POT_INT_SCHEME == INT_QUAD ), GB_Dev.FaWave, false, GB_Dev.FaWave && UsePot );
 
    GB_Dev.Ready    = true;
    GB_Dev.PotReady = UsePot;
+   GB_Dev.PoiOnly  = PoiOnly;
    GB_Dev.lv       = lv;
-   GB_Dev.Time     = PrepTime;
+   GB_Dev.Time     = ( PoiOnly ) ? PoiTimeOld : PrepTime;
 
    return true;
 
@@ -1119,6 +1145,15 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
    return false;
 
 #  endif
+
+} // FUNCTION : SendToGPU
+
+
+
+bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool UsePot )
+{
+
+   return SendToGPU( lv, PrepTime, UsePot, NULL_REAL );
 
 } // FUNCTION : ELBDM_GhostBlock_SendToGPU
 
@@ -1159,12 +1194,23 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
 
 #  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
-   if (  !ELBDM_GhostBlock_OnGPU( lv, TimeOld )  ||  !GB_Dev.PotReady  )   return false;
+   if ( OPT__GHOST_BLOCK != 2 )  return false;
 
    real WO0, WN0, WO1, WN1;
-   const int IntTime = GetWeight( TimeNew, WO0, WN0 );
+   int  IntTime;
 
-   if ( IntTime < 0  ||  GetWeight( TimeOld, WO1, WN1 ) < 0 )  return false;
+// data sent for the fluid solver, or for the first Poisson equation of OPT__ELBDM_KICK_CORR
+   if (  !ELBDM_GhostBlock_OnGPU( lv, TimeOld )  ||  !GB_Dev.PotReady  ||
+         ( IntTime = GetWeight( TimeNew, WO0, WN0 ) ) < 0  ||  GetWeight( TimeOld, WO1, WN1 ) < 0  )
+   {
+//    OPT__POT_SYNC_LV: the data on the parent level at the new time were not available for the fluid solver
+      if ( !GhostBlock[lv].TableReady )   ELBDM_GhostBlock_SetTable( lv );
+
+      if (  !SendToGPU( lv, TimeNew, true, TimeOld )  )  return false;
+
+      IntTime = GetWeight( TimeNew, WO0, WN0 );
+      GetWeight( TimeOld, WO1, WN1 );
+   }
 
    const GhostBlock_t &GB = GhostBlock[lv];
    const size_t BlockSize = CUBE(PS1)*sizeof(real);
@@ -1176,7 +1222,8 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    if ( !GB_Dev.FaWave  &&  !ELBDM_GhostBlock_PreparePsi( lv, TimeNew ) )  return false;
 
 // OPT__ELBDM_KICK_CORR: the potential includes the correction and must be sent again
-   const bool KickCorr = ( ELBDM_KickCorr_Mode != 0 );
+//    PoiOnly: the original potential has not been sent
+   const bool KickCorr = ( ELBDM_KickCorr_Mode != 0  ||  GB_Dev.PoiOnly );
    const bool Correct  = ( ELBDM_KickCorr_Mode == 2 );
 
    if ( KickCorr  &&  !CUAPI_GhostBlock_Allocate( GB_OLDPOT, GB.NPatch*BlockSize ) )   return false;
