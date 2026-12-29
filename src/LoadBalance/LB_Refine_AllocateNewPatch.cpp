@@ -1010,55 +1010,6 @@ int AllocateSonPatch( const int FaLv, const int *Cr, const int PScale, const int
                    FSize_CC3, FStart_CC, 1, OPT__REF_FLU_INT_SCHEME, PhaseUnwrapping_No, &Monotonicity_No,
                    IntOppSign0thOrder_No, ALL_CONS_NO, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
 
-
-//    spectral interpolation is not monotonic --> it can return negative (or non-finite) densities, which turn into
-//    NaN in the conversion to real and imaginary parts below when refining from the fluid to the wave scheme
-//    --> replace ONLY the unphysical fine cells by a monotonic CQuad interpolation of the same coarse data
-//        (same treatment as in Refine.cpp, which is not used with LOAD_BALANCE)
-#     ifdef SUPPORT_SPECTRAL_INT
-      if ( OPT__REF_FLU_INT_SCHEME == INT_SPECTRAL )
-      {
-         const int N3 = CUBE( FSize_CC );
-         real *FDens  = &FData_Flu[DENS][0][0][0];
-         real *FPhas  = &FData_Flu[PHAS][0][0][0];
-
-         bool AnyBad = false;
-         for (int t=0; t<N3; t++)   if (  !( FDens[t] >= (real)0.0 )  ||  !( FPhas[t] == FPhas[t] )  ) { AnyBad = true; break; }
-
-         if ( AnyBad )
-         {
-            real *Fb = new real [2*N3];
-
-            Interpolate( CData_Dens, CSize_Flu3, CStart_Flu, CRange_CC, Fb,
-                         FSize_CC3, FStart_CC, 1, INT_CQUAD, PhaseUnwrapping_No, &Monotonicity_Yes,
-                         IntOppSign0thOrder_No, ALL_CONS_NO, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
-            Interpolate( CData_Phas, CSize_Flu3, CStart_Flu, CRange_CC, Fb + N3,
-                         FSize_CC3, FStart_CC, 1, INT_CQUAD, PhaseUnwrapping_No, &Monotonicity_No,
-                         IntOppSign0thOrder_No, ALL_CONS_NO, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
-
-            int NReplaced = 0;
-            for (int t=0; t<N3; t++)
-            {
-               if (  ( FDens[t] >= (real)0.0 )  &&  ( FPhas[t] == FPhas[t] )  )   continue;
-
-               FDens[t] = ( Fb[t] >= (real)0.0 ) ? Fb[t] : (real)0.0;
-               FPhas[t] = Fb[N3 + t];
-               NReplaced ++;
-            }
-
-            delete [] Fb;
-
-            static int NReport = 0;
-#           pragma omp critical
-            if ( NReport < 20 ) {
-               NReport ++;
-               Aux_Message( stderr, "WARNING : spectral refinement interpolation returned %d unphysical (negative or non-finite) "
-                            "density/phase cell(s) at father Lv %d (PID %d) --> replaced by CQuad interpolation%s\n",
-                            NReplaced, FaLv, FaPID, ( NReport == 20 ) ? " [further warnings suppressed]" : "" );
-            }
-         } // if ( AnyBad )
-      } // if ( OPT__REF_FLU_INT_SCHEME == INT_SPECTRAL )
-#     endif // #ifdef SUPPORT_SPECTRAL_INT
    } // if ( amr->use_wave_flag[FaLv] ) ... else ...
 #  endif // #if ( ELBDM_SCHEME == ELBDM_HYBRID )
 
