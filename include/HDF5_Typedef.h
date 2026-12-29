@@ -965,6 +965,7 @@ struct InputPara_t
    int    Opt__Ck_Refine;
    int    Opt__Ck_ProperNesting;
    int    Opt__Ck_Conservation;
+   int    CkConservation_NStep;
    double AngMom_OriginX;
    double AngMom_OriginY;
    double AngMom_OriginZ;

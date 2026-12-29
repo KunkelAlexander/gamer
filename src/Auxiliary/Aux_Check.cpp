@@ -17,7 +17,15 @@ void Aux_Check( )
       for (int lv=1; lv<NLEVEL; lv++)                    Aux_Check_ProperNesting( lv, "DIAGNOSIS" );
 
 // record the reference values even when conservation check is disabled
-   if ( OPT__CK_CONSERVATION  ||  !ConRefInitialized )   Aux_Check_Conservation( "DIAGNOSIS" );
+   bool CkConservation = ( OPT__CK_CONSERVATION  &&  Step%CK_CONSERVATION_NSTEP == 0 );
+
+// the following options rely on the results of the conservation check
+#  if ( MODEL == ELBDM )
+   if ( OPT__CK_CONSERVATION  &&  ( ELBDM_REMOVE_MOTION_CM != ELBDM_REMOVE_MOTION_CM_NONE || ELBDM_RESCALE_MASS_ERROR ) )
+      CkConservation = true;
+#  endif
+
+   if ( CkConservation  ||  !ConRefInitialized )         Aux_Check_Conservation( "DIAGNOSIS" );
 
 #  if ( NCOMP_PASSIVE > 0 )
    if ( OPT__CK_NORMALIZE_PASSIVE )

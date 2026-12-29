@@ -93,7 +93,6 @@ void Aux_Check_Conservation( const char *comment )
                                                        };
    const char   FluCoMLabel[3][MAX_STRING] = { "CoMX_Psi", "CoMY_Psi", "CoMZ_Psi" };
 
-   real (*Flu_ELBDM)[2][Size_Flu][Size_Flu][Size_Flu] = new real [NPG*8][2][Size_Flu][Size_Flu][Size_Flu];
 
 #  else
 #  error : ERROR : unsupported MODEL !!
@@ -143,8 +142,24 @@ void Aux_Check_Conservation( const char *comment )
 #     endif
 
 
+//    each thread stores its own sum
+#     pragma omp parallel
+      {
+      double Fluid_thread[NVar_Flu];
+      for (int v=0; v<NVar_Flu; v++)    Fluid_thread[v] = 0.0;
+
+#     if ( MODEL == ELBDM )
+      real (*Flu_ELBDM)[2][Size_Flu][Size_Flu][Size_Flu] = new real [NPG*8][2][Size_Flu][Size_Flu][Size_Flu];
+#     endif
+
+#     pragma omp for schedule( static )
       for (int PID0=0; PID0<amr->NPatchComma[lv][1]; PID0+=8)
       {
+//       nothing to do for patch groups without leaf patches
+         bool AnyLeaf = false;
+         for (int PID=PID0; PID<PID0+8; PID++)  AnyLeaf |= ( amr->patch[0][lv][PID]->son == -1 );
+         if ( !AnyLeaf )   continue;
+
 #        if ( MODEL == ELBDM )
          const real MinDens_No = -1.0;
          const real MinPres_No = -1.0;
@@ -210,18 +225,18 @@ void Aux_Check_Conservation( const char *comment )
                Etot += Dens;
 #              endif
 
-               Fluid_lv[0] += Dens;
-               Fluid_lv[1] += MomX;
-               Fluid_lv[2] += MomY;
-               Fluid_lv[3] += MomZ;
+               Fluid_thread[0] += Dens;
+               Fluid_thread[1] += MomX;
+               Fluid_thread[2] += MomY;
+               Fluid_thread[3] += MomZ;
 
-               Fluid_lv[4] += AngMomX;
-               Fluid_lv[5] += AngMomY;
-               Fluid_lv[6] += AngMomZ;
+               Fluid_thread[4] += AngMomX;
+               Fluid_thread[5] += AngMomY;
+               Fluid_thread[6] += AngMomZ;
 
 #              ifdef MHD
                Emag          = MHD_GetCellCenteredBEnergyInPatch( lv, PID, i, j, k, MagSg );
-               Fluid_lv[10] += Emag;
+               Fluid_thread[10] += Emag;
 #              endif
 
 #              ifdef GRAVITY
@@ -231,7 +246,7 @@ void Aux_Check_Conservation( const char *comment )
                if      (  OPT__SELF_GRAVITY  &&  !OPT__EXT_POT )  Epot = 0.5*Dens*amr->patch[PotSg][lv][PID]->pot[k][j][i];
                else if ( !OPT__SELF_GRAVITY  &&   OPT__EXT_POT )  Epot =     Dens*amr->patch[PotSg][lv][PID]->pot[k][j][i];
                else                                               Epot = 0.0;
-               Fluid_lv[9] += Epot;
+               Fluid_thread[9] += Epot;
 #              endif
 #              ifndef SRHD
 //             Hydro_Con2Eint() calculates Eint for both HD and SRHD but we disable SRHD for now
@@ -241,7 +256,7 @@ void Aux_Check_Conservation( const char *comment )
 #              else
                Eint = 0.0;
 #              endif
-               Fluid_lv[8] += Eint;
+               Fluid_thread[8] += Eint;
 
 #              ifdef SRHD
 //             For now we disable the calculation of Ekin for SRHD
@@ -272,7 +287,7 @@ void Aux_Check_Conservation( const char *comment )
                Ekin        -= Emag;
 #              endif
 #              endif
-               Fluid_lv[7] += Ekin;
+               Fluid_thread[7] += Ekin;
             } // i,j,k
 
 
@@ -288,7 +303,7 @@ void Aux_Check_Conservation( const char *comment )
 
 //             [0] mass
                Dens         = amr->patch[FluSg][lv][PID]->fluid[DENS][k][j][i];
-               Fluid_lv[0] += Dens;
+               Fluid_thread[0] += Dens;
 
 //             [8] potential energy in ELBDM
 #              ifdef GRAVITY
@@ -298,13 +313,13 @@ void Aux_Check_Conservation( const char *comment )
                if      (  OPT__SELF_GRAVITY  &&  !OPT__EXT_POT )  Epot = 0.5*Dens*amr->patch[PotSg][lv][PID]->pot[k][j][i];
                else if ( !OPT__SELF_GRAVITY  &&   OPT__EXT_POT )  Epot =     Dens*amr->patch[PotSg][lv][PID]->pot[k][j][i];
                else                                               Epot = 0.0;
-               Fluid_lv[8] += Epot;
+               Fluid_thread[8] += Epot;
 #              endif
 
 //             [9] quartic self-interaction potential in ELBDM
 #              ifdef QUARTIC_SELF_INTERACTION
                Esel         = 0.5*ELBDM_LAMBDA*SQR( amr->patch[FluSg][lv][PID]->fluid[DENS][k][j][i] );
-               Fluid_lv[9] += Esel;
+               Fluid_thread[9] += Esel;
 #              endif
             }
 
@@ -381,17 +396,17 @@ void Aux_Check_Conservation( const char *comment )
                AngMomZ = dX*MomY - dY*MomX;
 
 //             [1-3] momentum in ELBDM
-               Fluid_lv[1] += MomX;
-               Fluid_lv[2] += MomY;
-               Fluid_lv[3] += MomZ;
+               Fluid_thread[1] += MomX;
+               Fluid_thread[2] += MomY;
+               Fluid_thread[3] += MomZ;
 
 //             [4-6] angular momentum in ELBDM
-               Fluid_lv[4] += AngMomX;
-               Fluid_lv[5] += AngMomY;
-               Fluid_lv[6] += AngMomZ;
+               Fluid_thread[4] += AngMomX;
+               Fluid_thread[5] += AngMomY;
+               Fluid_thread[6] += AngMomZ;
 
 //             [7] kinetic energy in ELBDM
-               Fluid_lv[7] += Ekin;
+               Fluid_thread[7] += Ekin;
 
             }}} // i,j,k
 
@@ -410,10 +425,18 @@ void Aux_Check_Conservation( const char *comment )
                for (int k=0; k<PATCH_SIZE; k++)
                for (int j=0; j<PATCH_SIZE; j++)
                for (int i=0; i<PATCH_SIZE; i++)
-                  Fluid_lv[v1] += amr->patch[FluSg][lv][PID]->fluid[v2][k][j][i];
+                  Fluid_thread[v1] += amr->patch[FluSg][lv][PID]->fluid[v2][k][j][i];
             }
          } // for (int PID=PID0; PID<PID0+8; PID++)
       } // for (int PID0=0; PID0<amr->NPatchComma[lv][1]; PID0+=8)
+
+#     pragma omp critical
+      for (int v=0; v<NVar_Flu; v++)    Fluid_lv[v] += Fluid_thread[v];
+
+#     if ( MODEL == ELBDM )
+      delete [] Flu_ELBDM;
+#     endif
+      } // OpenMP parallel region
 
 //    get the total energy
 #     if   ( MODEL == HYDRO )
@@ -531,9 +554,6 @@ void Aux_Check_Conservation( const char *comment )
 // only record the reference values when conservation check is disabled
    if ( ! OPT__CK_CONSERVATION )
    {
-#     if ( MODEL == ELBDM )
-      delete [] Flu_ELBDM;
-#     endif
       return;
    }
 
@@ -764,9 +784,6 @@ void Aux_Check_Conservation( const char *comment )
    if ( FirstTime )  FirstTime = false;
 
 
-#  if ( MODEL == ELBDM )
-   delete [] Flu_ELBDM;
-#  endif
 
 
 // calculate the ELBDM center-of-mass velocity for ELBDM_RemoveMotionCM()

@@ -573,6 +573,7 @@ void LB_RecordExchangeFixUpDataPatchID( const int Lv );
 void LB_RecordExchangeRestrictDataPatchID( const int FaLv );
 void LB_RecordOverlapMPIPatchID( const int Lv );
 void LB_Refine( const int FaLv );
+bool LB_Refine_IsRequired( const int FaLv );
 void LB_SiblingSearch( const int lv, const bool SearchAllPID, const int NInput, int *TargetPID0 );
 void LB_Index2Corner( const int lv, const long Index, int Corner[], const Check_t Check );
 int  LB_Index2Rank( const int lv, const long LB_Idx, const Check_t Check );
@@ -687,6 +688,7 @@ void   ELBDM_PotSync_FixUp_Begin( const int lv );
 bool   ELBDM_PotSync_FixUp_End( const int lv );
 #endif
 void   ELBDM_PotSync_Begin( const int lv, const double TimeOld, const double TimeNew, const double dt );
+bool ELBDM_GravityKick( const int lv, const double dt, const int SaveSg_Flu );
 void   ELBDM_PotSync_Solve( const int SyncLv, const double Time_t );
 void   ELBDM_CoveredDensity( const int lv, const int FluSgNew, const int FluSgOld, const bool Buffer );
 real   ELBDM_UnwrapPhase( const real Phase_Ref, const real Phase_Wrapped );

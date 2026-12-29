@@ -150,19 +150,93 @@ static void KickPatch( const int lv, Fluid_t Fluid, const real *Pot, const doubl
    }
 #  endif
 
+   real Cos_Phase[ CUBE(PS1) ], Sin_Phase[ CUBE(PS1) ];
+
+#  ifndef FLOAT8
+// single precision: polynomials after reducing the phase to [-pi/4, pi/4]
+// --> error <~ 1e-7 and no bias in cos^2+sin^2 (i.e., in the mass), same as sincosf(), but can be vectorized by the compiler
+   real MaxPhase = (real)0.0;
+   for (int t=0; t<CUBE(PS1); t++)  MaxPhase = ( FABS( Pot[t] ) > MaxPhase ) ? FABS( Pot[t] ) : MaxPhase;
+   MaxPhase *= FABS( EtaDt );
+
+   if ( MaxPhase < 1.0e4f )
+   {
+      for (int t=0; t<CUBE(PS1); t++)
+      {
+         const float x  = EtaDt*Pot[t];
+         const int   n  = (int)( x*0.636619772367581f + ( ( x >= 0.0f ) ? 0.5f : -0.5f ) );
+         const float q  = (float)n;
+         const float r  = ( ( x - q*1.5703125f ) - q*4.837512969970703125e-4f ) - q*7.549789948768648e-8f;
+         const float r2 = r*r;
+         const float s  = r + r*r2*( -1.6666654611e-1f + r2*( 8.3321608736e-3f - r2*1.9515295891e-4f ) );
+         const float c  = 1.0f + r2*( -0.5f + r2*( 4.166664568298827e-2f + r2*( -1.388731625493765e-3f + r2*2.443315711809948e-5f ) ) );
+         const float s1 = ( n & 1 ) ? c : s;
+         const float c1 = ( n & 1 ) ? s : c;
+
+         Sin_Phase[t] = ( n     & 2 ) ? -s1 : s1;
+         Cos_Phase[t] = ( (n+1) & 2 ) ? -c1 : c1;
+      }
+   }
+   else
+#  endif
+      for (int t=0; t<CUBE(PS1); t++)
+      {
+         Cos_Phase[t] = COS( EtaDt*Pot[t] );
+         Sin_Phase[t] = SIN( EtaDt*Pot[t] );
+      }
+
    for (int t=0; t<CUBE(PS1); t++)
    {
-      const real Phase     = EtaDt*Pot[t];
-      const real Cos_Phase = COS( Phase );
-      const real Sin_Phase = SIN( Phase );
-      const real R         = Re[t];
-      const real I         = Im[t];
+      const real R = Re[t];
+      const real I = Im[t];
 
-      Re[t] = Cos_Phase*R + Sin_Phase*I;
-      Im[t] = Cos_Phase*I - Sin_Phase*R;
+      Re[t] = Cos_Phase[t]*R + Sin_Phase[t]*I;
+      Im[t] = Cos_Phase[t]*I - Sin_Phase[t]*R;
    }
 
 } // FUNCTION : KickPatch
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GravityKick
+// Description :  Apply the gravity kick to all real patches on the target level with CPUs
+//
+// Note        :  1. Replace InvokeSolver( GRAVITY_SOLVER ) invoked by Gra_AdvanceDt()
+//                   --> Multiplying the wave function by a phase factor is much cheaper than transferring the wave function and
+//                       potential between CPU and GPU
+//                2. Input : fluid data in FluSg, potential in PotSg
+//                   Output: SaveSg_Flu
+//
+// Parameter   :  lv         : Target refinement level
+//                dt         : Time interval of the kick
+//                SaveSg_Flu : Sandglass to store the results
+//
+// Return      :  true/false: done/not supported
+//-------------------------------------------------------------------------------------------------------
+bool ELBDM_GravityKick( const int lv, const double dt, const int SaveSg_Flu )
+{
+
+#  ifdef QUARTIC_SELF_INTERACTION
+   return false;
+#  endif
+
+   const int FluSg = amr->FluSg[lv];
+   const int PotSg = amr->PotSg[lv];
+
+#  pragma omp parallel for schedule( static )
+   for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
+   {
+      if ( SaveSg_Flu != FluSg )
+         memcpy( amr->patch[SaveSg_Flu][lv][PID]->fluid, amr->patch[FluSg][lv][PID]->fluid, NCOMP_TOTAL*CUBE(PS1)*sizeof(real) );
+
+      KickPatch( lv, amr->patch[SaveSg_Flu][lv][PID]->fluid, amr->patch[PotSg][lv][PID]->pot[0][0], dt );
+   }
+
+   return true;
+
+} // FUNCTION : ELBDM_GravityKick
 
 
 

@@ -22,6 +22,7 @@ Parameters described on this page:
 [OPT__CK_REFINE](#OPT__CK_REFINE), &nbsp;
 [OPT__CK_PROPER_NESTING](#OPT__CK_PROPER_NESTING), &nbsp;
 [OPT__CK_CONSERVATION](#OPT__CK_CONSERVATION), &nbsp;
+[CK_CONSERVATION_NSTEP](#CK_CONSERVATION_NSTEP), &nbsp;
 [ANGMOM_ORIGIN_X](#ANGMOM_ORIGIN_X), &nbsp;
 [ANGMOM_ORIGIN_Y](#ANGMOM_ORIGIN_Y), &nbsp;
 [ANGMOM_ORIGIN_Z](#ANGMOM_ORIGIN_Z), &nbsp;
@@ -209,6 +210,16 @@ Check the proper-nesting condition.
 Check the conservation laws. The results will be recorded in the file
 [[Record__Conservation | [Simulation-Logs]-Record__Conservation]].
     * **Restriction:**
+
+<a name="CK_CONSERVATION_NSTEP"></a>
+* #### `CK_CONSERVATION_NSTEP` &ensp; (&#8805;1) &ensp; [1]
+    * **Description:**
+Check the conservation laws every `CK_CONSERVATION_NSTEP` root-level steps.
+    * **Restriction:**
+Only applicable when enabling [OPT__CK_CONSERVATION](#OPT__CK_CONSERVATION).
+Ignored (i.e., check in every step) when enabling
+[[ELBDM_REMOVE_MOTION_CM | [Runtime-Parameters]-ELBDM#ELBDM_REMOVE_MOTION_CM]] or
+[[ELBDM_RESCALE_MASS_ERROR | [Runtime-Parameters]-ELBDM#ELBDM_RESCALE_MASS_ERROR]].
 
 <a name="ANGMOM_ORIGIN_X"></a>
 * #### `ANGMOM_ORIGIN_X` &ensp; (within the simulation domain; < 0.0 -> BoxCenter) &ensp; [-1.0]

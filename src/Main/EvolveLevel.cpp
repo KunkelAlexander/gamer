@@ -998,6 +998,16 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 //          13-2. refine
             if ( OPT__VERBOSE  &&  MPI_Rank == 0 )    Aux_Message( stdout, "   Lv %2d: Refine %27s... ", lv_refine, "" );
 
+//          nothing to do if no patch will be created or removed
+            bool RefineRequired = true;
+
+#           if ( defined LOAD_BALANCE  &&  !defined PARTICLE )
+            TIMING_FUNC(   RefineRequired = LB_Refine_IsRequired( lv_refine ),
+                           Timer_Refine[lv_refine],   TIMER_ON   );
+#           endif
+
+            if ( RefineRequired )
+            {
 //          store wave flag in buffer to determine whether fluid scheme data was converted to wave scheme
 #           if ( MODEL == ELBDM  &&  ELBDM_SCHEME == ELBDM_HYBRID  &&  defined LOAD_BALANCE )
             const bool old_wave_flag = amr->use_wave_flag[ lv_refine + 1 ];
@@ -1078,6 +1088,20 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 #           if ( MODEL == ELBDM )
             TIMING_FUNC(   ELBDM_RefineMass_End( lv_refine ),   Timer_Refine[lv_refine],   TIMER_ON   );
 #           endif
+            } // if ( RefineRequired )
+
+            else
+            {
+               Time          [lv_refine+1]                            = Time[lv_refine];
+               amr->FluSgTime[lv_refine+1][ amr->FluSg[lv_refine+1] ] = Time[lv_refine];
+#              ifdef MHD
+               amr->MagSgTime[lv_refine+1][ amr->MagSg[lv_refine+1] ] = Time[lv_refine];
+#              endif
+#              ifdef GRAVITY
+               if ( UsePot )
+               amr->PotSgTime[lv_refine+1][ amr->PotSg[lv_refine+1] ] = Time[lv_refine];
+#              endif
+            }
 
             if ( OPT__VERBOSE  &&  MPI_Rank == 0 )    Aux_Message( stdout, "done\n" );
 

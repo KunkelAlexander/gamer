@@ -31,6 +31,40 @@ void MHD_LB_Refine_GetCoarseFineInterfaceBField(
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  LB_Refine_IsRequired
+// Description :  Check whether LB_Refine() will create or remove any patch at FaLv+1 according to the flagging results
+//
+// Note        :  1. Without any change, all patches, buffer patches, and lists for exchanging data remain the same
+//                   --> no need to invoke LB_Refine() and to exchange data with DATA_AFTER_REFINE and POT_AFTER_REFINE
+//                2. Must be invoked by all ranks
+//
+// Parameter   :  FaLv : Target refinement level to be refined
+//
+// Return      :  true/false (same for all ranks)
+//-------------------------------------------------------------------------------------------------------
+bool LB_Refine_IsRequired( const int FaLv )
+{
+
+   int Change = 0, Change_AllRank;
+
+#  pragma omp parallel for schedule( static ) reduction( |:Change )
+   for (int PID=0; PID<amr->NPatchComma[FaLv][1]; PID++)
+   {
+      const patch_t *Patch = amr->patch[0][FaLv][PID];
+
+      if ( Patch->flag != ( Patch->son != -1 ) )   Change |= 1;
+   }
+
+   MPI_Allreduce( &Change, &Change_AllRank, 1, MPI_INT, MPI_LOR, MPI_COMM_WORLD );
+
+   return Change_AllRank;
+
+} // FUNCTION : LB_Refine_IsRequired
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  LB_Refine
 // Description :  Construct patches at FaLv+1 according to the flagging results at level FaLv
 //

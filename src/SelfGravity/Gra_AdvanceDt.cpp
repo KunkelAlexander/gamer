@@ -192,6 +192,12 @@ void Gra_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, co
 
       if ( Gravity )
       {
+         bool Done;
+
+         TIMING_FUNC(   Done = ELBDM_GravityKick( lv, dt, SaveSg_Flu ),
+                        Timer_Gra_Advance[lv],   ( Timing && lv == 0 )   );
+
+         if ( !Done )
          TIMING_FUNC(   InvokeSolver( GRAVITY_SOLVER, lv, TimeNew, TimeOld, dt, NULL_REAL, SaveSg_Flu, NULL_INT, NULL_INT,
                                       false, false ),
                         Timer_Gra_Advance[lv],   ( Timing && lv == 0 )   );
@@ -277,7 +283,11 @@ void Gra_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, co
       TIMING_FUNC(   Poi_MatrixSolver( lv, TimeNew, SaveSg_Pot, Poi_Coeff ),
                      Timer_Gra_Advance[lv],   false   );
 
+#     if ( MODEL == ELBDM )
+      if (  Gravity  &&  !ELBDM_GravityKick( lv, dt, SaveSg_Flu )  )
+#     else
       if ( Gravity )
+#     endif
          InvokeSolver( GRAVITY_SOLVER,             lv, TimeNew, TimeOld, dt,        NULL_REAL, SaveSg_Flu, NULL_INT, NULL_INT,
                        OverlapMPI, Overlap_Sync );
    }
