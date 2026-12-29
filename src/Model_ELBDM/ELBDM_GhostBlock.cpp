@@ -746,6 +746,8 @@ bool ELBDM_GhostBlock_IsReady( const int lv, const double PrepTime )
 
 
 #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+void CUAPI_Synchronize();
+
 extern int  GhostBlock_NPatch;
 extern bool GhostBlock_OldPot;
 extern real GhostBlock_PotPara[5];
@@ -1234,6 +1236,10 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
       CUAPI_GhostBlock_Send( GB_OLDPOT, 0, GB.NPatch*BlockSize );
       CUAPI_GhostBlock_Send( GB_CRSPOT, 0, 2*GB_Dev.NSlot*BlockSize );
    }
+
+// all streams of the Poisson solver use the arrays sent above by a single stream
+// --> must wait for the end of these transfers since different streams are not synchronized with each other
+   CUAPI_Synchronize();
 
    GhostBlock_OldPot     = KickCorr;
    GhostBlock_NPatch     = GB.NPatch;
