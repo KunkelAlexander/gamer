@@ -475,7 +475,12 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 //          --> we will do this after all other operations (e.g., star formation) if OPT__MINIMIZE_MPI_BARRIER is adopted
 //              --> assuming that all remaining operations do not need to access the potential in the buffer patches
 //              --> one must enable both STORE_POT_GHOST and PAR_IMPROVE_ACC for this purpose
-            if ( UsePot  &&  !OPT__MINIMIZE_MPI_BARRIER )
+            bool PotBufferDone = false;
+#           if ( MODEL == ELBDM )
+            if ( OPT__ELBDM_KICK_CORR )   PotBufferDone = ELBDM_KickCorr_BufferReady;
+#           endif
+
+            if ( UsePot  &&  !OPT__MINIMIZE_MPI_BARRIER  &&  !PotBufferDone )
             TIMING_FUNC(   Buf_GetBufferData( lv, NULL_INT, NULL_INT, SaveSg_Pot, POT_FOR_POISSON,
                                               _POTE, _NONE, Pot_ParaBuf, USELB_YES ),
                            Timer_GetBuf[lv][1],   TIMER_ON   );

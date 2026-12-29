@@ -77,7 +77,7 @@ extern int        OPT__RESTRICT_GHOST;
 extern bool       OPT__GRAMFE_UNITARY;
 extern bool       OPT__RESCALE_REFINE_MASS;
 extern bool       OPT__REF_WAVE_DENS;
-extern bool       OPT__RHO_GHOST_WAVE, OPT__UNFOLD_DENS, ELBDM_KickCorr_ReusePsi;
+extern bool       OPT__RHO_GHOST_WAVE, OPT__UNFOLD_DENS, ELBDM_KickCorr_ReusePsi, ELBDM_KickCorr_BufferReady;
 extern bool       OPT__INT_TIME_HERMITE;
 extern char       GRAMFE_UNITARY_TABLE[MAX_STRING];
 extern bool       OPT__INT_TIME, OPT__OUTPUT_USER, OPT__OUTPUT_BASE, OPT__OUTPUT_RESTART, OPT__OVERLAP_MPI, OPT__TIMING_BALANCE;
@@ -166,7 +166,7 @@ extern int              ABL_ORACLE_POT, ABL_ORACLE_GHOST, ABL_ORACLE_RESTRICT, A
 extern int Abl_SOR_Lv; extern double Abl_SOR_Time; extern const int *Abl_SOR_PID0;
 #define ABL_POTFINE(lv)  ( (ABL_POTMASK & 4) || ( (ABL_POTMASK & 16) && (lv) < MAX_LEVEL ) )
 extern int              OPT__FLAG_SPECTRAL_MODE;
-extern bool             OPT__FLAG_ENGY_DENSITY, OPT__INT_PHASE, OPT__RES_PHASE, OPT__RES_PHASE_VORTEX, OPT__INT_KICK_REMOVAL, OPT__ELBDM_KDK, OPT__ELBDM_KICK_CORR, OPT__DT_GRAVITY_LEAF, OPT__MASS_LEDGER, ELBDM_TAYLOR3_AUTO;
+extern bool             OPT__FLAG_ENGY_DENSITY, OPT__INT_PHASE, OPT__RES_PHASE, OPT__RES_PHASE_VORTEX, OPT__INT_KICK_REMOVAL, OPT__ELBDM_KDK, OPT__ELBDM_KICK_CORR, OPT__ELBDM_KICK_CORR_SKIP, OPT__DT_GRAVITY_LEAF, OPT__MASS_LEDGER, ELBDM_TAYLOR3_AUTO;
 extern int              MASS_LEDGER_NSTEP;
 extern double           MassLedger_All[NLEVEL], MassLedger_Rate[NLEVEL];
 extern bool             OPT__OUTPUT_ELBDM_VEL, OPT__OUTPUT_ELBDM_Q_POT, OPT__OUTPUT_ELBDM_Q_STRESS;

@@ -18,6 +18,7 @@ Parameters described on this page:
 [OPT__MASS_LEDGER](#OPT__MASS_LEDGER), &nbsp;
 [MASS_LEDGER_NSTEP](#MASS_LEDGER_NSTEP), &nbsp;
 [OPT__ELBDM_KICK_CORR](#OPT__ELBDM_KICK_CORR), &nbsp;
+[OPT__ELBDM_KICK_CORR_SKIP](#OPT__ELBDM_KICK_CORR_SKIP), &nbsp;
 [OPT__GRAMFE_UNITARY](#OPT__GRAMFE_UNITARY), &nbsp;
 [GRAMFE_UNITARY_TABLE](#GRAMFE_UNITARY_TABLE), &nbsp;
 [ELBDM_MATCH_PHASE](#ELBDM_MATCH_PHASE), &nbsp;
@@ -285,6 +286,17 @@ Results with different numbers of MPI processes agree to about 1e-9 instead of m
     * **Restriction:**
 Must work with `OPT__ELBDM_KDK=1`, self-gravity, periodic boundary conditions, and
 [[POT_STENCIL_ORDER | [Runtime-Parameters]-Gravity#POT_STENCIL_ORDER]]=6. Does not support `OPT__MINIMIZE_MPI_BARRIER`.
+
+<a name="OPT__ELBDM_KICK_CORR_SKIP"></a>
+* #### `OPT__ELBDM_KICK_CORR_SKIP` &ensp; (0=off, 1=on) &ensp; [1]
+    * **Description:**
+Only solve the correction term of [OPT__ELBDM_KICK_CORR](#OPT__ELBDM_KICK_CORR) in about every second step, and extrapolate it linearly in time
+from the last two solutions otherwise. The original potential is still solved in every step. It saves the second solution of the Poisson
+equation and the second MPI exchange of the potential in the skipped steps. The first two steps after a grid refinement
+are never skipped. It temporarily requires memory for one more cell-centered field.
+Only applied to levels &#8805; [[OPT__POT_SYNC_LV | [Runtime-Parameters]-Gravity#OPT__POT_SYNC_LV]] and never to the base level.
+    * **Restriction:**
+Only for [OPT__ELBDM_KICK_CORR](#OPT__ELBDM_KICK_CORR)=1.
 
 <a name="OPT__DT_GRAVITY_LEAF"></a>
 * #### `OPT__DT_GRAVITY_LEAF` &ensp; (0=off, 1=on) &ensp; [0]

@@ -1608,6 +1608,7 @@ void Aux_TakeNote()
       fprintf( Note, "ABL_POT_PARTS                  %d\n", ABL_POT_PARTS );
       fprintf( Note, "OPT__ELBDM_KDK                % d\n",      OPT__ELBDM_KDK                );
       fprintf( Note, "OPT__ELBDM_KICK_CORR          % d\n",      OPT__ELBDM_KICK_CORR          );
+      fprintf( Note, "OPT__ELBDM_KICK_CORR_SKIP     % d\n",      OPT__ELBDM_KICK_CORR_SKIP     );
       fprintf( Note, "OPT__DT_GRAVITY_LEAF          % d\n",      OPT__DT_GRAVITY_LEAF          );
       fprintf( Note, "OPT__MASS_LEDGER              % d\n",      OPT__MASS_LEDGER              );
       fprintf( Note, "MASS_LEDGER_NSTEP             % d\n",      MASS_LEDGER_NSTEP             );

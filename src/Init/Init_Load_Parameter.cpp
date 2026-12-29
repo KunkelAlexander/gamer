@@ -524,6 +524,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__RES_PHASE_VORTEX",      &OPT__RES_PHASE_VORTEX,           false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__ELBDM_KDK",             &OPT__ELBDM_KDK,                  false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__ELBDM_KICK_CORR",       &OPT__ELBDM_KICK_CORR,            false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__ELBDM_KICK_CORR_SKIP",  &OPT__ELBDM_KICK_CORR_SKIP,       true,            Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__DT_GRAVITY_LEAF",       &OPT__DT_GRAVITY_LEAF,            false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__MASS_LEDGER",           &OPT__MASS_LEDGER,                false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "MASS_LEDGER_NSTEP",          &MASS_LEDGER_NSTEP,               200,             1,             NoMax_int      );

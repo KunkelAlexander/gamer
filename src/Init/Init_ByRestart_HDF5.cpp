@@ -2417,6 +2417,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__IntTime_Hermite",  &RS.Opt__IntTime_Hermite,  SID, TID, NonFatal, &RT.Opt__IntTime_Hermite,  1, NonFatal );
    LoadField( "Opt__ELBDM_KDK",          &RS.Opt__ELBDM_KDK,          SID, TID, NonFatal, &RT.Opt__ELBDM_KDK,          1, NonFatal );
    LoadField( "Opt__ELBDM_KickCorr",     &RS.Opt__ELBDM_KickCorr,     SID, TID, NonFatal, &RT.Opt__ELBDM_KickCorr,     1, NonFatal );
+   LoadField( "Opt__ELBDM_KickCorrSkip", &RS.Opt__ELBDM_KickCorrSkip, SID, TID, NonFatal, &RT.Opt__ELBDM_KickCorrSkip, 1, NonFatal );
    LoadField( "Opt__Dt_GravityLeaf",     &RS.Opt__Dt_GravityLeaf,     SID, TID, NonFatal, &RT.Opt__Dt_GravityLeaf,     1, NonFatal );
    LoadField( "Opt__MassLedger",         &RS.Opt__MassLedger,         SID, TID, NonFatal, &RT.Opt__MassLedger,         1, NonFatal );
    LoadField( "MassLedger_NStep",        &RS.MassLedger_NStep,        SID, TID, NonFatal, &RT.MassLedger_NStep,        1, NonFatal );

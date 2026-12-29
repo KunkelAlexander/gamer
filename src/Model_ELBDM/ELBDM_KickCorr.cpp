@@ -12,6 +12,15 @@ static real  (*Table[NLEVEL][2])[PS1][PS1][PS1];               // Psi [level][sa
 static double  Coeff[NLEVEL][2];                               // coefficient in front of Psi in pot[]
 static double  dtNow[NLEVEL];                                  // current time-step; 0.0 --> not set yet
 static bool    BufferIsPhi[NLEVEL][2];                         // buffer patches in Table[] still store Phi instead of Psi
+static double  PsiTime[NLEVEL][2];                             // physical time of Psi
+static bool    Solved[NLEVEL][2];                              // Psi was solved instead of being interpolated or extrapolated
+
+// OPT__ELBDM_KICK_CORR_SKIP: Psi of the last but one solution
+static real  (*Hist[NLEVEL])[PS1][PS1][PS1];
+static double  HistTime [NLEVEL];
+static bool    HistValid[NLEVEL];
+
+bool ELBDM_KickCorr_BufferReady = false;                       // the last ELBDM_KickCorr_Solve() has set the potential in the buffer patches
 
 // source term of Psi in all patches and ghost blocks (for OPT__GHOST_BLOCK)
 real (*ELBDM_KickCorr_Block)[ CUBE(PS1) ] = NULL;
@@ -80,6 +89,12 @@ static void Free( const int lv, const int Sg )
    Table      [lv][Sg] = NULL;
    Coeff      [lv][Sg] = 0.0;
    BufferIsPhi[lv][Sg] = false;
+   Solved     [lv][Sg] = false;
+
+   delete [] Hist[lv];
+
+   Hist     [lv] = NULL;
+   HistValid[lv] = false;
 
 } // FUNCTION : Free
 
@@ -802,6 +817,10 @@ void ELBDM_KickCorr_PrepareSource( const int lv, const double PrepTime, const do
 //                   --> For lv > 0, the caller must (a) exchange the density in advance, and (b) exchange the potential and invoke
 //                       ELBDM_KickCorr_UpdateBuffer() afterwards. For lv = 0, everything is done here
 //                4. PotSg and PotSgTime are updated here
+//                5. OPT__ELBDM_KICK_CORR_SKIP: only solve Psi in about every second step on the synchronization and finer levels, and
+//                   extrapolate it linearly in time from the last two solutions otherwise
+//                   --> Solutions before a grid refinement are not used for extrapolation on the refined level
+//                   --> ELBDM_KickCorr_BufferReady = true, and the potential must not be exchanged again
 //
 // Parameter   :  lv         : Target refinement level
 //                TimeNew    : Physical time of the potential
@@ -815,6 +834,8 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    const int    SgOld    = amr->PotSg[lv];
    const int    NReal    = amr->NPatchComma[lv][1];
    const double C        = SQR( dtNow[lv] )/24.0;
+
+   ELBDM_KickCorr_BufferReady = false;
 
 
 // 1. original potential
@@ -838,6 +859,37 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    Buf_GetBufferData( lv, NULL_INT, NULL_INT, Sg, POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES );
 
 
+// OPT__ELBDM_KICK_CORR_SKIP: extrapolate Psi in time from the last two solutions
+// --> Old[0/1] = solutions stored in SgOld and in either Sg or Hist[]
+// --> all conditions must be independent of the number of patches in this rank
+   const bool UseSkip  = ( OPT__ELBDM_KICK_CORR_SKIP  &&  lv > 0  &&  lv >= OPT__POT_SYNC_LV  &&  SgOld == 1-Sg );
+   const bool OldValid = ( UseSkip  &&  !ELBDM_KickCorr_ReusePsi  &&  Solved[lv][SgOld]  &&  !BufferIsPhi[lv][SgOld]  &&
+                           PsiTime[lv][SgOld] < TimeNew );
+   real  (*OldPsi)[PS1][PS1][PS1] = NULL;
+   double  OldTime                = NULL_REAL;
+   bool    HasOld                 = false;
+
+   if ( UseSkip )
+   {
+//    take over the data in Sg before overwriting them
+      if ( Solved[lv][Sg]  &&  !BufferIsPhi[lv][Sg]  &&  PsiTime[lv][Sg] < amr->PotSgTime[lv][SgOld] )
+      {
+         OldPsi        = Table  [lv][Sg];
+         OldTime       = PsiTime[lv][Sg];
+         HasOld        = true;
+         Table[lv][Sg] = NULL;
+      }
+
+      else if ( HistValid[lv] )
+      {
+         OldPsi       = Hist    [lv];
+         OldTime      = HistTime[lv];
+         HasOld       = true;
+         Hist    [lv] = NULL;
+      }
+   }
+
+
 // 2. store it in Table[]
    Free    ( lv, Sg );
    Allocate( lv, Sg );
@@ -848,6 +900,47 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
          memcpy( Table[lv][Sg][PID], amr->patch[Sg][lv][PID]->pot, CUBE(PS1)*sizeof(real) );
 
    BufferIsPhi[lv][Sg] = true;
+
+
+   if ( OldValid  &&  HasOld  &&  OldTime < PsiTime[lv][SgOld] )
+   {
+      const real W = (real)(  ( TimeNew - PsiTime[lv][SgOld] ) / ( PsiTime[lv][SgOld] - OldTime )  );
+
+#     pragma omp parallel for schedule( static )
+      for (int PID=0; PID<amr->num[lv]; PID++)
+      {
+         if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
+
+         real       *Pot  = amr->patch[Sg][lv][PID]->pot[0][0];
+         real       *Psi  = Table[lv][Sg   ][PID][0][0];
+         const real *Psi1 = Table[lv][SgOld][PID][0][0];
+         const real *Psi0 = OldPsi[PID][0][0];
+
+         for (int t=0; t<CUBE(PS1); t++)
+         {
+            Psi[t]  = Psi1[t] + W*( Psi1[t] - Psi0[t] );
+            Pot[t] -= (real)C*Psi[t];
+         }
+      }
+
+      delete [] OldPsi;
+
+      BufferIsPhi[lv][Sg] = false;
+      Coeff      [lv][Sg] = C;
+      ELBDM_KickCorr_BufferReady = true;
+
+      return;
+   }
+
+// keep the older solution if the previous potential was extrapolated
+   if ( HasOld  &&  !Solved[lv][SgOld] )
+   {
+      Hist     [lv] = OldPsi;
+      HistTime [lv] = OldTime;
+      HistValid[lv] = true;
+   }
+   else
+      delete [] OldPsi;
 
 
 // OPT__POT_SYNC_LV: reuse Psi of the previous potential
@@ -966,7 +1059,9 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       }
    }
 
-   Coeff[lv][Sg] = C;
+   Coeff  [lv][Sg] = C;
+   PsiTime[lv][Sg] = TimeNew;
+   Solved [lv][Sg] = true;
 
    delete [] Grad2_Lv0;
 
