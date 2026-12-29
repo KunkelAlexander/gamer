@@ -912,6 +912,27 @@ static int GetWeight( const double Time, real &WO, real &WN )
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+//-------------------------------------------------------------------------------------------------------
+// Function    :  WarnMemory
+// Description :  Print a warning message when there is not enough GPU memory for the first time
+//-------------------------------------------------------------------------------------------------------
+static void WarnMemory( const int lv, const int NBlock )
+{
+
+   static bool Done = false;
+
+   if ( !Done )
+      Aux_Message( stderr, "WARNING : not enough GPU memory for OPT__GHOST_BLOCK = %d (Rank %d, lv %d, %d blocks) --> use CPU instead !!\n",
+                   OPT__GHOST_BLOCK, MPI_Rank, lv, NBlock );
+
+   Done = true;
+
+} // FUNCTION : WarnMemory
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+
+
+
 //-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_GhostBlock_SendToGPU
 // Description :  Send all patches on the target level and the coarse patches around them to GPU, and compute the ghost blocks there
@@ -1122,9 +1143,7 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
 
    if ( !Success )
    {
-      if ( NBlock_Failed == __INT_MAX__ )
-      Aux_Message( stderr, "WARNING : not enough GPU memory for OPT__GHOST_BLOCK = 2 (Rank %d, lv %d, %d blocks) --> use CPU instead !!\n",
-                   MPI_Rank, lv, NBlock );
+      WarnMemory( lv, NBlock );
 
       NBlock_Failed = MIN( NBlock_Failed, NBlock );
 
@@ -1500,7 +1519,11 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    const bool KickCorr = ( ELBDM_KickCorr_Mode != 0  ||  GB_Dev.PoiOnly );
    const bool Correct  = ( ELBDM_KickCorr_Mode == 2 );
 
-   if ( KickCorr  &&  !CUAPI_GhostBlock_Allocate( GB_OLDPOT, GB.NPatch*BlockSize ) )   return false;
+   if ( KickCorr  &&  !CUAPI_GhostBlock_Allocate( GB_OLDPOT, GB.NPatch*BlockSize ) )
+   {
+      WarnMemory( lv, GB.NPatch+GB.NCF );
+      return false;
+   }
 
    real (*h_Dens)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_DENS );
 
@@ -1659,6 +1682,8 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
    const GhostBlock_t &GB = GhostBlock[lv];
    const int NPG = ( Subset == NULL ) ? NReal/8 : Subset->size();
 
+   const int SendSuccess = Success;
+
    Success = Success  &&  CUAPI_GhostBlock_Allocate( GB_GROUP,  (size_t)NPG*sizeof(int) )
                       &&  CUAPI_GhostBlock_Allocate( GB_NEWPOT, GB.NPatch*BlockSize )
                       &&  CUAPI_GhostBlock_Allocate( GB_RHO,    (size_t)8*GB_NPG_BATCH*CUBE(RHO_NXT)*sizeof(real), false );
@@ -1667,6 +1692,8 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
                       &&  CUAPI_GhostBlock_Allocate( GB_CRSDENS, SL.NSlot*BlockSize )
                       &&  CUAPI_GhostBlock_Allocate( GB_BLKNBR,  (size_t)GB.NPatch*27*sizeof(int) )
                       &&  CUAPI_GhostBlock_Allocate( GB_BLKLIST, (size_t)( GB.NPatch + GB.NCF )*sizeof(int) );
+
+   if ( SendSuccess  &&  !Success )    WarnMemory( lv, GB.NPatch+GB.NCF );
 
    MPI_Allreduce( &Success, &Success_AllRank, 1, MPI_INT, MPI_LAND, MPI_COMM_WORLD );
 
