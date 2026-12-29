@@ -929,7 +929,16 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
          const bool  Header    = ( FirstTime  &&  !Aux_CheckFileExist(FileName) );
          FirstTime = false;
 
-         FILE *File = fopen( FileName, "a" );
+//       keep the file open and only flush it once per root step since opening a file may take tens of milliseconds on network disks
+         static FILE *File      = NULL;
+         static long  FlushStep = -1;
+
+         if ( File == NULL )
+         {
+            File = fopen( FileName, "a" );
+            if ( File == NULL )   Aux_Error( ERROR_INFO, "cannot open file \"%s\" !!\n", FileName );
+            setvbuf( File, NULL, _IOFBF, 1<<20 );
+         }
 
 //       errors are relative errors of the wave function per regrid interval on this level
 //       NFlag/NNew/NRemoved do not include the siblings flagged as buffers
@@ -946,7 +955,11 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
          for (int t=0; t<5; t++)    fprintf( File, "  %10ld", (long)Recv[6+t] );
          fprintf( File, "\n" );
 
-         fclose( File );
+         if ( Step != FlushStep )
+         {
+            fflush( File );
+            FlushStep = Step;
+         }
       }
    } // if ( FlagWaveErr )
 #  endif // #if ( MODEL == ELBDM )

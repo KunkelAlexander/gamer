@@ -432,7 +432,16 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
       if ( FirstTime  &&  Aux_CheckFileExist(FileName) )
             Aux_Message( stderr, "WARNING : file \"%s\" already exists !!\n", FileName );
 
-      FILE *File = fopen( FileName, "a" );
+//    keep the file open and only flush it once per root step since opening a file may take tens of milliseconds on network disks
+      static FILE *File      = NULL;
+      static long  FlushStep = -1;
+
+      if ( File == NULL )
+      {
+         File = fopen( FileName, "a" );
+         if ( File == NULL )   Aux_Error( ERROR_INFO, "cannot open file \"%s\" !!\n", FileName );
+         setvbuf( File, NULL, _IOFBF, 1<<20 );
+      }
 
 //    header
       if ( FirstTime )
@@ -468,7 +477,11 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
 
       fprintf( File, "\n" );
 
-      fclose( File );
+      if ( Step != FlushStep )
+      {
+         fflush( File );
+         FlushStep = Step;
+      }
    } // if ( OPT__RECORD_DT  &&  MPI_Rank == 0 )
 
 

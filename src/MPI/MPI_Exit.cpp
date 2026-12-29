@@ -15,6 +15,7 @@ void MPI_Exit()
 // flush all previous messages
    fflush( stdout ); fflush( stdout ); fflush( stdout );
    fflush( stderr ); fflush( stderr ); fflush( stderr );
+   fflush( NULL );      // files that are kept open (e.g., Record__TimeStep)
 
    Aux_Message( stderr, "\nProgram terminated with error ...... rank %d\n\n", MPI_Rank );
 

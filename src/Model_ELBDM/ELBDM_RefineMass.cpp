@@ -432,14 +432,27 @@ void ELBDM_RefineMass_End( const int FaLv )
       char FileName[2*MAX_STRING];
       sprintf( FileName, "%s/Record__RefineMass", OUTPUT_DIR );
 
-      FILE *File = fopen( FileName, "a" );
+//    keep the file open and only flush it once per root step since opening a file may take tens of milliseconds on network disks
+      static FILE *File      = NULL;
+      static long  FlushStep = -1;
+
+      if ( File == NULL )
+      {
+         File = fopen( FileName, "a" );
+         if ( File == NULL )   Aux_Error( ERROR_INFO, "cannot open file \"%s\" !!\n", FileName );
+         setvbuf( File, NULL, _IOFBF, 1<<20 );
+      }
       fprintf( File, "%10ld %16.9e %4d %7ld %15.7e %15.7e %15.7e %11.3e %6ld %6ld %7ld %15.7e %15.7e %15.7e %11.3e %6ld %6ld %15.7e\n",
                Step, Time[FaLv], FaLv,
                (long)StatAll[RM_N_REF], StatAll[RM_M_FA_REF], StatAll[RM_DM_REF_RAW], StatAll[RM_DM_REF_END],
                MaxDevAll[0], (long)StatAll[RM_NCLAMP_REF], (long)StatAll[RM_NSKIP_REF],
                (long)StatAll[RM_N_DE], StatAll[RM_M_SON_DE], StatAll[RM_DM_DE_RAW], StatAll[RM_DM_DE_END],
                MaxDevAll[1], (long)StatAll[RM_NCLAMP_DE], (long)StatAll[RM_NSKIP_DE], dLeaf );
-      fclose( File );
+      if ( Step != FlushStep )
+      {
+         fflush( File );
+         FlushStep = Step;
+      }
    }
 
 
