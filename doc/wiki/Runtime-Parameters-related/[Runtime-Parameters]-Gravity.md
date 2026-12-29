@@ -8,6 +8,7 @@ Parameters described on this page:
 [POT_STENCIL_ORDER](#POT_STENCIL_ORDER), &nbsp;
 [POT_NEIGHBOR_ITER](#POT_NEIGHBOR_ITER), &nbsp;
 [OPT__POT_SYNC_LV](#OPT__POT_SYNC_LV), &nbsp;
+[OPT__POT_SYNC_SKIP](#OPT__POT_SYNC_SKIP), &nbsp;
 [MG_MAX_ITER](#MG_MAX_ITER), &nbsp;
 [MG_NPRE_SMOOTH](#MG_NPRE_SMOOTH), &nbsp;
 [MG_NPOST_SMOOTH](#MG_NPOST_SMOOTH), &nbsp;
@@ -135,6 +136,17 @@ Set [[OPT__DT_SYNC_LV | [Runtime-Parameters]-Timestep#OPT__DT_SYNC_LV]]=0 when u
 Only for [POT_STENCIL_ORDER](#POT_STENCIL_ORDER)=6, [[OPT__ELBDM_KDK | [Runtime-Parameters]-ELBDM#OPT__ELBDM_KDK]]=1, and
 [[OPT__FIXUP_RESTRICT | [Runtime-Parameters]-Hydro#OPT__FIXUP_RESTRICT]]=1. For `ELBDM_HYBRID`, it must not be lower than the first wave level.
 Does not support OPT__UNFOLD_DENS, OPT__MINIMIZE_MPI_BARRIER, OPT__EXT_POT, OPT__EXT_ACC, source terms, OPT__RESET_FLUID, and particles.
+
+<a name="OPT__POT_SYNC_SKIP"></a>
+* #### `OPT__POT_SYNC_SKIP` &ensp; (0=off, 1=on) &ensp; [1]
+    * **Description:**
+Skip the patches far from the refined regions when solving the potential of a coarse level in the middle of its step for
+[OPT__POT_SYNC_LV](#OPT__POT_SYNC_LV). Finer levels only need the potential around the refined regions at these times.
+The Poisson equation is thus only solved in the patch groups containing or next to the father patches of refined regions.
+The potential in their siblings is estimated by adding the change of the parent-level potential to the previous potential.
+All patches are solved at the end of the step. The base level is always solved everywhere with FFT.
+    * **Restriction:**
+Only for [OPT__POT_SYNC_LV](#OPT__POT_SYNC_LV)>0. Has no effect for [POT_NEIGHBOR_ITER](#POT_NEIGHBOR_ITER)>0.
 
 <a name="MG_MAX_ITER"></a>
 * #### `MG_MAX_ITER` &ensp; (&#8805;0; <0 &#8594; set to default) &ensp; [single precision=10, double precision=20]

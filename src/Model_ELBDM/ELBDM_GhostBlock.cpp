@@ -2,6 +2,10 @@
 
 #if ( MODEL == ELBDM  &&  defined GRAVITY )
 
+#include <vector>
+
+extern const std::vector<int> *ELBDM_GhostBlock_Subset;  // patch groups requiring the ghost blocks (NULL --> all)
+
 
 // ghost blocks require the ghost-zone size of the wave solver to be equal to the patch size
 #if ( WAVE_SCHEME == WAVE_GRAMFE  &&  FLU_GHOST_SIZE == PS1 )
@@ -398,6 +402,22 @@ bool ELBDM_GhostBlock_PreparePsi( const int lv, const double PrepTime )
 
 
    const int FaLv = lv - 1;
+
+// OPT__POT_SYNC_SKIP: only prepare the blocks required by the target patch groups
+   std::vector<char> Required;
+
+   if ( ELBDM_GhostBlock_Subset != NULL )
+   {
+      Required.assign( GB.NCF, 0 );
+
+      for (size_t t=0; t<ELBDM_GhostBlock_Subset->size(); t++)
+      for (int n=0; n<GB_NTABLE; n++)
+      {
+         const int Block = GB.Table[ (long)( (*ELBDM_GhostBlock_Subset)[t]/8 )*GB_NTABLE + n ];
+         if ( Block >= GB.NPatch )  Required[ Block-GB.NPatch ] = 1;
+      }
+   }
+
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    const bool FaWave = amr->use_wave_flag[FaLv];
 #  else
@@ -453,6 +473,8 @@ bool ELBDM_GhostBlock_PreparePsi( const int lv, const double PrepTime )
 #     pragma omp for schedule( runtime )
       for (int t=0; t<GB.NCF; t++)
       {
+         if ( !Required.empty()  &&  !Required[t] )   continue;
+
          const int PID = GB.CF_PID[t];
          const int Oct = GB.CF_Oct[t];
          real     *Out = GB.Psi[t][0];

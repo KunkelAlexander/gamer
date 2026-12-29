@@ -1,4 +1,14 @@
 #include "GAMER.h"
+
+#ifdef GRAVITY
+#if ( MODEL == ELBDM )
+extern int        Poi_Subset_N;
+extern const int *Poi_Subset_PID0;
+#else
+static const int        Poi_Subset_N    = 0;
+static const int *const Poi_Subset_PID0 = NULL;
+#endif
+#endif
 #if ( defined GPU  &&  MODEL == ELBDM  &&  defined GRAVITY )
 extern bool Poi_Matrix_UseGPU;
 #endif
@@ -200,11 +210,23 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
 
    else
    {
+#     ifdef GRAVITY
+//    OPT__POT_SYNC_SKIP: only update the target patch groups
+      if ( TSolver == POISSON_SOLVER  &&  Poi_Subset_PID0 != NULL )
+      {
+         NTotal    = Poi_Subset_N;
+         PID0_List = const_cast<int*>( Poi_Subset_PID0 );
+      }
+
+      else
+#     endif
+      {
       AllocateList = true;
       NTotal       = amr->NPatchComma[lv][1] / 8;
       PID0_List    = new int [NTotal];
 
       for (int t=0; t<NTotal; t++)  PID0_List[t] = 8*t;
+      }
    } // if ( OverlapMPI ) ... else ...
 
    NPG[ArrayID] = ( NPG_Max < NTotal ) ? NPG_Max : NTotal;

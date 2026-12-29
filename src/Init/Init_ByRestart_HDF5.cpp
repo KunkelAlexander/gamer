@@ -2293,6 +2293,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Pot_FFT_Symbol",          &RS.Pot_FFT_Symbol,          SID, TID, NonFatal, &RT.Pot_FFT_Symbol,          1, NonFatal );
    LoadField( "Pot_NeighborIter",        &RS.Pot_NeighborIter,        SID, TID, NonFatal, &RT.Pot_NeighborIter,        1, NonFatal );
    LoadField( "Opt__PotSyncLv",          &RS.Opt__PotSyncLv,          SID, TID, NonFatal, &RT.Opt__PotSyncLv,          1, NonFatal );
+   LoadField( "Opt__PotSyncSkip",        &RS.Opt__PotSyncSkip,        SID, TID, NonFatal, &RT.Opt__PotSyncSkip,        1, NonFatal );
    LoadField( "Opt__ExtAcc",             &RS.Opt__ExtAcc,             SID, TID, NonFatal, &RT.Opt__ExtAcc,              1, NonFatal );
    LoadField( "Opt__ExtPot",             &RS.Opt__ExtPot,             SID, TID, NonFatal, &RT.Opt__ExtPot,              1, NonFatal );
    LoadField( "ExtPotTable_Name",        &RS.ExtPotTable_Name,        SID, TID, NonFatal,  RT.ExtPotTable_Name,         1, NonFatal );

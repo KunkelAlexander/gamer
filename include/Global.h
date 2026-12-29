@@ -218,6 +218,7 @@ extern bool          OPT__OUTPUT_POT, OPT__GRA_P5_GRADIENT, OPT__SELF_GRAVITY, O
 extern double        SOR_OMEGA;
 extern int           SOR_MAX_ITER, SOR_MIN_ITER;
 extern int           POT_STENCIL_ORDER, POT_NEIGHBOR_ITER, OPT__GHOST_BLOCK, OPT__POT_SYNC_LV;
+extern bool          OPT__POT_SYNC_SKIP;
 extern int           POT_FFT_SYMBOL;
 extern double        MG_TOLERATED_ERROR;
 extern int           MG_MAX_ITER, MG_NPRE_SMOOTH, MG_NPOST_SMOOTH;

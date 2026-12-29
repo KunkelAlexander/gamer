@@ -23,6 +23,16 @@
 //    Snapshot : wave function at the latest synchronous time    --> stored in amr->patch[  SgX]->fluid (by swapping the pointer)
 //               --> finer levels do not need any interpolation in time on this level
 //    --> A and X only differ by the kinetic evolution, so they can be interpolated in time without any potential
+//
+// OPT__POT_SYNC_SKIP: the potential in the middle of a coarse step is only required around the refined regions
+//    Active patches   : patch groups containing the fathers of refined patches or the siblings of these fathers
+//                       --> solve the Poisson equation
+//    Estimated patches: siblings of the active patches, which provide their boundary potential
+//                       --> previous potential + change of the parent-level potential
+//    Far patches      : all other patches
+//                       --> do nothing until the end of the step, at which the Poisson equation is solved in all patches
+extern int ELBDM_KickCorr_Mode;                    // potential returned by ELBDM_KickCorr_GetPot(): 0/1 --> with/without the correction
+
 typedef real (*Fluid_t)[PS1][PS1][PS1];
 
 static bool   Active[NLEVEL] = { false };
@@ -34,7 +44,8 @@ static std::vector<Fluid_t> State_X[NLEVEL];
 
 #ifdef LOAD_BALANCE
 // MPI lists: 0/1 = SendH/RecvH (fluid data), SendG/RecvG (potential)
-// --> Near[list][lv]: whether each entry in the lists is required by the ghost zones of the finer level
+// --> Near[list][lv]: 0/1/2 = data in the buffer patch are not required in the middle of a coarse step/
+//                             required by the matrix Poisson solver/also required by the ghost zones of the finer level
 static std::vector<char> NearSend[2][NLEVEL];
 static std::vector<char> NearRecv[2][NLEVEL];
 
@@ -49,13 +60,29 @@ struct Exchange_t
    int Sg;           // sandglass
    int NVar;         // number of fields
    int Var [3];      // field indices (useless for the potential)
-   int Far [3];      // number of ghost zones to be exchanged
-   int Near[3];      // same as Far[] but for the patches required by the ghost zones of the finer level
-   const std::vector<char> *IsNear[2];   // whether each entry in the send/recv lists adopts Near[]
+   int None[3];      // number of ghost zones to be exchanged for the patches labelled by 0
+   int Far [3];      // ...                                                              1
+   int Near[3];      // ...                                                              2
+   const std::vector<char> *IsNear[2];   // labels of all entries in the send/recv lists
 };
 #endif
 
 static int PartialPot = -1;   // level on which only part of the potential in the buffer patches is required
+static int FillLv     = -1;   // level on which the potential in the inactive patches must be set
+
+// OPT__POT_SYNC_SKIP
+static std::vector<int>  ActivePID0[NLEVEL];   // active patch groups
+static std::vector<char> IsActive  [NLEVEL];   // whether each real patch is active
+static std::vector<char> UseHermite[NLEVEL];   // whether the wave function in each real patch is required in the middle of a step
+static std::vector<int>  EstPID    [NLEVEL];   // estimated patches
+static std::vector<int>  FarPID    [NLEVEL];   // far patches
+static std::vector<int>  FaPotIdx  [NLEVEL];   // parent-level potential at T0 for updating the far patches
+static std::vector<real> FaPotT0   [NLEVEL];
+static bool              Skipped   [NLEVEL] = { false };
+
+int        Poi_Subset_N           = 0;         // patch groups to be updated by the Poisson solver (see InvokeSolver)
+const int *Poi_Subset_PID0        = NULL;
+const std::vector<int> *ELBDM_GhostBlock_Subset = NULL;   // see ELBDM_GhostBlock_PreparePsi()
 
 extern Timer_t *Timer_Gra_Advance[NLEVEL];
 extern Timer_t *Timer_GetBuf     [NLEVEL][9];
@@ -262,7 +289,7 @@ bool ELBDM_PotSync_FixUp_End( const int lv )
    std::vector<char> SendFlag( SendDisp[MPI_NRank]+1, 0 );
    std::vector<char> RecvFlag( RecvDisp[MPI_NRank]+1, 0 );
 
-   for (size_t t=0; t<HashNew.size(); t++)   SendFlag[t] = ( HashNew[t] != FixUpHash[lv][t] );
+   for (size_t t=0; t<HashNew.size(); t++)   SendFlag[t] = ( HashNew[t] != FixUpHash[lv][t] ) ? 2 : 0;
 
    MPI_Alltoallv( SendFlag.data(), amr->LB->SendH_NList[lv], SendDisp.data(), MPI_CHAR,
                   RecvFlag.data(), amr->LB->RecvH_NList[lv], RecvDisp.data(), MPI_CHAR, MPI_COMM_WORLD );
@@ -275,6 +302,7 @@ bool ELBDM_PotSync_FixUp_End( const int lv )
    for (int v=0; v<3; v++)
    {
       I.Var [v] = v;
+      I.None[v] = 0;
       I.Far [v] = 0;
       I.Near[v] = PS1;
    }
@@ -286,72 +314,6 @@ bool ELBDM_PotSync_FixUp_End( const int lv )
    return true;
 
 } // FUNCTION : ELBDM_PotSync_FixUp_End
-
-
-
-//-------------------------------------------------------------------------------------------------------
-// Function    :  SetNear
-// Description :  Find the buffer patches required for preparing the ghost zones of the finer level at the coarse-fine boundaries
-//
-// Note        :  1. Father patches of the patch groups adjacent to the coarse-fine boundaries and their siblings
-//                2. Only the receiving ranks know which patches they need --> send this information to the sending ranks
-//                3. Valid as long as the patches on lv and lv+1 do not change, which is the case during a step on lv
-//-------------------------------------------------------------------------------------------------------
-static void SetNear( const int lv )
-{
-
-   const int SonLv = lv + 1;
-   std::vector<char> Need( amr->num[lv], 0 );
-
-   for (int PID0=0; PID0<amr->NPatchComma[SonLv][1]; PID0+=8)
-   {
-      bool Boundary = false;
-
-      for (int PID=PID0; PID<PID0+8; PID++)
-      for (int s=0; s<26; s++)
-         if ( amr->patch[0][SonLv][PID]->sibling[s] == -1 )    Boundary = true;
-
-      if ( !Boundary )  continue;
-
-      const int FaPID = amr->patch[0][SonLv][PID0]->father;
-
-      Need[FaPID] = 1;
-
-      for (int s=0; s<26; s++)
-      {
-         const int SibPID = amr->patch[0][lv][FaPID]->sibling[s];
-         if ( SibPID >= 0 )   Need[SibPID] = 1;
-      }
-   }
-
-   for (int l=0; l<2; l++)
-   {
-      const int *SendN = ( l == 0 ) ? amr->LB->SendH_NList[lv] : amr->LB->SendG_NList[lv];
-      const int *RecvN = ( l == 0 ) ? amr->LB->RecvH_NList[lv] : amr->LB->RecvG_NList[lv];
-      int  *const *RecvID    = ( l == 0 ) ? amr->LB->RecvH_IDList         [lv] : amr->LB->RecvG_IDList         [lv];
-      int  *const *RecvTable = ( l == 0 ) ? amr->LB->RecvH_IDList_IdxTable[lv] : amr->LB->RecvG_IDList_IdxTable[lv];
-
-      std::vector<int> SendDisp( MPI_NRank+1, 0 ), RecvDisp( MPI_NRank+1, 0 );
-
-      for (int r=0; r<MPI_NRank; r++)
-      {
-         SendDisp[r+1] = SendDisp[r] + SendN[r];
-         RecvDisp[r+1] = RecvDisp[r] + RecvN[r];
-      }
-
-//    allocate at least one element to get a valid pointer
-      NearSend[l][lv].assign( SendDisp[MPI_NRank]+1, 0 );
-      NearRecv[l][lv].assign( RecvDisp[MPI_NRank]+1, 0 );
-
-      for (int r=0; r<MPI_NRank; r++)
-      for (int t=0; t<RecvN[r]; t++)
-         NearRecv[l][lv][ RecvDisp[r]+t ] = Need[ RecvID[r][ RecvTable[r][t] ] ];
-
-      MPI_Alltoallv( NearRecv[l][lv].data(), const_cast<int*>(RecvN), RecvDisp.data(), MPI_CHAR,
-                     NearSend[l][lv].data(), const_cast<int*>(SendN), SendDisp.data(), MPI_CHAR, MPI_COMM_WORLD );
-   }
-
-} // FUNCTION : SetNear
 
 
 
@@ -445,12 +407,12 @@ static void Exchange( const std::vector<Exchange_t> &Item )
 
             for (int t=0; t<NList[r]; t++)
             {
-               const int  PID    = ( m == 0 ) ? IDList[t] : IDList[ Table[t] ];
-               const bool IsNear = Near[ Disp_r+t ];
+               const int  PID   = ( m == 0 ) ? IDList[t] : IDList[ Table[t] ];
+               const char Label = Near[ Disp_r+t ];
 
                for (int v=0; v<I.NVar; v++)
                {
-                  const int NGhost = ( IsNear ) ? I.Near[v] : I.Far[v];
+                  const int NGhost = ( Label == 2 ) ? I.Near[v] : ( Label == 1 ) ? I.Far[v] : I.None[v];
 
                   if ( NGhost == 0  ||  SibList[t] == 0 )   continue;
 
@@ -504,6 +466,425 @@ static void Exchange( const std::vector<Exchange_t> &Item )
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  PotGhost
+// Description :  Number of ghost zones of the potential required by the matrix Poisson solver on the target and the next finer level
+//-------------------------------------------------------------------------------------------------------
+static int PotGhost()
+{
+
+   int NSide, NGhost;
+   Int_Table( OPT__POT_INT_SCHEME, NSide, NGhost );
+
+   return MIN(  PS1, MAX( RHO_GHOST_SIZE+1, (POT_GHOST_SIZE+1)/2+NGhost )  );
+
+} // FUNCTION : PotGhost
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  SendLabel
+// Description :  Send the labels of all buffer patches to the ranks owning the corresponding real patches
+//
+// Note        :  Only the receiving ranks know which patches they need
+//
+// Parameter   :  lv     : Target refinement level
+//                Label  : Labels of all patches on this rank
+//                Real   : Maximum labels requested by all ranks for each real patch (excluding the labels of the real patches themselves)
+//                Record : Record the labels in NearSend/Recv[]
+//-------------------------------------------------------------------------------------------------------
+static void SendLabel( const int lv, const std::vector<char> Label[2], std::vector<char> &Real, const bool Record )
+{
+
+   Real.assign( amr->NPatchComma[lv][1], 0 );
+
+#  ifdef LOAD_BALANCE
+   for (int l=0; l<2; l++)
+   {
+      LB_t *LB = amr->LB;
+      int  *SendN = ( l == 0 ) ? LB->SendH_NList[lv] : LB->SendG_NList[lv];
+      int  *RecvN = ( l == 0 ) ? LB->RecvH_NList[lv] : LB->RecvG_NList[lv];
+
+      std::vector<int> SendDisp = GetDisp( SendN );
+      std::vector<int> RecvDisp = GetDisp( RecvN );
+
+//    allocate at least one element to get a valid pointer
+      std::vector<char> Send( SendDisp[MPI_NRank]+1, 0 );
+      std::vector<char> Recv( RecvDisp[MPI_NRank]+1, 0 );
+
+      for (int r=0; r<MPI_NRank; r++)
+      {
+         const int *RecvID = ( l == 0 ) ? LB->RecvH_IDList         [lv][r] : LB->RecvG_IDList         [lv][r];
+         const int *Table  = ( l == 0 ) ? LB->RecvH_IDList_IdxTable[lv][r] : LB->RecvG_IDList_IdxTable[lv][r];
+
+         for (int t=0; t<RecvN[r]; t++)   Recv[ RecvDisp[r]+t ] = Label[l][ RecvID[ Table[t] ] ];
+      }
+
+      MPI_Alltoallv( Recv.data(), RecvN, RecvDisp.data(), MPI_CHAR,
+                     Send.data(), SendN, SendDisp.data(), MPI_CHAR, MPI_COMM_WORLD );
+
+      for (int r=0; r<MPI_NRank; r++)
+      {
+         const int *SendID = ( l == 0 ) ? LB->SendH_IDList[lv][r] : LB->SendG_IDList[lv][r];
+
+         for (int t=0; t<SendN[r]; t++)   Real[ SendID[t] ] = MAX( Real[ SendID[t] ], Send[ SendDisp[r]+t ] );
+      }
+
+      if ( Record )
+      {
+         NearSend[l][lv].swap( Send );
+         NearRecv[l][lv].swap( Recv );
+      }
+   }
+
+#  else // #ifdef LOAD_BALANCE
+
+// find the real patches corresponding to the buffer patches at the periodic boundaries
+   std::map< std::vector<int>, int > PIDTable;
+
+   for (int PID=0; PID<amr->num[lv]; PID++)
+   {
+      std::vector<int> Corner( 3 );
+      for (int d=0; d<3; d++)
+         Corner[d] = ( amr->patch[0][lv][PID]->corner[d] + amr->BoxScale[d] ) % amr->BoxScale[d];
+
+      if ( PID < amr->NPatchComma[lv][1] )   PIDTable[Corner] = PID;
+      else if ( PIDTable.count( Corner ) )
+      {
+         const int RealPID = PIDTable[Corner];
+         for (int l=0; l<2; l++)    Real[RealPID] = MAX( Real[RealPID], Label[l][PID] );
+      }
+   }
+#  endif // #ifdef LOAD_BALANCE ... else ...
+
+} // FUNCTION : SendLabel
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  SetList
+// Description :  Find the patches required in the middle of a step on a coarse level
+//
+// Note        :  1. See the note at the beginning of this file
+//                2. Valid as long as the patches on lv and lv+1 do not change, which is the case during a step on lv
+//-------------------------------------------------------------------------------------------------------
+static void SetList( const int lv )
+{
+
+   const int SonLv = lv + 1;
+   const int NReal = amr->NPatchComma[lv][1];
+   const int NAll  = amr->num[lv];
+
+// 1. fathers of the finer patches and their siblings
+//    --> 1: parent-level potential required by the matrix Poisson solver on lv+1
+//        2: also required by the ghost zones of lv+1 at the coarse-fine boundaries
+   std::vector<char> Need( NAll, 0 );
+
+   for (int PID0=0; PID0<amr->NPatchComma[SonLv][1]; PID0+=8)
+   {
+      char Label = 1;
+
+      for (int PID=PID0; PID<PID0+8; PID++)
+      for (int s=0; s<26; s++)
+         if ( amr->patch[0][SonLv][PID]->sibling[s] == -1 )    Label = 2;
+
+      const int FaPID = amr->patch[0][SonLv][PID0]->father;
+
+      Need[FaPID] = MAX( Need[FaPID], Label );
+
+      for (int s=0; s<26; s++)
+      {
+         const int SibPID = amr->patch[0][lv][FaPID]->sibling[s];
+         if ( SibPID >= 0 )   Need[SibPID] = MAX( Need[SibPID], Label );
+      }
+   }
+
+
+// 2. active patches
+   std::vector<char> Label[2], Request;
+   Label[0] = Need;
+   Label[1] = Need;
+
+   SendLabel( lv, Label, Request, false );
+
+   const bool Skip = ( OPT__POT_SYNC_SKIP  &&  POT_NEIGHBOR_ITER == 0  &&  lv > 0 );
+
+   ActivePID0[lv].clear();
+   EstPID    [lv].clear();
+   FarPID    [lv].clear();
+   IsActive  [lv].assign( NReal, !Skip );
+   UseHermite[lv].assign( NReal, !OPT__POT_SYNC_SKIP );
+   Skipped   [lv] = false;
+
+   for (int PID=0; PID<NReal; PID++)
+      if ( Need[PID]  ||  Request[PID] )  UseHermite[lv][PID] = true;
+
+   if ( Skip )
+   for (int PID0=0; PID0<NReal; PID0+=8)
+   {
+      bool Act = false;
+      for (int PID=PID0; PID<PID0+8; PID++)  if ( UseHermite[lv][PID] )   Act = true;
+
+      if ( Act )
+      {
+         ActivePID0[lv].push_back( PID0 );
+         for (int PID=PID0; PID<PID0+8; PID++)  IsActive[lv][PID] = UseHermite[lv][PID] = true;
+      }
+   }
+
+
+// 3. siblings of the active patches: boundary potential (1) and density (0)
+   std::vector<char> Sib( NAll, 0 );
+
+   if ( lv > 0 )
+   for (int PID=0; PID<NReal; PID++)
+   {
+      if ( !IsActive[lv][PID] )  continue;
+
+      for (int s=0; s<26; s++)
+      {
+         const int SibPID = amr->patch[0][lv][PID]->sibling[s];
+         if ( SibPID >= 0 )   Sib[SibPID] = 1;
+      }
+   }
+
+// finer levels only require the wave function instead of the density if the ghost blocks are adopted
+   const bool PsiOnly = ( amr->use_wave_flag[lv]  &&  ELBDM_GhostBlock_Enabled( SonLv ) );
+
+   for (int PID=0; PID<NAll; PID++)
+   {
+      Label[0][PID] = ( PsiOnly && Need[PID] != 2 ) ? Sib[PID] : MAX( Need[PID], Sib[PID] );
+      Label[1][PID] = MAX( Need[PID], Sib[PID] );
+   }
+
+   SendLabel( lv, Label, Request, true );
+
+
+// 4. estimated and far patches
+   if ( !Skip )   return;
+
+   for (int PID=0; PID<NReal; PID++)
+   {
+      if ( IsActive[lv][PID] )   continue;
+
+      if ( Sib[PID]  ||  Request[PID] )   EstPID[lv].push_back( PID );
+      else                                FarPID[lv].push_back( PID );
+   }
+
+
+// 5. backup the parent-level potential required for updating the far patches later
+   const int FaLv    = lv - 1;
+   const int FaPotSg = amr->PotSg[FaLv];
+   int NFa = 0;
+
+   FaPotIdx[lv].assign( amr->num[FaLv], -1 );
+
+   for (size_t t=0; t<FarPID[lv].size(); t++)
+   {
+      const int PID   = FarPID[lv][t];
+      const int FaPID = amr->patch[0][lv][ PID - PID%8 ]->father;
+
+      if ( FaPotIdx[lv][FaPID] < 0 )   FaPotIdx[lv][FaPID] = NFa ++;
+
+      for (int s=0; s<26; s++)
+      {
+         const int SibPID = amr->patch[0][FaLv][FaPID]->sibling[s];
+         if ( SibPID >= 0  &&  FaPotIdx[lv][SibPID] < 0 )   FaPotIdx[lv][SibPID] = NFa ++;
+      }
+   }
+
+   FaPotT0[lv].resize( (size_t)NFa*CUBE(PS1) );
+
+   const int ModeBk = ELBDM_KickCorr_Mode;
+   if ( OPT__ELBDM_KICK_CORR )   ELBDM_KickCorr_Mode = 1;
+
+#  pragma omp parallel for schedule( runtime )
+   for (int PID=0; PID<amr->num[FaLv]; PID++)
+   {
+      if ( FaPotIdx[lv][PID] < 0 )  continue;
+
+      real Work[ CUBE(PS1) ];
+      memcpy( &FaPotT0[lv][ (size_t)FaPotIdx[lv][PID]*CUBE(PS1) ], ELBDM_KickCorr_GetPot( FaLv, FaPotSg, PID, Work ),
+              CUBE(PS1)*sizeof(real) );
+   }
+
+   ELBDM_KickCorr_Mode = ModeBk;
+
+} // FUNCTION : SetList
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  AddParentChange
+// Description :  Add the change of the parent-level potential between two different times to a patch
+//
+// Note        :  1. Quadratic interpolation --> same as InterpolateShell() in the matrix Poisson solver
+//                2. The correction term of OPT__ELBDM_KICK_CORR is excluded --> requires ELBDM_KickCorr_Mode = 1
+//
+// Parameter   :  lv     : Target refinement level
+//                PID    : Target patch
+//                NewSg  : Sandglass of the parent-level potential at the new time
+//                Backup : true  --> old potential = FaPotT0[]
+//                         false --> old potential = the other sandglass
+//                Pot    : Potential to be updated
+//-------------------------------------------------------------------------------------------------------
+static void AddParentChange( const int lv, const int PID, const int NewSg, const bool Backup, real *Pot )
+{
+
+   const int  C             = PS1/2 + 2;
+   const int  FaLv          = lv - 1;
+   const int  LocalID       = PID%8;
+   const int  FaPID         = amr->patch[0][lv][ PID-LocalID ]->father;
+   const int  Oct[3]        = { TABLE_02( LocalID, 'x', 0, PS1/2 ), TABLE_02( LocalID, 'y', 0, PS1/2 ), TABLE_02( LocalID, 'z', 0, PS1/2 ) };
+   const real Wgt[2][3]     = { { (real)+5.0/32.0, (real)+30.0/32.0, (real)-3.0/32.0 },
+                                { (real)-3.0/32.0, (real)+30.0/32.0, (real)+5.0/32.0 } };
+   const int  SibID[3][3][3] = {  { {18, 10, 19}, {14,   4, 16}, {20, 11, 21} },
+                                  { { 6,  2,  7}, { 0, 999,  1}, { 8,  3,  9} },
+                                  { {22, 12, 23}, {15,   5, 17}, {24, 13, 25} }  };
+   real Crs[C][C][C], Tz[C][C], Ty[C];
+
+// potential without the correction term in the eight nearest parent patches
+   real        WorkN[8][ CUBE(PS1) ], WorkO[8][ CUBE(PS1) ];
+   const real *PotN [8], *PotO[8];
+
+   for (int n=0; n<8; n++)
+   {
+      int m[3];
+      for (int d=0; d<3; d++)    m[d] = ( ( n >> d ) & 1 ) ? ( Oct[d] == 0 ? 0 : 2 ) : 1;
+
+      const int s = SibID[ m[2] ][ m[1] ][ m[0] ];
+      const int P = ( s == 999 ) ? FaPID : amr->patch[0][FaLv][FaPID]->sibling[s];
+
+      PotN[n] = ELBDM_KickCorr_GetPot( FaLv, NewSg, P, WorkN[n] );
+      PotO[n] = ( Backup ) ? &FaPotT0[lv][ (size_t)FaPotIdx[lv][P]*CUBE(PS1) ]
+                           : ELBDM_KickCorr_GetPot( FaLv, 1-NewSg, P, WorkO[n] );
+   }
+
+   for (int k=0; k<C; k++)
+   for (int j=0; j<C; j++)
+   for (int i=0; i<C; i++)
+   {
+      const int c[3] = { Oct[0]+i-1+PS1, Oct[1]+j-1+PS1, Oct[2]+k-1+PS1 };
+      const int n    = ( c[0]/PS1 != 1 ) + 2*( c[1]/PS1 != 1 ) + 4*( c[2]/PS1 != 1 );
+      const int t    = ( ( c[2]%PS1 )*PS1 + c[1]%PS1 )*PS1 + c[0]%PS1;
+
+      Crs[k][j][i] = PotN[n][t] - PotO[n][t];
+   }
+
+   for (int k=0; k<PS1; k++)
+   {
+      const real *Wz = Wgt[k%2];
+      const int   kk = k/2 + 1;
+
+      for (int j=0; j<C; j++)
+      for (int i=0; i<C; i++)
+         Tz[j][i] = Wz[0]*Crs[kk-1][j][i] + Wz[1]*Crs[kk][j][i] + Wz[2]*Crs[kk+1][j][i];
+
+      for (int j=0; j<PS1; j++)
+      {
+         const real *Wy = Wgt[j%2];
+         const int   jj = j/2 + 1;
+
+         for (int i=0; i<C; i++)
+            Ty[i] = Wy[0]*Tz[jj-1][i] + Wy[1]*Tz[jj][i] + Wy[2]*Tz[jj+1][i];
+
+         for (int i=0; i<PS1; i++)
+         {
+            const real *Wx = Wgt[i%2];
+            const int   ii = i/2 + 1;
+
+            Pot[ (k*PS1+j)*PS1 + i ] += Wx[0]*Ty[ii-1] + Wx[1]*Ty[ii] + Wx[2]*Ty[ii+1];
+         }
+      }
+   }
+
+} // FUNCTION : AddParentChange
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  FillInactive
+// Description :  Set the potential in the inactive patches in the middle of a step
+//
+// Note        :  Invoked by ELBDM_PotSync_GetBufferPot(), at which the correction term of OPT__ELBDM_KICK_CORR is not included yet
+//-------------------------------------------------------------------------------------------------------
+static void FillInactive( const int lv, const int PotSg )
+{
+
+   const int FaPotSg = amr->PotSg[lv-1];
+   const int NEst    = EstPID[lv].size();
+   const int NTot    = NEst + FarPID[lv].size();
+   const int ModeBk  = ELBDM_KickCorr_Mode;
+
+   if ( OPT__ELBDM_KICK_CORR )   ELBDM_KickCorr_Mode = 1;
+
+#  pragma omp parallel for schedule( runtime )
+   for (int t=0; t<NTot; t++)
+   {
+      const int PID = ( t < NEst ) ? EstPID[lv][t] : FarPID[lv][t-NEst];
+      real *Pot = amr->patch[PotSg][lv][PID]->pot[0][0];
+      real  Work[ CUBE(PS1) ];
+
+      memcpy( Pot, ELBDM_KickCorr_GetPot( lv, 1-PotSg, PID, Work ), CUBE(PS1)*sizeof(real) );
+
+      if ( t < NEst )   AddParentChange( lv, PID, FaPotSg, false, Pot );
+   }
+
+   ELBDM_KickCorr_Mode = ModeBk;
+   Skipped[lv]         = true;
+
+} // FUNCTION : FillInactive
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  UpdateFar
+// Description :  Update the potential in the far patches to the previous synchronous time before solving the Poisson equation in
+//                all patches at the end of a step
+//
+// Note        :  The matrix Poisson solver requires the previous potential in all patches at the same time
+//-------------------------------------------------------------------------------------------------------
+static void UpdateFar( const int lv, const bool Partial )
+{
+
+   const int PotSg      = amr->PotSg[lv];
+   const int FaPotSgOld = 1 - amr->PotSg[lv-1];    // the parent level has already been updated
+   const int ModeBk     = ELBDM_KickCorr_Mode;
+
+   if ( OPT__ELBDM_KICK_CORR )   ELBDM_KickCorr_Mode = 1;
+
+#  pragma omp parallel for schedule( runtime )
+   for (int t=0; t<(int)FarPID[lv].size(); t++)
+      AddParentChange( lv, FarPID[lv][t], FaPotSgOld, true, amr->patch[PotSg][lv][ FarPID[lv][t] ]->pot[0][0] );
+
+   ELBDM_KickCorr_Mode = ModeBk;
+
+// data not exchanged in the middle of the step
+#  ifdef LOAD_BALANCE
+   if ( Partial )
+   {
+      Exchange_t I;
+      I.lv   = lv;
+      I.List = 1;
+      I.Sg   = PotSg;
+      I.NVar = 1;
+      I.Var    [0] = 0;
+      I.None   [0] = PotGhost();
+      I.Far    [0] = 0;
+      I.Near   [0] = 0;
+      I.IsNear [0] = &NearSend[1][lv];
+      I.IsNear [1] = &NearRecv[1][lv];
+
+      Exchange( std::vector<Exchange_t>( 1, I ) );
+   }
+   else
+#  endif
+      Buf_GetBufferData( lv, NULL_INT, NULL_INT, PotSg, POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES );
+
+} // FUNCTION : UpdateFar
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_PotSync_GetBufferPot
 // Description :  Exchange the potential in the buffer patches on a coarse level in the middle of its step
 //
@@ -518,11 +899,15 @@ static void Exchange( const std::vector<Exchange_t> &Item )
 bool ELBDM_PotSync_GetBufferPot( const int lv, const int PotSg )
 {
 
+// set the potential in the inactive patches
+   if ( FillLv == lv )
+   {
+      FillInactive( lv, PotSg );
+      FillLv = -1;
+   }
+
 #  ifdef LOAD_BALANCE
    if ( PartialPot != lv )    return false;
-
-   int NSide, NGhost;
-   Int_Table( OPT__POT_INT_SCHEME, NSide, NGhost );
 
    Exchange_t I;
    I.lv      = lv;
@@ -530,7 +915,8 @@ bool ELBDM_PotSync_GetBufferPot( const int lv, const int PotSg )
    I.Sg      = PotSg;
    I.NVar    = 1;
    I.Var [0] = 0;
-   I.Far [0] = MIN(  PS1, MAX( RHO_GHOST_SIZE+1, (POT_GHOST_SIZE+1)/2+NGhost )  );
+   I.None[0] = 0;
+   I.Far [0] = PotGhost();
    I.Near[0] = PS1;
    I.IsNear[0] = &NearSend[1][lv];
    I.IsNear[1] = &NearRecv[1][lv];
@@ -556,6 +942,7 @@ bool ELBDM_PotSync_GetBufferPot( const int lv, const int PotSg )
 //                                 --> see ELBDM_HermiteInTime()
 //                                 --> patches next to coarse-fine boundaries: one-sided derivatives
 //                   Fluid levels: linear interpolation of the density and phase
+//                   OPT__POT_SYNC_SKIP: linear interpolation of the density far from the refined regions
 //                2. Real patches only, except at the end of the step
 //
 // Parameter   :  lv     : Target refinement level
@@ -601,9 +988,14 @@ static void Interpolate( const int lv, const double Weight )
             continue;
          }
 
-         for (int v=0; v<NCOMP_TOTAL; v++)
+//       only the density is required far from the refined regions
+         const int NVar = ( UseHermite[lv][PID] ) ? NCOMP_TOTAL : 1;
+
+         for (int v=0; v<NVar; v++)
          for (int t=0; t<CUBE(PS1); t++)
             S[v][0][0][t] = (real)( 1.0-Weight )*A[v][0][0][t] + (real)Weight*X[v][0][0][t];
+
+         if ( !UseHermite[lv][PID] )   continue;
 
 #        if ( ELBDM_SCHEME == ELBDM_HYBRID )
          if ( !amr->use_wave_flag[lv] )   continue;
@@ -752,9 +1144,7 @@ void ELBDM_PotSync_Begin( const int lv, const double TimeOld, const double TimeN
    amr->FluSgTime[lv][  Sg] = TimeOld;
    amr->FluSgTime[lv][1-Sg] = -1.0;
 
-#  ifdef LOAD_BALANCE
-   SetNear( lv );
-#  endif
+   SetList( lv );
 
    if ( !KickBuf )
       Buf_GetBufferData( lv, 1-Sg, NULL_INT, NULL_INT, DATA_GENERAL, _TOTAL, _NONE, Flu_ParaBuf, USELB_YES );
@@ -837,9 +1227,10 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
          I.List = 0;
          I.Sg   = SgX[lv];
 
-         I.Var[0] = DENS;   I.Far[0] = NGhost;   I.Near[0] = ( Wave ) ? NGhost : PS1;
-         I.Var[1] = REAL;   I.Far[1] = 0;        I.Near[1] = PS1;    // PHAS on fluid levels
-         I.Var[2] = IMAG;   I.Far[2] = 0;        I.Near[2] = PS1;
+//       all patches are required at the end of a step
+         I.Var[0] = DENS;   I.None[0] = ( Final[lv] ) ? NGhost : 0;   I.Far[0] = NGhost;   I.Near[0] = ( Wave ) ? NGhost : PS1;
+         I.Var[1] = REAL;   I.None[1] = 0;                            I.Far[1] = 0;        I.Near[1] = PS1;    // PHAS on fluid levels
+         I.Var[2] = IMAG;   I.None[2] = 0;                            I.Far[2] = 0;        I.Near[2] = PS1;
          I.NVar   = ( Final[lv] ) ? 1 : ( Wave ) ? 3 : 2;
 
          I.IsNear[0] = &NearSend[0][lv];
@@ -869,10 +1260,29 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
       ELBDM_KickCorr_ReusePsi = !Final[lv];
       PartialPot              = ( Partial  &&  !Final[lv] ) ? lv : -1;
 
+//    OPT__POT_SYNC_SKIP: update the active patches only in the middle of a step
+      const bool Skip = ( OPT__POT_SYNC_SKIP  &&  POT_NEIGHBOR_ITER == 0  &&  lv > 0 );
+
+      if ( Skip  &&  !Final[lv] )
+      {
+         static const int Empty = 0;
+
+         FillLv                  = lv;
+         Poi_Subset_N            = ActivePID0[lv].size();
+         Poi_Subset_PID0         = ( Poi_Subset_N > 0 ) ? ActivePID0[lv].data() : &Empty;
+         ELBDM_GhostBlock_Subset = &ActivePID0[lv];
+      }
+
+      if ( Skip  &&  Final[lv]  &&  Skipped[lv] )
+      TIMING_FUNC(   UpdateFar( lv, Partial ),
+                     Timer_Gra_Advance[lv],   TIMER_ON   );
+
       TIMING_FUNC(   Gra_AdvanceDt( lv, Time_t, NULL_REAL, NULL_REAL, NULL_INT, PotSg, true, false, false, false, false ),
                      Timer_Gra_Advance[lv],   TIMER_ON   );
 
       ELBDM_KickCorr_ReusePsi = false;
+      Poi_Subset_PID0         = NULL;
+      ELBDM_GhostBlock_Subset = NULL;
 
 //    Gra_AdvanceDt() has exchanged the base-level potential
       if ( lv > 0 )
@@ -887,6 +1297,7 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
       }
 
       PartialPot = -1;
+      if ( FillLv >= 0 )   Aux_Error( ERROR_INFO, "potential in the inactive patches on level %d has not been set !!\n", FillLv );
 
       amr->PotSg    [lv]        = PotSg;
       amr->PotSgTime[lv][PotSg] = Time_t;
@@ -904,6 +1315,9 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
             delete [] amr->patch[Sg][lv][PID]->fluid;
             amr->patch[Sg][lv][PID]->fluid = State_X[lv][PID];
          }
+
+//       wave function far from the refined regions has not been interpolated
+         if ( !Final[lv]  &&  PID < amr->NPatchComma[lv][1]  &&  !UseHermite[lv][PID] )   continue;
 
          if (  amr->patch[PotSg][lv][PID]->pot != NULL  &&  ( PID < amr->NPatchComma[lv][1] || KickBuf )  )
             KickPatch( lv, amr->patch[Sg][lv][PID]->fluid, amr->patch[PotSg][lv][PID]->pot[0][0], ( Weight[lv]-0.5 )*Dt[lv] );

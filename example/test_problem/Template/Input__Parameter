@@ -347,6 +347,7 @@ SOR_MIN_ITER                 -1           # minimum number of iterations in SOR:
 POT_STENCIL_ORDER             2           # order of the Laplacian on the refined levels (2/4: SOR, 6: direct matrix solver, recommended for ELBDM) [2]
 POT_NEIGHBOR_ITER             0           # number of additional iterations between sibling patches for POT_STENCIL_ORDER=6 (>=0; one MPI exchange each) [0]
 OPT__POT_SYNC_LV              0           # solve gravity on levels 0 to OPT__POT_SYNC_LV at the same times while the wave function still sub-cycles (ELBDM with POT_STENCIL_ORDER=6 only; 0=off; recommended: MAX_LEVEL-1) [0]
+OPT__POT_SYNC_SKIP            1           # OPT__POT_SYNC_LV: skip the patches far from the refined regions in the middle of the coarse steps [1]
 POT_FFT_SYMBOL                0           # Green's function of the base-level Poisson solver (0=2nd order, 1=exact, recommended for POT_STENCIL_ORDER=4/6) [0]
 MG_MAX_ITER                  -1           # maximum number of iterations in multigrid: (<0=auto) [-1]
 MG_NPRE_SMOOTH               -1           # number of pre-smoothing steps in multigrid: (<0=auto) [-1]

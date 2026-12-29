@@ -447,6 +447,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "POT_STENCIL_ORDER",          &POT_STENCIL_ORDER,               2,               2,             6              );
    ReadPara->Add( "POT_NEIGHBOR_ITER",          &POT_NEIGHBOR_ITER,               0,               0,             NoMax_int      );
    ReadPara->Add( "OPT__POT_SYNC_LV",           &OPT__POT_SYNC_LV,                0,               0,             NLEVEL-1       );
+   ReadPara->Add( "OPT__POT_SYNC_SKIP",         &OPT__POT_SYNC_SKIP,              true,            Useless_bool,  Useless_bool   );
    ReadPara->Add( "POT_FFT_SYMBOL",             &POT_FFT_SYMBOL,                  0,               0,             3              );
 // do not check MG_XXX since they may be reset by Init_Set_Default_MG_Parameter()
    ReadPara->Add( "MG_MAX_ITER",                &MG_MAX_ITER,                    -1,               NoMin_int,     NoMax_int      );

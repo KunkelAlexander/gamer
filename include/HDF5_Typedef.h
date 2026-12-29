@@ -710,6 +710,7 @@ struct InputPara_t
    int    Pot_FFT_Symbol;
    int    Pot_NeighborIter;
    int    Opt__PotSyncLv;
+   int    Opt__PotSyncSkip;
    int    Opt__ExtAcc;
    int    Opt__ExtPot;
    char  *ExtPotTable_Name;
