@@ -198,7 +198,7 @@ void Flu_Prepare( const int lv, const double PrepTime,
                   double h_Corner_Array_F[][3],
                   bool h_IsCompletelyRefined[],
                   bool h_HasWaveCounterpart[][ CUBE(HYB_NXT) ],
-                  const int NPG, const int *PID0_List, LB_GlobalTree* GlobalTree, const double PreKick = 0.0 );
+                  const int NPG, const int *PID0_List, const double PreKick = 0.0 );
 void Flu_FixUp_Flux( const int lv, const long TVar );
 void Flu_FixUp_Restrict( const int FaLv, const int SonFluSg, const int FaFluSg, const int SonMagSg, const int FaMagSg,
                          const int SonPotSg, const int FaPotSg, const long TVarCC, const long TVarFC,
@@ -240,7 +240,7 @@ void Prepare_PatchData( const int lv, const double PrepTime, real *OutputCC, rea
 #if ( ELBDM_SCHEME == ELBDM_HYBRID )
 void Prepare_PatchData_HasWaveCounterpart( const int lv, bool h_HasWaveCounterpart[][ CUBE(HYB_NXT) ],
                                            const int GhostSize, const int NPG, const int *PID0_List,
-                                           const NSide_t NSide, LB_GlobalTree* GlobalTree );
+                                           const NSide_t NSide );
 #endif
 
 // Init
@@ -665,7 +665,9 @@ double ELBDM_GetTimeStep_Phase( const int lv );
 #if   ( ELBDM_SCHEME == ELBDM_HYBRID )
 double ELBDM_GetTimeStep_Hybrid_CFL( const int lv );
 double ELBDM_GetTimeStep_Hybrid_Velocity( const int lv );
-bool   ELBDM_HasWaveCounterpart( const int I, const int J, const int K, const long GID0, const long GID, const LB_GlobalTree& GlobalTree);
+const char* ELBDM_HasWaveCounterpart( const int lv, const int PID );
+void   ELBDM_WaveMask_Update();
+void   ELBDM_WaveMask_GridChanged( const int lv );
 void   ELBDM_Aux_Record_Hybrid();
 #endif
 

@@ -17,7 +17,7 @@ extern int PreKick_ArrayID;
 #endif
 
 static void Preparation_Step( const Solver_t TSolver, const int lv, const double TimeNew, const double TimeOld, const int NPG,
-                              const int *PID0_List, const int ArrayID, LB_GlobalTree* GlobalTree, const double PreKick );
+                              const int *PID0_List, const int ArrayID, const double PreKick );
 static void Solver( const Solver_t TSolver, const int lv, const double TimeNew, const double TimeOld,
                     const int NPG, const int ArrayID, const double dt, const double Poi_Coeff );
 static void Closing_Step( const Solver_t TSolver, const int lv, const int SaveSg_Flu, const int SaveSg_Mag, const int SaveSg_Pot,
@@ -243,7 +243,7 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
 
 
 //-------------------------------------------------------------------------------------------------------------
-   TIMING_SYNC(   Preparation_Step( TSolver, lv, TimeNew, TimeOld, NPG[ArrayID], PID0_List, ArrayID, GlobalTree, PreKick ),
+   TIMING_SYNC(   Preparation_Step( TSolver, lv, TimeNew, TimeOld, NPG[ArrayID], PID0_List, ArrayID, PreKick ),
                   Timer_Pre[lv][TSolver]  );
 //-------------------------------------------------------------------------------------------------------------
 
@@ -268,7 +268,7 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
 
 
 //-------------------------------------------------------------------------------------------------------------
-      TIMING_SYNC(   Preparation_Step( TSolver, lv, TimeNew, TimeOld, NPG[ArrayID], PID0_List+Disp, ArrayID, GlobalTree, PreKick ),
+      TIMING_SYNC(   Preparation_Step( TSolver, lv, TimeNew, TimeOld, NPG[ArrayID], PID0_List+Disp, ArrayID, PreKick ),
                      Timer_Pre[lv][TSolver]  );
 //-------------------------------------------------------------------------------------------------------------
 
@@ -345,7 +345,7 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
 //                ArrayID   : Array index to load and store data ( 0 or 1 )
 //-------------------------------------------------------------------------------------------------------
 void Preparation_Step( const Solver_t TSolver, const int lv, const double TimeNew, const double TimeOld, const int NPG,
-                       const int *PID0_List, const int ArrayID, LB_GlobalTree* GlobalTree, const double PreKick )
+                       const int *PID0_List, const int ArrayID, const double PreKick )
 {
 
 #  ifndef UNSPLIT_GRAVITY
@@ -379,7 +379,7 @@ void Preparation_Step( const Solver_t TSolver, const int lv, const double TimeNe
          Flu_Prepare( lv, TimeOld, h_Flu_Array_F_In[ArrayID], h_Mag_Array_F_In[ArrayID],
                       h_Pot_Array_USG_F[ArrayID], h_Corner_Array_F[ArrayID],
                       h_IsCompletelyRefined[ArrayID], h_HasWaveCounterpart[ArrayID],
-                      NPG, PID0_List, GlobalTree, PreKick );
+                      NPG, PID0_List, PreKick );
 #        if ( defined GPU  &&  MODEL == ELBDM )
          PreKick_ArrayID = -1;
 #        endif

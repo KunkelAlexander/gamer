@@ -248,13 +248,6 @@ void Init_GAMER( int *argc, char ***argv )
    }
 
 
-// initialize the global AMR structure if required
-#  if ( ELBDM_SCHEME == ELBDM_HYBRID )
-   delete GlobalTree;   // in case it has been allocated already
-   GlobalTree = new LB_GlobalTree;
-#  endif
-
-
 // restore the wave function of refined patches after restart for OPT__RESTRICT_GHOST == 2
 // --> the density of these patches differs from the square of the wave function (see ELBDM_RestrictGhostZone()), while the
 //     wave function reconstructed from the density and phase in the restart file does not

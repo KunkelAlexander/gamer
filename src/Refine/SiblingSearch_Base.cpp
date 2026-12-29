@@ -18,6 +18,9 @@ void SiblingSearch_Base()
 #  if ( MODEL == ELBDM  &&  defined GRAVITY )
    ELBDM_GhostBlock_GridChanged();
 #  endif
+#  if ( ELBDM_SCHEME == ELBDM_HYBRID )
+   ELBDM_WaveMask_GridChanged( 0 );
+#  endif
 
 // initialize all siblings as -1
    for (int PID=0; PID<amr->num[0]; PID++)

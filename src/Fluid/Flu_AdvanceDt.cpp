@@ -71,6 +71,12 @@ int Flu_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, con
 #  endif
 
 
+// find the cells with refined wave counterparts
+#  if ( ELBDM_SCHEME == ELBDM_HYBRID )
+   if ( !amr->use_wave_flag[lv] )   ELBDM_WaveMask_Update();
+#  endif
+
+
 // invoke the fluid solver
    FluStatus_ThisRank = GAMER_SUCCESS;
 #  if ( MODEL == ELBDM  &&  defined SUPPORT_FFTW )

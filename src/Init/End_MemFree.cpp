@@ -93,7 +93,6 @@ void End_MemFree()
 
 
 // 10. global AMR structure
-   delete GlobalTree;   GlobalTree = NULL;
 
 
 // 11. EintBk[] declared in Hydro_RestoreEint.cpp

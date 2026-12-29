@@ -16,6 +16,9 @@ void SiblingSearch( const int lv )
 #  if ( MODEL == ELBDM  &&  defined GRAVITY )
    ELBDM_GhostBlock_GridChanged();
 #  endif
+#  if ( ELBDM_SCHEME == ELBDM_HYBRID )
+   ELBDM_WaveMask_GridChanged( lv );
+#  endif
 
 // check
    if ( lv < 0  ||  lv >= NLEVEL )

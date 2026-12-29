@@ -36,7 +36,7 @@ void Flu_Prepare( const int lv, const double PrepTime,
                   bool h_IsCompletelyRefined[],
                   bool h_HasWaveCounterpart[][ CUBE(HYB_NXT) ],
                   const int NPG, const int *PID0_List,
-                  LB_GlobalTree* GlobalTree, const double PreKick )
+                  const double PreKick )
 {
 
 // check
@@ -265,7 +265,7 @@ void Flu_Prepare( const int lv, const double PrepTime,
 // prepare h_HasWaveCounterpart with information which cells have wave counterparts
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    if ( !amr->use_wave_flag[lv] )
-      Prepare_PatchData_HasWaveCounterpart( lv, h_HasWaveCounterpart, HYB_GHOST_SIZE, NPG, PID0_List, NSIDE_26, GlobalTree );
+      Prepare_PatchData_HasWaveCounterpart( lv, h_HasWaveCounterpart, HYB_GHOST_SIZE, NPG, PID0_List, NSIDE_26 );
 #  endif
 
 

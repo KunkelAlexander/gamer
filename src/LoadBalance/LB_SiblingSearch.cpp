@@ -36,6 +36,9 @@ void LB_SiblingSearch( const int lv, const bool SearchAllPID, const int NInput, 
 #  if ( MODEL == ELBDM  &&  defined GRAVITY )
    ELBDM_GhostBlock_GridChanged();
 #  endif
+#  if ( ELBDM_SCHEME == ELBDM_HYBRID )
+   ELBDM_WaveMask_GridChanged( lv );
+#  endif
 
    if ( lv < 0  ||  lv >= NLEVEL )
       Aux_Error( ERROR_INFO, "incorrect parameter %s = %d !!\n", "lv", lv );

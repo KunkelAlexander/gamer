@@ -62,6 +62,10 @@ real GetMaxVelocity( const int lv, const bool ExcludeWaveCells )
       return 0;
 
 
+// find the cells with refined wave counterparts
+   if ( ExcludeWaveCells )    ELBDM_WaveMask_Update();
+
+
    const bool IntPhase_No       = false;
    const bool DE_Consistency_No = false;
    const real MinDens_No        = -1.0;
@@ -94,25 +98,29 @@ real GetMaxVelocity( const int lv, const bool ExcludeWaveCells )
                             INT_CQUAD, INT_NONE, UNIT_PATCHGROUP, NSIDE_06, IntPhase_No, OPT__BC_FLU, BC_POT_NONE,
                             MinDens_No, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
 
+//       find the cells to be skipped
+         bool Skip[PS2][PS2][PS2];
+
+         for (int LocalID=0; LocalID<8; LocalID++)
+         {
+            const char *Mask   = ( ExcludeWaveCells ) ? ELBDM_HasWaveCounterpart( lv, PID0+LocalID ) : NULL;
+            const int   Disp_i = TABLE_02( LocalID, 'x', 0, PS1 );
+            const int   Disp_j = TABLE_02( LocalID, 'y', 0, PS1 );
+            const int   Disp_k = TABLE_02( LocalID, 'z', 0, PS1 );
+
+            for (int kk=0, t=0; kk<PS1; kk++)
+            for (int jj=0;      jj<PS1; jj++)
+            for (int ii=0;      ii<PS1; ii++, t++)
+               Skip[Disp_k+kk][Disp_j+jj][Disp_i+ii] = ( Mask != NULL  &&  Mask[t] );
+         }
+
 //       evaluate dS_dt
          for (int k=NGhost; k<Size_Flu-NGhost; k++)    {  km = k - 1;    kp = k + 1;   K = k - NGhost;
          for (int j=NGhost; j<Size_Flu-NGhost; j++)    {  jm = j - 1;    jp = j + 1;   J = j - NGhost;
          for (int i=NGhost; i<Size_Flu-NGhost; i++)    {  im = i - 1;    ip = i + 1;   I = i - NGhost;
 
 //          skip velocities of cells that have a wave counterpart on the refined levels
-            long GID0                   = GlobalTree->PID2GID( PID0, lv );
-            bool DoNotCalculateVelocity = false;
-            if ( ExcludeWaveCells )
-            {
-//             in principle, we only need to check the single patch (I, J, K) belongs to
-//             however, ELBDM_HasWaveCounterpart automatically returns False if (I, J, K) is outside of the patch GID0 + LocalID
-               for (int LocalID=0; LocalID<8; LocalID++ )
-               {
-                  DoNotCalculateVelocity |= ELBDM_HasWaveCounterpart( I, J, K, GID0, GID0 + LocalID, *GlobalTree );
-               }
-            }
-
-            if ( !DoNotCalculateVelocity ) {
+            if ( !Skip[K][J][I] ) {
 
                GradS[0] = _dh2*( Flu_Array[0][0][k ][j ][ip] - Flu_Array[0][0][k ][j ][im] );
                GradS[1] = _dh2*( Flu_Array[0][0][k ][jp][i ] - Flu_Array[0][0][k ][jm][i ] );

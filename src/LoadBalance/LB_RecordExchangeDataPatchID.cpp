@@ -32,6 +32,9 @@ void LB_RecordExchangeDataPatchID( const int Lv, const bool AfterRefine )
 #  if ( MODEL == ELBDM  &&  defined GRAVITY )
    ELBDM_GhostBlock_GridChanged();
 #  endif
+#  if ( ELBDM_SCHEME == ELBDM_HYBRID )
+   ELBDM_WaveMask_GridChanged( Lv );
+#  endif
 
 //###OPTIMIZATION: NSib_C = 6 for some interpolation schemes
    const int MirSib[27] = { 1,0,3,2,5,4,9,8,7,6,13,12,11,10,17,16,15,14,25,24,23,22,21,20,19,18,26 };
