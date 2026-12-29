@@ -54,36 +54,56 @@ void ELBDM_WaveError_Prepare( const real *Var, double Error[], double Mass[], do
 
    for (int t=0; t<8; t++)    Error[t] = Mass[t] = 0.0;
 
+// work on one row of cells along x at a time so that the loops over cells can be vectorized
    for (int k=0; k<PS2; k++)
    for (int j=0; j<PS2; j++)
-   for (int i=0; i<PS2; i++)
    {
-//    convert the cell position within the patch group to LocalID
-      const int Octant  = ( k/PS1 )*4 + ( j/PS1 )*2 + i/PS1;
-      const int LocalID = ( Octant == 3 ) ? 4 : ( Octant == 4 ) ? 3 : ( Octant == 5 ) ? 6 : ( Octant == 6 ) ? 5 : Octant;
-      const int Idx     = ( (k+NG)*Size + j+NG )*Size + i+NG;
-      double    CellErr = 0.0;
+      const int Idx = ( (k+NG)*Size + j+NG )*Size + NG;
+      double CellErr[PS2], CellMass[PS2], Sum[PS2];
+
+      for (int i=0; i<PS2; i++)  CellErr[i] = CellMass[i] = 0.0;
 
       for (int v=0; v<2; v++)
       {
          const real *Psi = Var + (long)v*CUBE(Size) + Idx;
 
-         Mass[LocalID] += SQR( (double)Psi[0] );
+#        pragma omp simd
+         for (int i=0; i<PS2; i++)  CellMass[i] += SQR( (double)Psi[i] );
 
          for (int d=0; d<3; d++)
          {
-            double Sum = Tap[0]*Psi[0];
+#           pragma omp simd
+            for (int i=0; i<PS2; i++)  Sum[i] = Tap[0]*Psi[i];
 
             for (int t=1; t<NTap; t++)
-               Sum += Tap[t]*( (double)Psi[ t*Stride[d] ] + (double)Psi[ -t*Stride[d] ] );
+            {
+               const double  W = Tap[t];
+               const real   *R = Psi + t*Stride[d];
+               const real   *L = Psi - t*Stride[d];
 
-            CellErr += SQR( Sum );
+#              pragma omp simd
+               for (int i=0; i<PS2; i++)  Sum[i] += W*( (double)R[i] + (double)L[i] );
+            }
+
+#           pragma omp simd
+            for (int i=0; i<PS2; i++)  CellErr[i] += SQR( Sum[i] );
          }
       }
 
-      Error[LocalID] += CellErr;
-      CellError[LocalID][k%PS1][j%PS1][i%PS1] = CellErr;
-   } // i,j,k
+      for (int s=0; s<2; s++)
+      {
+//       convert the position within the patch group to LocalID
+         const int Octant  = ( k/PS1 )*4 + ( j/PS1 )*2 + s;
+         const int LocalID = ( Octant == 3 ) ? 4 : ( Octant == 4 ) ? 3 : ( Octant == 5 ) ? 6 : ( Octant == 6 ) ? 5 : Octant;
+
+         for (int i=0; i<PS1; i++)
+         {
+            Error[LocalID] += CellErr [ s*PS1+i ];
+            Mass [LocalID] += CellMass[ s*PS1+i ];
+            CellError[LocalID][k%PS1][j%PS1][i] = CellErr[ s*PS1+i ];
+         }
+      }
+   } // j,k
 
 } // FUNCTION : ELBDM_WaveError_Prepare
 
