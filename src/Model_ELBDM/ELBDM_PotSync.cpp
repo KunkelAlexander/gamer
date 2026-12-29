@@ -1093,9 +1093,10 @@ static void Interpolate( const int lv, const double Weight )
          Fluid_t A = amr->patch[1-Sg][lv][PID]->fluid;
          Fluid_t X = State_X[lv][PID];
 
+//       end of the step: ELBDM_PotSync_Solve() will replace the snapshot by X before the wave function is required
          if ( Weight == 1.0 )
          {
-            memcpy( S, X, sizeof(real)*NCOMP_TOTAL*CUBE(PS1) );
+            memcpy( S[DENS], X[DENS], sizeof(real)*CUBE(PS1) );
             continue;
          }
 
