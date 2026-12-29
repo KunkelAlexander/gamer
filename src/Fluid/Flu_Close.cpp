@@ -150,6 +150,29 @@ void Flu_Close( const int lv, const int SaveSg_Flu, const int SaveSg_Mag,
 //       --> STUB contains information about the cells that were updated using a first-order scheme where the fluid scheme fails
          if ( amr->use_wave_flag[lv] ) {
 #        endif
+#        ifdef FLU_OUT_NO_DENS
+//       the density is not sent back from the GPU
+         real (*Out)[PS1][PS1][PS1] = amr->patch[SaveSg_Flu][lv][PID]->fluid;
+
+         for (int k=0; k<PS1; k++)
+         for (int j=0; j<PS1; j++)
+         {
+            KJI = IDX321( Table_x, Table_y+j, Table_z+k, PS2, PS2 );
+
+            const real *In_Re = h_Flu_Array_F_Out[TID][REAL] + KJI;
+            const real *In_Im = h_Flu_Array_F_Out[TID][IMAG] + KJI;
+
+            for (int i=0; i<PS1; i++)
+            {
+               const real Re = In_Re[i];
+               const real Im = In_Im[i];
+
+               Out[DENS][k][j][i] = Re*Re + Im*Im;
+               Out[REAL][k][j][i] = Re;
+               Out[IMAG][k][j][i] = Im;
+            }
+         }
+#        else
          for (int v=0; v<FLU_NOUT; v++)      {
          for (int k=0; k<PATCH_SIZE; k++)    {  K = Table_z + k;
          for (int j=0; j<PATCH_SIZE; j++)    {  J = Table_y + j;
@@ -160,6 +183,7 @@ void Flu_Close( const int lv, const int SaveSg_Flu, const int SaveSg_Mag,
             amr->patch[SaveSg_Flu][lv][PID]->fluid[v][k][j][i] = h_Flu_Array_F_Out[TID][v][KJI];
 
          }}}}
+#        endif // #ifdef FLU_OUT_NO_DENS ... else ...
 #        if ( MODEL == ELBDM  &&  ELBDM_SCHEME == ELBDM_HYBRID  &&  !defined(GAMER_DEBUG) )
 //       when not in debug mode, only the fields DENS and PHAS need to be transferred back from GPU on fluid levels
 //       --> the number of fields equals FLU_NIN and not FLU_NOUT in this case

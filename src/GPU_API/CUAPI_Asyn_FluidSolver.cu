@@ -800,8 +800,16 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID  &&  !defined(GAMER_DEBUG) )
       if ( UseWaveFlag ) {
 #     endif
+#     ifdef FLU_OUT_NO_DENS
+//    only copy the wave function --> the density is computed in Flu_Close()
+      CUDA_CHECK_ERROR(  cudaMemcpy2DAsync( h_Flu_Array_Out  [ UsedPatch[s] ][REAL], sizeof(real)*FLU_NOUT*CUBE(PS2),
+                                            d_Flu_Array_F_Out[ UsedPatch[s] ][REAL], sizeof(real)*FLU_NOUT*CUBE(PS2),
+                                            sizeof(real)*2*CUBE(PS2), NPatch_per_Stream[s],
+                                            cudaMemcpyDeviceToHost, Stream[s] )  );
+#     else
       CUDA_CHECK_ERROR(  cudaMemcpyAsync( h_Flu_Array_Out + UsedPatch[s], d_Flu_Array_F_Out + UsedPatch[s],
                          Flu_MemSize_Out[s], cudaMemcpyDeviceToHost, Stream[s] )  );
+#     endif
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID  &&  !defined(GAMER_DEBUG) )
       } else {
       real (*smaller_h_Flu_Array_Out  )[FLU_NIN][CUBE(PS2)] = (real (*)[FLU_NIN][CUBE(PS2)]) h_Flu_Array_Out;

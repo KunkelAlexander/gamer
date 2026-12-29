@@ -270,6 +270,12 @@
 #endif // MODEL
 
 
+// do not transfer the density returned by the wave solver from GPU to CPU since it's |psi|^2 --> compute it in Flu_Close()
+#if ( MODEL == ELBDM  &&  WAVE_SCHEME == WAVE_GRAMFE  &&  GRAMFE_SCHEME == GRAMFE_MATMUL )
+#  define FLU_OUT_NO_DENS
+#endif
+
+
 // number of input fluid variables in the dt solver
 // --> EOS_GAMMA/EOS_ISOTHERMAL do not require passive scalars
 #if (  MODEL == HYDRO  &&  !defined SRHD  &&  ( EOS == EOS_GAMMA || EOS == EOS_ISOTHERMAL )  )
