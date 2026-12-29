@@ -337,7 +337,7 @@ It should be longer than the time in which the wave function changes at the boun
     * **Restriction:**
 
 <a name="OPT__GHOST_BLOCK"></a>
-* #### `OPT__GHOST_BLOCK` &ensp; (0=off, 1=on, 2=on and use GPU) &ensp; [0]
+* #### `OPT__GHOST_BLOCK` &ensp; (0=off, 1=on, 2=on and use GPU, 3=2 + entire Poisson solver on GPU) &ensp; [0]
     * **Description:**
 Faster preparation of the ghost zones on wave levels. The ghost zones of a patch group consist of 56 blocks of 8^3 cells.
 By default, a block next to a coarse-fine boundary is interpolated separately for every adjacent patch group (up to nine times
@@ -348,6 +348,12 @@ Results differ slightly from `OPT__GHOST_BLOCK=0` since a block is always interp
 the source term of the Poisson solver for [[POT_STENCIL_ORDER | [Runtime-Parameters]-Gravity#POT_STENCIL_ORDER]]=6 with
 [OPT__UNFOLD_DENS](#OPT__UNFOLD_DENS)=0. It requires GPU and pinned CPU memory for about 4 cell-centered fields of the largest wave level.
 CPU is used instead if there is not enough GPU memory and for ghost blocks next to fluid levels.
+3 (recommended with GPU): same as 2, and prepare all input data of the Poisson solver for
+[[POT_STENCIL_ORDER | [Runtime-Parameters]-Gravity#POT_STENCIL_ORDER]]=6 on the GPU on all refined levels including fluid levels,
+both for the potential and for the correction computed by `OPT__ELBDM_KICK_CORR`. The restriction with
+`OPT__RESTRICT_GHOST=2` also reuses the ghost blocks. It requires about 40 KB of GPU memory per patch on the
+largest refined level in each MPI process. Falls back to 2 if there is not enough GPU memory.
+Results agree with 2 to ~1e-6 (round-off errors in single precision and a slightly different density in the ghost zones of the restriction).
     * **Restriction:**
 Only for wave levels with `--wave_scheme=GRAMFE`, periodic boundary conditions, self-gravity,
 [OPT__INT_TIME_HERMITE](#OPT__INT_TIME_HERMITE)=1, [OPT__INT_PHASE](#OPT__INT_PHASE)=0,
