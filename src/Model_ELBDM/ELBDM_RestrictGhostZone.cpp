@@ -3,6 +3,72 @@
 #if ( MODEL == ELBDM )
 
 
+#define RG_NGHOST  5                      // number of fine ghost cells: fixed by the 12-point stencil in ELBDM_RestrictGhostZone()
+#define RG_NFINE   ( PS2 + 2*RG_NGHOST )
+
+
+
+#if ( defined GRAVITY  &&  RG_NGHOST <= PS1 )
+//-------------------------------------------------------------------------------------------------------
+// Function    :  AssembleBlock
+// Description :  Collect the wave function and density of a patch group with ghost zones from the patches and ghost blocks
+//
+// Note        :  1. For OPT__GHOST_BLOCK. ELBDM_GhostBlock_PreparePsi() must have been invoked for the target level
+//                2. Density of the ghost blocks: square of the wave function
+//
+// Parameter   :  lv, PID0 : Target level and patch with LocalID==0
+//                FluSg    : Sandglass
+//                UseDens  : Whether to collect the density
+//                Psi/Dens : Arrays to store the results
+//-------------------------------------------------------------------------------------------------------
+static void AssembleBlock( const int lv, const int PID0, const int FluSg, const bool UseDens,
+                           real Psi[2][RG_NFINE][RG_NFINE][RG_NFINE], real Dens[RG_NFINE][RG_NFINE][RG_NFINE] )
+{
+
+   int NPatch;
+   real (*BlockPsi)[2][ CUBE(PS1) ] = NULL;
+   const int *Table = ELBDM_GhostBlock_GetTable( lv, PID0, NPatch, BlockPsi );
+
+// range of the target cells in each of the four blocks along each direction
+   const int Lo [4] = { 0,             RG_NGHOST,     RG_NGHOST+PS1, RG_NGHOST+PS2 };
+   const int Hi [4] = { RG_NGHOST,     RG_NGHOST+PS1, RG_NGHOST+PS2, RG_NFINE      };
+   const int Off[4] = { PS1-RG_NGHOST, 0,             0,             0             };   // first cell in the block
+
+   for (int bk=0; bk<4; bk++)
+   for (int bj=0; bj<4; bj++)
+   for (int bi=0; bi<4; bi++)
+   {
+      const int  Block = Table[ (bk*4+bj)*4+bi ];
+      const bool IsCF  = ( Block >= NPatch );
+      const real *R    = ( IsCF ) ? BlockPsi[Block-NPatch][0] : amr->patch[FluSg][lv][Block]->fluid[REAL][0][0];
+      const real *I    = ( IsCF ) ? BlockPsi[Block-NPatch][1] : amr->patch[FluSg][lv][Block]->fluid[IMAG][0][0];
+      const real *D    = ( IsCF ) ? NULL                      : amr->patch[FluSg][lv][Block]->fluid[DENS][0][0];
+      const int   Size = Hi[bi] - Lo[bi];
+
+      for (int k=Lo[bk]; k<Hi[bk]; k++)
+      for (int j=Lo[bj]; j<Hi[bj]; j++)
+      {
+         const int In = ( ( k-Lo[bk]+Off[bk] )*PS1 + j-Lo[bj]+Off[bj] )*PS1 + Off[bi];
+
+         real *OutR = &Psi[0][k][j][ Lo[bi] ];
+         real *OutI = &Psi[1][k][j][ Lo[bi] ];
+
+         for (int i=0; i<Size; i++)    OutR[i] = R[In+i];
+         for (int i=0; i<Size; i++)    OutI[i] = I[In+i];
+
+         if ( UseDens )
+         {
+            real *OutD = &Dens[k][j][ Lo[bi] ];
+
+            if ( IsCF )    for (int i=0; i<Size; i++)    OutD[i] = SQR( R[In+i] ) + SQR( I[In+i] );
+            else           for (int i=0; i<Size; i++)    OutD[i] = D[In+i];
+         }
+      }
+   } // bi, bj, bk
+
+} // FUNCTION : AssembleBlock
+#endif // #if ( defined GRAVITY  &&  RG_NGHOST <= PS1 )
+
 
 
 //-------------------------------------------------------------------------------------------------------
@@ -25,8 +91,8 @@
 //                   --> never restrict the unwrapped phase, since it is discontinuous when there are vortices
 //                   --> father on a wave level : rescale the restricted wave function to the restricted density
 //                       father on a fluid level: store the phase, matched to the previous phase if ELBDM_MATCH_PHASE is on
-//                4. Ghost zones are filled by Prepare_PatchData() without additional MPI communication, since
-//                   Flu_ParaBuf always covers FLU_GHOST_SIZE >= 5 cells
+//                4. Ghost zones are filled by Prepare_PatchData() or by the ghost blocks (OPT__GHOST_BLOCK) without additional MPI
+//                   communication, since Flu_ParaBuf always covers FLU_GHOST_SIZE >= 5 cells
 //                5. Patch groups are processed in batches to limit the memory consumption
 //                   --> The results are written back only after all batches are done, because the ghost zones across
 //                       coarse-fine boundaries are interpolated from the father level
@@ -60,11 +126,10 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
    const int  SonLv    = FaLv + 1;
    const bool Wide     = ( OPT__RESTRICT_GHOST == 2 );   // see note 9
    const int  NPt      = ( Wide ) ? 12 : 6;              // number of points of the stencil for the wave function
-   const int  NGhost   = 5;                              // number of fine ghost cells: fixed by the 12-point stencil below
+   const int  NGhost   = RG_NGHOST;                      // number of fine ghost cells
    const int  DisR     = NGhost - 2;                     // offset of the density array, which only requires two ghost cells
    const int  DisP     = NGhost + 1 - NPt/2;             // offset of the first point of the stencil for the wave function
    const int  NFine    = PS2 + 2*NGhost;
-   const int  NBox     = PS1 + 2;                        // father cells including one layer of ghost cells
    const int  NPG      = amr->NPatchComma[SonLv][1]/8;
    const int  NPGBatch = 64;
    const bool FaWave   = amr->use_wave_flag[FaLv];
@@ -84,13 +149,30 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
    if ( NPG == 0 )   return;
 
 
+// interpolate each ghost block only once
+#  if ( defined GRAVITY  &&  RG_NGHOST <= PS1 )
+   bool UseBlock = ( OPT__GHOST_BLOCK >= 3  &&  ELBDM_GhostBlock_Enabled( SonLv ) );
+
+   if ( UseBlock )
+   {
+      ELBDM_GhostBlock_Invalidate( SonLv );
+      ELBDM_GhostBlock_SetTable( SonLv );
+
+      UseBlock = ELBDM_GhostBlock_PreparePsi( SonLv, amr->FluSgTime[SonLv][SonFluSg] );
+   }
+#  else
+   const bool UseBlock = false;
+#  endif
+
+
    int  *PID0 = new int [NPG];
-   real (*FluIn)[2][NFine][NFine][NFine] = new real [ MIN(NPG,NPGBatch) ][2][NFine][NFine][NFine];
+   real (*FluIn)[2][RG_NFINE][RG_NFINE][RG_NFINE] = ( UseBlock ) ? NULL : new real [ MIN(NPG,NPGBatch) ][2][RG_NFINE][RG_NFINE][RG_NFINE];
    real (*FaOut)[3][PS1][PS1][PS1]       = new real [ NPG               ][3][PS1][PS1][PS1];
 
 // density stored on level "FaLv+1" (see note 8)
    const bool UseSonDens = ( OPT__RESTRICT_GHOST == 2  &&  SonLv < TOP_LEVEL  &&  NPatchTotal[SonLv+1] > 0 );
-   real (*DensIn)[NFine][NFine][NFine]   = ( UseSonDens ) ? new real [ MIN(NPG,NPGBatch) ][NFine][NFine][NFine] : NULL;
+   real (*DensIn)[RG_NFINE][RG_NFINE][RG_NFINE] = ( UseSonDens  &&  !UseBlock ) ? new real [ MIN(NPG,NPGBatch) ][RG_NFINE][RG_NFINE][RG_NFINE]
+                                                                                 : NULL;
 
    for (int t=0; t<NPG; t++)  PID0[t] = 8*t;
 
@@ -105,12 +187,13 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
       const bool DE_Consistency_No = false;
       const real NoFloor           = -1.0;
 
+      if ( !UseBlock )
       Prepare_PatchData( SonLv, amr->FluSgTime[SonLv][SonFluSg], FluIn[0][0][0][0], NULL, NGhost, NPGNow, PID0+Disp,
                          _REAL|_IMAG, _NONE, OPT__FLU_INT_SCHEME, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No,
                          OPT__BC_FLU, BC_POT_NONE, NoFloor, NoFloor, NoFloor, NoFloor, DE_Consistency_No );
 
 //    --> the interpolation scheme is irrelevant since the exchange across coarse-fine faces will be compensated
-      if ( UseSonDens )
+      if ( UseSonDens  &&  !UseBlock )
       Prepare_PatchData( SonLv, amr->FluSgTime[SonLv][SonFluSg], DensIn[0][0][0], NULL, NGhost, NPGNow, PID0+Disp,
                          _DENS, _NONE, INT_CQUAD, INT_NONE, UNIT_PATCHGROUP, NSIDE_26, IntPhase_No,
                          OPT__BC_FLU, BC_POT_NONE, NoFloor, NoFloor, NoFloor, NoFloor, DE_Consistency_No );
@@ -120,17 +203,24 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
       {
 //    use double precision for all intermediate results
       double (*Rho )[NFine][NFine]       = new double [NFine][NFine][NFine];
-      double (*Tmp )[NFine][NFine]       = new double [NFine][NFine][NFine];
-      double (*Box )[NBox][NBox]         = new double [NBox][NBox][NBox];
-      double (*Flx )[PS1][PS1][PS1+1]    = new double [3][PS1][PS1][PS1+1];
+      real   (*WorkPsi )[RG_NFINE][RG_NFINE][RG_NFINE] = ( UseBlock ) ? new real [2][RG_NFINE][RG_NFINE][RG_NFINE] : NULL;
+      real   (*WorkDens)[RG_NFINE][RG_NFINE]           = ( UseBlock ) ? new real [RG_NFINE][RG_NFINE][RG_NFINE]    : NULL;
+      double (*Lyr )[PS2+4][PS1][PS1]    = new double [3][PS2+4][PS1][PS1];
+      double (*Flx )[PS1+1][PS1][PS1]    = new double [3][PS1+1][PS1][PS1];
       double (*New )[PS1][PS1]           = new double [PS1][PS1][PS1];
       double (*Psi )[PS1][PS1][PS1]      = new double [2][PS1][PS1][PS1];
 
 #     pragma omp for schedule( runtime )
       for (int t=0; t<NPGNow; t++)
       {
-         const real (*Re)[NFine][NFine] = FluIn[t][0];
-         const real (*Im)[NFine][NFine] = FluIn[t][1];
+#        if ( defined GRAVITY  &&  RG_NGHOST <= PS1 )
+         if ( UseBlock )   AssembleBlock( SonLv, PID0[Disp+t], SonFluSg, UseSonDens, WorkPsi, WorkDens );
+#        endif
+
+         const real (*PsiIn)[RG_NFINE][RG_NFINE][RG_NFINE] = ( UseBlock ) ? WorkPsi  : FluIn[t];
+         const real (*DenIn)[RG_NFINE][RG_NFINE]           = ( UseBlock ) ? WorkDens : ( UseSonDens ) ? DensIn[t] : NULL;
+         const real (*Re)[RG_NFINE][RG_NFINE]              = PsiIn[0];
+         const real (*Im)[RG_NFINE][RG_NFINE]              = PsiIn[1];
 
 //       2. coarse-fine faces of this patch group (-x,+x,-y,+y,-z,+z)
 //       --> LocalID 0 touches all left faces; LocalID 1, 2, 3 touch the +x, +y, +z face, respectively
@@ -142,59 +232,62 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
 
 
 //       3. density
-         for (int k=0; k<NFine; k++)
-         for (int j=0; j<NFine; j++)
-         for (int i=0; i<NFine; i++)
-            Rho[k][j][i] = ( UseSonDens ) ? DensIn[t][k][j][i]
-                                          : (real)( Re[k][j][i]*Re[k][j][i] + Im[k][j][i]*Im[k][j][i] );
-
-//       3-1. average over 2^3 cells
-         for (int k=0; k<NBox; k++)
-         for (int j=0; j<NBox; j++)
-         for (int i=0; i<NBox; i++)
+//       --> outer cells are not required
+         for (int k=DisR; k<NFine-DisR; k++)
+         for (int j=DisR; j<NFine-DisR; j++)
          {
-            double Sum = 0.0;
-            for (int dk=0; dk<2; dk++)
-            for (int dj=0; dj<2; dj++)
-            for (int di=0; di<2; di++)    Sum += Rho[ DisR+2*k+dk ][ DisR+2*j+dj ][ DisR+2*i+di ];
-
-            Box[k][j][i] = 0.125*Sum;
+            if ( UseSonDens )
+               for (int i=DisR; i<NFine-DisR; i++)    Rho[k][j][i] = DenIn[k][j][i];
+            else
+#              pragma omp simd
+               for (int i=DisR; i<NFine-DisR; i++)    Rho[k][j][i] = (real)( Re[k][j][i]*Re[k][j][i] + Im[k][j][i]*Im[k][j][i] );
          }
 
-//       3-2. exchange across the coarse faces: Flx[d][b][a][f], f = face index along d, a/b = transverse father cells
-         for (int d=0; d<3; d++)
+//       3-1. sum over the 2x2 transverse cells in the 20 layers of fine cells normal to each direction
+//            --> Lyr[d][n][b][a] : n = 0 ... PS2+3 = layer index including two ghost layers
+//                                  a/b = transverse father cells along the first/second direction other than d
          for (int b=0; b<PS1; b++)
          for (int a=0; a<PS1; a++)
+         {
+            const double *Rx[4] = { &Rho[NGhost+2*b][NGhost+2*a  ][DisR], &Rho[NGhost+2*b+1][NGhost+2*a  ][DisR],
+                                    &Rho[NGhost+2*b][NGhost+2*a+1][DisR], &Rho[NGhost+2*b+1][NGhost+2*a+1][DisR] };
+
+            for (int n=0; n<PS2+4; n++)   Lyr[0][n][b][a] = Rx[0][n] + Rx[1][n] + Rx[2][n] + Rx[3][n];
+         }
+
+         for (int n=0; n<PS2+4; n++)
+         for (int b=0; b<PS1; b++)
+         {
+            const double *Ry0 = &Rho[NGhost+2*b][DisR+n     ][NGhost], *Ry1 = &Rho[NGhost+2*b+1][DisR+n       ][NGhost];
+            const double *Rz0 = &Rho[DisR+n    ][NGhost+2*b ][NGhost], *Rz1 = &Rho[DisR+n      ][NGhost+2*b+1 ][NGhost];
+
+            for (int a=0; a<PS1; a++)
+            {
+               Lyr[1][n][b][a] = Ry0[2*a] + Ry0[2*a+1] + Ry1[2*a] + Ry1[2*a+1];
+               Lyr[2][n][b][a] = Rz0[2*a] + Rz0[2*a+1] + Rz1[2*a] + Rz1[2*a+1];
+            }
+         }
+
+//       3-2. exchange across the coarse faces: Flx[d][f][b][a], f = face index along d, a/b = transverse father cells
+//            --> Box = average over 2^3 cells on both sides
+         for (int d=0; d<3; d++)
          for (int f=0; f<PS1+1; f++)
          {
-            const int fL = NGhost + 2*f - 1;
-            const int fR = fL + 1;
-            double L=0.0, R=0.0, BoxL, BoxR;
+            const double *L0 = Lyr[d][2*f  ][0], *L1 = Lyr[d][2*f+1][0];
+            const double *R0 = Lyr[d][2*f+2][0], *R1 = Lyr[d][2*f+3][0];
+            double       *F  = Flx[d][f][0];
 
-            for (int db=0; db<2; db++)
-            for (int da=0; da<2; da++)
+#           pragma omp simd
+            for (int n=0; n<SQR(PS1); n++)
             {
-               const int fa = NGhost + 2*a + da;
-               const int fb = NGhost + 2*b + db;
+//             six faces with at most 15% each keep the density positive
+               const double BoxL  = 0.125*( L0[n] + L1[n] );
+               const double BoxR  = 0.125*( R0[n] + R1[n] );
+               const double Limit = 0.15*( ( BoxL < BoxR ) ? BoxL : BoxR );
+               const double Diff  = 0.25*( R0[n] - L1[n] )/16.0;
 
-               switch ( d )
-               {
-                  case 0 : L += Rho[fb][fa][fL];   R += Rho[fb][fa][fR];   break;
-                  case 1 : L += Rho[fb][fL][fa];   R += Rho[fb][fR][fa];   break;
-                  case 2 : L += Rho[fL][fb][fa];   R += Rho[fR][fb][fa];   break;
-               }
+               F[n] = ( Diff > Limit ) ? Limit : ( Diff < -Limit ) ? -Limit : Diff;
             }
-
-            switch ( d )
-            {
-               case 0 :  BoxL = Box[b+1][a+1][f];   BoxR = Box[b+1][a+1][f+1];   break;
-               case 1 :  BoxL = Box[b+1][f][a+1];   BoxR = Box[b+1][f+1][a+1];   break;
-               default:  BoxL = Box[f][b+1][a+1];   BoxR = Box[f+1][b+1][a+1];   break;
-            }
-
-//          six faces with at most 15% each keep the density positive
-            const double Limit = 0.15*fmin( BoxL, BoxR );
-            Flx[d][b][a][f] = fmax( -Limit, fmin( Limit, 0.25*(R-L)/16.0 ) );
          }
 
 //       3-3. corrected density
@@ -204,9 +297,11 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
          for (int j=0; j<PS1; j++)
          for (int i=0; i<PS1; i++)
          {
-            New[k][j][i] = Box[k+1][j+1][i+1] - ( Flx[0][k][j][i+1] - Flx[0][k][j][i] )
-                                              - ( Flx[1][k][i][j+1] - Flx[1][k][i][j] )
-                                              - ( Flx[2][j][i][k+1] - Flx[2][j][i][k] );
+            const double Box = 0.125*( Lyr[2][2*k+2][j][i] + Lyr[2][2*k+3][j][i] );
+
+            New[k][j][i] = Box - ( Flx[0][i+1][k][j] - Flx[0][i][k][j] )
+                               - ( Flx[1][j+1][k][i] - Flx[1][j][k][i] )
+                               - ( Flx[2][k+1][j][i] - Flx[2][k][j][i] );
             Mass += New[k][j][i];
          }
 
@@ -217,45 +312,57 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
          for (int b=0; b<PS1; b++)
          for (int a=0; a<PS1; a++)
          {
-            if ( CoarseFine[2*d  ] )   Gain += Flx[d][b][a][0  ];
-            if ( CoarseFine[2*d+1] )   Gain -= Flx[d][b][a][PS1];
+            if ( CoarseFine[2*d  ] )   Gain += Flx[d][0  ][b][a];
+            if ( CoarseFine[2*d+1] )   Gain -= Flx[d][PS1][b][a];
          }
 
          const double Rescale = ( Mass > 0.0 ) ? ( Mass - Gain )/Mass : 1.0;
 
 
-//       4. sixth-order restriction of the wave function along x, y, and z
+//       4. restriction of the wave function along z, y, and x
+//       --> in this order so that the innermost loops over x can be vectorized
          for (int v=0; v<2; v++)
          {
-            const real (*In)[NFine][NFine] = FluIn[t][v];
+            const real (*In)[RG_NFINE][RG_NFINE] = PsiIn[v];
+            real TmpZ[RG_NFINE][RG_NFINE], TmpY[RG_NFINE];
 
-            for (int k=0; k<NFine; k++)
-            for (int j=0; j<NFine; j++)
-            for (int i=0; i<PS1; i++)
-            {
-               double Sum = 0.0;
-               for (int c=0; c<NPt; c++)  Sum += CPt[c]*In[k][j][ DisP+2*i+c ];
-               Tmp[k][j][i] = Sum;
-            }
-
-//          updating Tmp[] in place is safe since the target index never exceeds the source indices still to be read
-            for (int k=0; k<NFine; k++)
-            for (int i=0; i<PS1; i++)
-            for (int j=0; j<PS1; j++)
-            {
-               double Sum = 0.0;
-               for (int c=0; c<NPt; c++)  Sum += CPt[c]*Tmp[k][ DisP+2*j+c ][i];
-               Tmp[k][j][i] = Sum;
-            }
-
-            for (int j=0; j<PS1; j++)
-            for (int i=0; i<PS1; i++)
             for (int k=0; k<PS1; k++)
             {
-               double Sum = 0.0;
-               for (int c=0; c<NPt; c++)  Sum += CPt[c]*Tmp[ DisP+2*k+c ][j][i];
-               Psi[v][k][j][i] = Sum;
-            }
+               for (int j=0; j<NFine; j++)
+               {
+                  for (int i=0; i<NFine; i++)   TmpZ[j][i] = (real)0.0;
+
+                  for (int c=0; c<NPt; c++)
+                  {
+                     const real  W   = CPt[c];
+                     const real *Row = In[ DisP+2*k+c ][j];
+
+#                    pragma omp simd
+                     for (int i=0; i<RG_NFINE; i++)   TmpZ[j][i] += W*Row[i];
+                  }
+               }
+
+               for (int j=0; j<PS1; j++)
+               {
+                  for (int i=0; i<NFine; i++)   TmpY[i] = (real)0.0;
+
+                  for (int c=0; c<NPt; c++)
+                  {
+                     const real  W   = CPt[c];
+                     const real *Row = TmpZ[ DisP+2*j+c ];
+
+#                    pragma omp simd
+                     for (int i=0; i<RG_NFINE; i++)   TmpY[i] += W*Row[i];
+                  }
+
+                  for (int i=0; i<PS1; i++)
+                  {
+                     real Sum = (real)0.0;
+                     for (int c=0; c<NPt; c++)  Sum += (real)CPt[c]*TmpY[ DisP+2*i+c ];
+                     Psi[v][k][j][i] = Sum;
+                  }
+               }
+            } // for (int k=0; k<PS1; k++)
          } // for (int v=0; v<2; v++)
 
 
@@ -287,8 +394,9 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
       } // for (int t=0; t<NPGNow; t++)
 
       delete [] Rho;
-      delete [] Tmp;
-      delete [] Box;
+      delete [] WorkPsi;
+      delete [] WorkDens;
+      delete [] Lyr;
       delete [] Flx;
       delete [] New;
       delete [] Psi;
@@ -339,6 +447,11 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
 #     endif
    } // for (int t=0; t<NPG; t++)
 
+
+// the ghost blocks have been interpolated from the father level before the correction
+#  ifdef GRAVITY
+   if ( UseBlock )   ELBDM_GhostBlock_Invalidate( SonLv );
+#  endif
 
    delete [] PID0;
    delete [] FluIn;
