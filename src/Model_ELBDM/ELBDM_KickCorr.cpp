@@ -1219,6 +1219,7 @@ void ELBDM_KickCorr_Refine_End( const int FaLv )
 
 // parent level: the list of buffer patches may have changed
    Free( FaLv, 1-FaSg );
+   ELBDM_KickCorr_ResetPhi( FaLv, FaSg );
 
    if ( Table[FaLv][FaSg] != NULL )
    {
