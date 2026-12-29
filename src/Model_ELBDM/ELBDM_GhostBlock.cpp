@@ -1398,6 +1398,49 @@ static void PrepareDensity( const int lv, const double Time_t, const bool FluidL
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  FindRequired
+// Description :  Find the patches required for updating the patch groups in ELBDM_GhostBlock_Subset
+//
+// Note        :  1. Only the patches in the block tables of these groups are accessed by the Poisson solver
+//
+// Parameter   :  lv       : Target level
+//                Required : Whether each patch is required (output)
+//                Range    : List of [first patch, end patch) covering all required patches, for transferring data to GPU (output)
+//                           --> Neighboring ranges are merged to reduce the number of transfers
+//-------------------------------------------------------------------------------------------------------
+static void FindRequired( const int lv, std::vector<char> &Required, std::vector< std::pair<int,int> > &Range )
+{
+
+   const GhostBlock_t &GB = GhostBlock[lv];
+   const int MaxGap = 64;
+
+   Required.assign( GB.NPatch, 0 );
+   Range.clear();
+
+#  pragma omp parallel for schedule( static )
+   for (int t=0; t<(int)ELBDM_GhostBlock_Subset->size(); t++)
+   {
+      const int *Table = GB.Table + (long)( (*ELBDM_GhostBlock_Subset)[t]/8 )*GB_NTABLE;
+
+      for (int n=0; n<GB_NTABLE; n++)
+         if ( Table[n] >= 0  &&  Table[n] < GB.NPatch )
+#           pragma omp atomic write
+            Required[ Table[n] ] = 1;
+   }
+
+   for (int PID=0; PID<GB.NPatch; PID++)
+   {
+      if ( !Required[PID] )   continue;
+
+      if ( Range.empty()  ||  PID - Range.back().second > MaxGap )   Range.push_back( std::make_pair( PID, PID+1 ) );
+      else                                                           Range.back().second = PID + 1;
+   }
+
+} // FUNCTION : FindRequired
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_GhostBlock_SendDensityToGPU
 // Description :  Send the updated density to GPU for the matrix Poisson solver (POT_STENCIL_ORDER = 6)
 //
@@ -1459,6 +1502,19 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
 
    real (*h_Dens)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_DENS );
 
+// only send the required patches when updating a part of all patch groups
+   static std::vector<char> Required;
+   static std::vector< std::pair<int,int> > Range;
+
+   const bool UseSubset = ( OPT__GHOST_BLOCK >= 3  &&  ELBDM_GhostBlock_Subset != NULL  &&  !Correct );
+
+   if ( UseSubset )  FindRequired( lv, Required, Range );
+   else
+   {
+      Range.clear();
+      Range.push_back( std::make_pair( 0, GB.NPatch ) );
+   }
+
    if ( Correct )
 #  pragma omp parallel for schedule( static )
    for (int B=0; B<GB.NPatch+GB.NCF; B++)
@@ -1472,7 +1528,7 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    {
 #     pragma omp for schedule( static )
       for (int PID=0; PID<GB.NPatch; PID++)
-         if ( amr->patch[FluSg][lv][PID]->fluid != NULL )
+         if (  amr->patch[FluSg][lv][PID]->fluid != NULL  &&  ( !UseSubset || Required[PID] )  )
             memcpy( h_Dens[PID], amr->patch[FluSg][lv][PID]->fluid[DENS], BlockSize );
 
       if ( !GB_Dev.FaWave  &&  !DensOnly )
@@ -1483,7 +1539,12 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    }
    }
 
-   CUAPI_GhostBlock_Send( GB_DENS, 0, ( ( GB_Dev.FaWave && !Correct ) ? GB.NPatch : GB.NPatch+GB.NCF )*BlockSize );
+   for (size_t t=0; t<Range.size(); t++)
+   CUAPI_GhostBlock_Send( GB_DENS, Range[t].first*BlockSize, ( Range[t].second - Range[t].first )*BlockSize );
+
+// ghost blocks
+   if ( !GB_Dev.FaWave  ||  Correct )
+   CUAPI_GhostBlock_Send( GB_DENS, GB.NPatch*BlockSize, GB.NCF*BlockSize );
 
    if ( !Correct )
    CUAPI_GhostBlock_Interpolate( GB.NCF, GB.NPatch, IntTime, WN0, GB_Dev.EtaDt, GB_Dev.Kin, OPT__ELBDM_KDK, WO0, WN0, false,
@@ -1504,7 +1565,7 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
 
 #        pragma omp for schedule( static ) nowait
          for (int PID=0; PID<GB.NPatch; PID++)
-            if ( amr->patch[PotSg][lv][PID]->pot != NULL )
+            if (  amr->patch[PotSg][lv][PID]->pot != NULL  &&  ( !UseSubset || Required[PID] )  )
                memcpy( h_OldPot[PID], ELBDM_KickCorr_GetPot( lv, PotSg, PID, Work ), BlockSize );
 
 #        pragma omp for schedule( static )
@@ -1513,7 +1574,8 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
             memcpy( h_CrsPot[n][t], ELBDM_KickCorr_GetPot( lv-1, GB_Dev.CrsPotSg[t], GB_Slot[lv].PID[n], Work ), BlockSize );
       }
 
-      CUAPI_GhostBlock_Send( GB_OLDPOT, 0, GB.NPatch*BlockSize );
+      for (size_t t=0; t<Range.size(); t++)
+      CUAPI_GhostBlock_Send( GB_OLDPOT, Range[t].first*BlockSize, ( Range[t].second - Range[t].first )*BlockSize );
       CUAPI_GhostBlock_Send( GB_CRSPOT, 0, 2*(size_t)GB_Slot[lv].NSlot*BlockSize );
    }
 
