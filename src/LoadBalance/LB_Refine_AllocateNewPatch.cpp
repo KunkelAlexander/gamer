@@ -1010,6 +1010,54 @@ int AllocateSonPatch( const int FaLv, const int *Cr, const int PScale, const int
                    FSize_CC3, FStart_CC, 1, OPT__REF_FLU_INT_SCHEME, PhaseUnwrapping_No, &Monotonicity_No,
                    IntOppSign0thOrder_No, ALL_CONS_NO, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
 
+//    spectral interpolation is not monotonic and may return negative densities close to steep density gradients
+//    --> SQRT() below would return NaN for the real and imaginary parts, while the density itself is reset to MIN_DENS
+//        --> NaN remains unnoticed until it has been spread by the wave solver
+//    --> replace only the fine cells with unphysical results by a monotonic CQuad interpolation of the same coarse data
+//        (same as in Refine() and InterpolateGhostZone())
+#     ifdef SUPPORT_SPECTRAL_INT
+      if ( OPT__REF_FLU_INT_SCHEME == INT_SPECTRAL )
+      {
+         const int N3    = CUBE( FSize_CC );
+         real     *FDens = &FData_Flu[DENS][0][0][0];
+         real     *FPhas = &FData_Flu[PHAS][0][0][0];
+         int       NBad  = 0;
+
+         for (int t=0; t<N3; t++)
+            if (  !( FDens[t] >= (real)0.0 )  ||  FPhas[t] != FPhas[t]  )   NBad ++;
+
+         if ( NBad > 0 )
+         {
+            real *Safe = new real [2*N3];
+
+            Interpolate( CData_Dens, CSize_Flu3, CStart_Flu, CRange_CC, Safe,
+                         FSize_CC3, FStart_CC, 1, INT_CQUAD, PhaseUnwrapping_No, &Monotonicity_Yes,
+                         IntOppSign0thOrder_No, ALL_CONS_NO, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
+            Interpolate( CData_Phas, CSize_Flu3, CStart_Flu, CRange_CC, Safe+N3,
+                         FSize_CC3, FStart_CC, 1, INT_CQUAD, PhaseUnwrapping_No, &Monotonicity_No,
+                         IntOppSign0thOrder_No, ALL_CONS_NO, INT_PRIM_NO, INT_FIX_MONO_COEFF, NULL, NULL );
+
+            for (int t=0; t<N3; t++)
+               if (  !( FDens[t] >= (real)0.0 )  ||  FPhas[t] != FPhas[t]  )
+               {
+                  FDens[t] = ( Safe[t] >= (real)0.0 ) ? Safe[t] : (real)0.0;
+                  FPhas[t] = Safe[ N3 + t ];
+               }
+
+            delete [] Safe;
+
+            static int NReport = 0;
+#           pragma omp critical
+            if ( NReport < 20 ) {
+               NReport ++;
+               Aux_Message( stderr, "WARNING : spectral refinement interpolation returned %d unphysical (negative or non-finite) "
+                            "density/phase cell(s) in a new patch group at Lv %d --> replaced by CQuad interpolation%s\n",
+                            NBad, SonLv, ( NReport == 20 ) ? " [further warnings suppressed]" : "" );
+            }
+         } // if ( NBad > 0 )
+      } // if ( OPT__REF_FLU_INT_SCHEME == INT_SPECTRAL )
+#     endif // #ifdef SUPPORT_SPECTRAL_INT
+
    } // if ( amr->use_wave_flag[FaLv] ) ... else ...
 #  endif // #if ( ELBDM_SCHEME == ELBDM_HYBRID )
 
@@ -1070,6 +1118,7 @@ int AllocateSonPatch( const int FaLv, const int *Cr, const int PScale, const int
       for (int j=0; j<FSize_CC; j++) {
       for (int i=0; i<FSize_CC; i++) {
 //###REVISE: at this point, we should check whether dB wavelength is resolved after conversion to wave representation
+            if ( FData_Flu[DENS][k][j][i] < (real)0.0 )   FData_Flu[DENS][k][j][i] = (real)0.0;
             Amp   = SQRT( FData_Flu[DENS][k][j][i] );
             Phase =       FData_Flu[PHAS][k][j][i] ;
             FData_Flu[REAL][k][j][i] = Amp*COS( Phase );
@@ -1167,6 +1216,23 @@ int AllocateSonPatch( const int FaLv, const int *Cr, const int PScale, const int
 // 3.2.4 ELBDM: opt-in mass conservation of the newly interpolated patches (GAMER_RESCALE_REFINE_MASS)
 #  if ( MODEL == ELBDM )
    ELBDM_RefineMass_NewSons( FaLv, FaDensSum, &FData_Flu[0][0][0][0] );
+#  endif
+
+
+// 3.2.5 ELBDM: invalid data in a new patch would spread to all levels and be noticed much later --> stop here
+#  if ( MODEL == ELBDM )
+   for (int v=0; v<NCOMP_TOTAL; v++)
+   {
+#     if ( ELBDM_SCHEME == ELBDM_HYBRID )
+      if ( v == STUB  &&  !amr->use_wave_flag[SonLv] )   continue;
+#     endif
+
+      const real *FPtr = &FData_Flu[v][0][0][0];
+
+      for (int t=0; t<CUBE(FSize_CC); t++)
+         if (  !Aux_IsFinite( FPtr[t] )  )
+            Aux_Error( ERROR_INFO, "non-finite data in a new patch group (lv %d, variable %d, cell %d) !!\n", SonLv, v, t );
+   }
 #  endif
 
 
