@@ -195,6 +195,69 @@ static void GatherCoarse( const int lv, const int PID, const int Oct, const int 
 static void InterpolateBlock( real *In, real *Out, const int NVar, const IntScheme_t IntScheme, const bool Monotonic[] )
 {
 
+// spectral interpolation: same as Int_Spectral_Matmul() but with constant loop sizes
+#  ifdef SUPPORT_SPECTRAL_INT
+   if ( IntScheme == INT_SPECTRAL  &&  SPEC_INT_GHOST_BOUNDARY == GB_CRS_GHOST )
+   {
+      const int C = GB_CRS_NXT;
+
+      Int_InterpolationHandler.AddInterpolationContext( C, GB_CRS_GHOST );
+      const real *A = Int_InterpolationHandler.GetPrecomputedMatrix( C );
+
+      if ( A != NULL )
+      {
+         real TX[C][C][PS1], TY[C][ SQR(PS1) ], AT[C][PS1];
+
+         for (int o=0; o<PS1; o++)
+         for (int i=0; i<C;   i++)  AT[i][o] = A[o*C+i];
+
+         for (int v=0; v<NVar; v++)
+         {
+            const real *I = In  + v*CUBE(C);
+            real       *O = Out + v*CUBE(PS1);
+
+            for (int k=0; k<C; k++)
+            for (int j=0; j<C; j++)
+            {
+               const real *Row = I + (k*C+j)*C;
+               real Sum[PS1] = { (real)0.0 };
+
+               for (int i=0; i<C; i++)
+#              pragma omp simd
+               for (int o=0; o<PS1; o++)  Sum[o] += Row[i]*AT[i][o];
+
+               for (int o=0; o<PS1; o++)  TX[k][j][o] = Sum[o];
+            }
+
+            for (int k=0; k<C; k++)
+            for (int o=0; o<PS1; o++)
+            {
+               real Sum[PS1] = { (real)0.0 };
+
+               for (int j=0; j<C; j++)
+#              pragma omp simd
+               for (int x=0; x<PS1; x++)  Sum[x] += A[o*C+j]*TX[k][j][x];
+
+               for (int x=0; x<PS1; x++)  TY[k][o*PS1+x] = Sum[x];
+            }
+
+            for (int o=0; o<PS1; o++)
+            {
+               real Sum[ SQR(PS1) ] = { (real)0.0 };
+
+               for (int k=0; k<C; k++)
+#              pragma omp simd
+               for (int x=0; x<SQR(PS1); x++)   Sum[x] += A[o*C+k]*TY[k][x];
+
+               for (int x=0; x<SQR(PS1); x++)   O[ o*SQR(PS1)+x ] = Sum[x];
+            }
+         } // for (int v=0; v<NVar; v++)
+
+         return;
+      } // if ( A != NULL )
+   } // if ( IntScheme == INT_SPECTRAL  &&  SPEC_INT_GHOST_BOUNDARY == GB_CRS_GHOST )
+#  endif // #ifdef SUPPORT_SPECTRAL_INT
+
    const int CSize [3] = { GB_CRS_NXT, GB_CRS_NXT, GB_CRS_NXT };
    const int CStart[3] = { GB_CRS_GHOST, GB_CRS_GHOST, GB_CRS_GHOST };
    const int CRange[3] = { PS1/2, PS1/2, PS1/2 };

@@ -1,4 +1,5 @@
 #include "GAMER.h"
+#include <vector>
 
 #if ( MODEL == ELBDM  &&  defined GRAVITY )
 
@@ -14,6 +15,9 @@ static double  dtNow[NLEVEL];                                  // current time-s
 static bool    BufferIsPhi[NLEVEL][2];                         // buffer patches in Table[] still store Phi instead of Psi
 static double  PsiTime[NLEVEL][2];                             // physical time of Psi
 static bool    Solved[NLEVEL][2];                              // Psi was solved instead of being interpolated or extrapolated
+
+// Phi = pot[] + Coeff*Psi of all patches; NULL --> compute it when required
+static real  (*PhiTab[NLEVEL][2])[PS1][PS1][PS1];
 
 // OPT__ELBDM_KICK_CORR_SKIP: Psi of the last but one solution
 static real  (*Hist[NLEVEL])[PS1][PS1][PS1];
@@ -67,6 +71,8 @@ const real* ELBDM_KickCorr_GetPot( const int lv, const int Sg, const int PID, re
 
    if ( ELBDM_KickCorr_Mode == 2 )  return Psi;
 
+   if ( PhiTab[lv][Sg] != NULL )       return PhiTab[lv][Sg][PID][0][0];
+
    const real C = (real)Coeff[lv][Sg];
    for (int t=0; t<CUBE(PS1); t++)  Work[t] = Pot[t] + C*Psi[t];
 
@@ -78,20 +84,100 @@ const real* ELBDM_KickCorr_GetPot( const int lv, const int Sg, const int PID, re
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  Pool_New / Pool_Delete
+// Description :  Allocate and free arrays storing one field in all patches
+//
+// Note        :  These large arrays are allocated in every step. Keep them for the next allocation since returning the memory to
+//                the operating system and getting it back (page faults) takes longer than the calculation itself
+//-------------------------------------------------------------------------------------------------------
+typedef real (*Field_t)[PS1][PS1][PS1];
+
+struct Pool_t { Field_t Ptr; long Size; bool Used; };
+
+static std::vector<Pool_t> Pool;
+
+static Field_t Pool_New( const int NPatch )
+{
+
+   const long Size = MAX( NPatch, 1 );
+   int Best = -1;
+
+   for (size_t t=0; t<Pool.size(); t++)
+      if ( !Pool[t].Used  &&  Pool[t].Size >= Size  &&  Pool[t].Size <= 2*Size+64  &&  ( Best < 0 || Pool[t].Size < Pool[Best].Size ) )
+         Best = t;
+
+   if ( Best < 0 )
+   {
+//    replace an unused array
+      for (size_t t=0; t<Pool.size(); t++)   if ( !Pool[t].Used )    Best = t;
+
+      if ( Best < 0  ||  Pool.size() < 8 )
+      {
+         const Pool_t New = { NULL, 0, false };
+         Best = Pool.size();
+         Pool.push_back( New );
+      }
+
+      delete [] Pool[Best].Ptr;
+      Pool[Best].Size = Size + Size/8;
+      Pool[Best].Ptr  = new real [ Pool[Best].Size ][PS1][PS1][PS1];
+   }
+
+   Pool[Best].Used = true;
+
+   return Pool[Best].Ptr;
+
+} // FUNCTION : Pool_New
+
+
+
+static void Pool_Delete( Field_t Ptr )
+{
+
+   if ( Ptr == NULL )   return;
+
+   for (size_t t=0; t<Pool.size(); t++)
+      if ( Pool[t].Ptr == Ptr )  {  Pool[t].Used = false;  return;  }
+
+   delete [] Ptr;
+
+} // FUNCTION : Pool_Delete
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_KickCorr_ResetPhi
+// Description :  Must be invoked after changing pot[] so that Phi will be computed from pot[] and Psi again
+//-------------------------------------------------------------------------------------------------------
+void ELBDM_KickCorr_ResetPhi( const int lv, const int Sg )
+{
+
+   Pool_Delete( PhiTab[lv][Sg] );
+   PhiTab[lv][Sg] = NULL;
+
+} // FUNCTION : ELBDM_KickCorr_ResetPhi
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  Free / Allocate
 // Description :  Free and allocate Table[lv][Sg]
 //-------------------------------------------------------------------------------------------------------
 static void Free( const int lv, const int Sg )
 {
 
-   delete [] Table[lv][Sg];
+   ELBDM_KickCorr_ResetPhi( lv, Sg );
+
+   Pool_Delete( Table[lv][Sg] );
 
    Table      [lv][Sg] = NULL;
    Coeff      [lv][Sg] = 0.0;
    BufferIsPhi[lv][Sg] = false;
    Solved     [lv][Sg] = false;
 
-   delete [] Hist[lv];
+   Pool_Delete( Hist[lv] );
 
    Hist     [lv] = NULL;
    HistValid[lv] = false;
@@ -103,7 +189,7 @@ static void Free( const int lv, const int Sg )
 static void Allocate( const int lv, const int Sg )
 {
 
-   if ( Table[lv][Sg] == NULL )  Table[lv][Sg] = new real [ MAX( amr->num[lv], 1 ) ][PS1][PS1][PS1];
+   if ( Table[lv][Sg] == NULL )  Table[lv][Sg] = Pool_New( amr->num[lv] );
 
 } // FUNCTION : Allocate
 
@@ -154,7 +240,7 @@ static void FreeStore( const int lv )
 
    delete [] Store[lv].Cr1D;
    delete [] Store[lv].Idx;
-   delete [] Store[lv].Data;
+   Pool_Delete( Store[lv].Data );
 
    Store[lv].Cr1D = NULL;
    Store[lv].Idx  = NULL;
@@ -224,9 +310,10 @@ void ELBDM_KickCorr_UpdateBuffer( const int lv, const int Sg )
       if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
 
       const real *Pot = amr->patch[Sg][lv][PID]->pot[0][0];
+      const real *P   = PhiTab  [lv][Sg][PID][0][0];
       real       *Psi = Table[lv][Sg][PID][0][0];
 
-      for (int t=0; t<CUBE(PS1); t++)  Psi[t] = ( Psi[t] - Pot[t] )*_C;
+      for (int t=0; t<CUBE(PS1); t++)  Psi[t] = ( P[t] - Pot[t] )*_C;
    }
 
    BufferIsPhi[lv][Sg] = false;
@@ -506,7 +593,7 @@ static void GatherFather( const int FaLv, const int FaPID, const int Oct, const 
 
 //-------------------------------------------------------------------------------------------------------
 // Function    :  Gather
-// Description :  Collect the density and Phi (temporarily stored in Table[]) of a patch and its siblings
+// Description :  Collect the density and Phi of a patch and its siblings
 //
 // Parameter   :  Extend : Fill cells without a patch by the nearest cell of the target patch instead of leaving them unchanged
 //                Valid  : Whether each patch has valid data; NULL --> all patches
@@ -536,7 +623,7 @@ static void Gather( const int lv, const int PID, const int FluSg, const int PotS
 
       if ( !Exist )
       {
-         const real *CenP = Table[lv][PotSg][PID][0][0];
+         const real *CenP = PhiTab[lv][PotSg][PID][0][0];
          const real *CenR = amr->patch[FluSg][lv][PID]->fluid[DENS][0][0];
 
          for (int k=Lo[2]; k<Hi[2]; k++)  {  const int kk = MIN(  MAX( k-Ghost, 0 ), PS1-1  );
@@ -550,7 +637,7 @@ static void Gather( const int lv, const int PID, const int FluSg, const int PotS
          continue;
       }
 
-      const real (*InP)[PS1][PS1] = Table[lv][PotSg][SibPID];
+      const real (*InP)[PS1][PS1] = PhiTab[lv][PotSg][SibPID];
       const real (*InR)[PS1][PS1] = amr->patch[FluSg][lv][SibPID]->fluid[DENS];
 
       for (int k=Lo[2]; k<Hi[2]; k++)
@@ -890,14 +977,16 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    }
 
 
-// 2. store it in Table[]
+// 2. store it in PhiTab[]
    Free    ( lv, Sg );
    Allocate( lv, Sg );
+
+   PhiTab[lv][Sg] = Pool_New( amr->num[lv] );
 
 #  pragma omp parallel for schedule( static )
    for (int PID=0; PID<amr->num[lv]; PID++)
       if ( amr->patch[Sg][lv][PID]->pot != NULL )
-         memcpy( Table[lv][Sg][PID], amr->patch[Sg][lv][PID]->pot, CUBE(PS1)*sizeof(real) );
+         memcpy( PhiTab[lv][Sg][PID], amr->patch[Sg][lv][PID]->pot, CUBE(PS1)*sizeof(real) );
 
    BufferIsPhi[lv][Sg] = true;
 
@@ -923,7 +1012,7 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
          }
       }
 
-      delete [] OldPsi;
+      Pool_Delete( OldPsi );
 
       BufferIsPhi[lv][Sg] = false;
       Coeff      [lv][Sg] = C;
@@ -940,7 +1029,7 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       HistValid[lv] = true;
    }
    else
-      delete [] OldPsi;
+      Pool_Delete( OldPsi );
 
 
 // OPT__POT_SYNC_LV: reuse Psi of the previous potential
@@ -953,10 +1042,13 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 
          real *Pot = amr->patch[Sg][lv][PID]->pot[0][0];
          real *Psi = Table[lv][Sg][PID][0][0];
+         const real *Old = Table[lv][SgOld][PID][0][0];
 
-         memcpy( Psi, Table[lv][SgOld][PID], CUBE(PS1)*sizeof(real) );
-
-         for (int t=0; t<CUBE(PS1); t++)  Pot[t] -= (real)C*Psi[t];
+         for (int t=0; t<CUBE(PS1); t++)
+         {
+            Psi[t]  = Old[t];
+            Pot[t] -= (real)C*Old[t];
+         }
       }
 
       BufferIsPhi[lv][Sg] = false;
@@ -1048,14 +1140,17 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    {
       real *Pot = amr->patch[Sg][lv][PID]->pot[0][0];
       real *Tab = Table[lv][Sg][PID][0][0];
+      const real *P = PhiTab[lv][Sg][PID][0][0];
+
+      if ( lv == 0 )
+      for (int t=0; t<CUBE(PS1); t++)  Pot[t] += Grad2_Lv0[ (long)PID*CUBE(PS1) + t ];
 
       for (int t=0; t<CUBE(PS1); t++)
       {
-         const real Phi = Tab[t];
-         const real Psi = Pot[t] + ( ( lv == 0 ) ? Grad2_Lv0[ (long)PID*CUBE(PS1) + t ] : (real)0.0 );
+         const real Psi = Pot[t];
 
          Tab[t] = Psi;
-         Pot[t] = Phi - (real)C*Psi;
+         Pot[t] = P[t] - (real)C*Psi;
       }
    }
 
@@ -1095,6 +1190,8 @@ void ELBDM_KickCorr_Refine_Begin( const int FaLv )
    Store[SonLv].N    = amr->NPatchComma[SonLv][1];
    Store[SonLv].Data = Table[SonLv][Sg];
    Table[SonLv][Sg]  = NULL;
+
+   ELBDM_KickCorr_ResetPhi( SonLv, Sg );
 
    SetKey( SonLv );
 
@@ -1136,7 +1233,7 @@ void ELBDM_KickCorr_Refine_End( const int FaLv )
       for (int PID=0; PID<amr->NPatchComma[FaLv][1]; PID++)
          memcpy( Table[FaLv][FaSg][PID], FaOld[PID], CUBE(PS1)*sizeof(real) );
 
-      delete [] FaOld;
+      Pool_Delete( FaOld );
 
       ExchangeTable( FaLv, FaSg );
    }
@@ -1213,7 +1310,7 @@ void ELBDM_KickCorr_Redistribute( const int lv, real *SendBuf, long *Send_NCount
    Store_t &S = Store[lv];
 
    S.N    = NRecv;
-   S.Data = new real [ MAX( S.N, 1 ) ][PS1][PS1][PS1];
+   S.Data = Pool_New( S.N );
 
    MPI_Alltoallv_GAMER( SendBuf,         Send_NCount, Send_NDisp, MPI_GAMER_REAL,
                         S.Data[0][0][0], Recv_NCount, Recv_NDisp, MPI_GAMER_REAL, MPI_COMM_WORLD );

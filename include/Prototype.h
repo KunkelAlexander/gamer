@@ -719,6 +719,7 @@ void   ELBDM_KickCorr_PrepareBlock( const int lv, const double PrepTime, const d
 void   ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_Pot, const double Poi_Coeff );
 void   ELBDM_KickCorr_UpdateBuffer( const int lv, const int Sg );
 void   ELBDM_KickCorr_Refine_Begin( const int FaLv );
+void   ELBDM_KickCorr_ResetPhi( const int lv, const int Sg );
 void   ELBDM_KickCorr_Refine_End( const int FaLv );
 #ifdef LOAD_BALANCE
 real*  ELBDM_KickCorr_PrepareRedistribute( const int lv );

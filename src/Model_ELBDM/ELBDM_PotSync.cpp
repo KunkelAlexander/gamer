@@ -73,7 +73,8 @@ static int FillLv     = -1;   // level on which the potential in the inactive pa
 // OPT__POT_SYNC_SKIP
 static std::vector<int>  ActivePID0[NLEVEL];   // active patch groups
 static std::vector<char> IsActive  [NLEVEL];   // whether each real patch is active
-static std::vector<char> UseHermite[NLEVEL];   // whether the wave function in each real patch is required in the middle of a step
+static std::vector<char> UseHermite[NLEVEL];   // whether accurate density of each real patch is required in the middle of a step
+static std::vector<char> UsePsi    [NLEVEL];   // whether the wave function is required by the ghost zones of the finer level
 static std::vector<int>  EstPID    [NLEVEL];   // estimated patches
 static std::vector<int>  FarPID    [NLEVEL];   // far patches
 static std::vector<int>  FaPotIdx  [NLEVEL];   // parent-level potential at T0 for updating the far patches
@@ -615,8 +616,13 @@ static void SetList( const int lv )
    UseHermite[lv].assign( NReal, !OPT__POT_SYNC_SKIP );
    Skipped   [lv] = false;
 
+   UsePsi[lv].assign( NReal, false );
+
    for (int PID=0; PID<NReal; PID++)
-      if ( Need[PID]  ||  Request[PID] )  UseHermite[lv][PID] = true;
+   {
+      if ( Need[PID]  ||  Request[PID] )              UseHermite[lv][PID] = true;
+      if ( Need[PID] == 2  ||  Request[PID] == 2 )    UsePsi    [lv][PID] = true;
+   }
 
    if ( Skip )
    for (int PID0=0; PID0<NReal; PID0+=8)
@@ -858,6 +864,8 @@ static void UpdateFar( const int lv, const bool Partial )
 
    ELBDM_KickCorr_Mode = ModeBk;
 
+   ELBDM_KickCorr_ResetPhi( lv, PotSg );
+
 // data not exchanged in the middle of the step
 #  ifdef LOAD_BALANCE
    if ( Partial )
@@ -935,6 +943,107 @@ bool ELBDM_PotSync_GetBufferPot( const int lv, const int PotSg )
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  HermitePatch
+// Description :  Interpolate the wave function of a patch with all sibling patches in time
+//
+// Note        :  1. Same as ELBDM_HermiteInTime() with zero potential, i.e.,
+//                   Psi = H_O*A + H_N*X + i*Laplacian( D_O*Kin*A + D_N*Kin*X )
+//                   --> Only need to compute the Laplacian once
+//                2. 8th-order Laplacian, reduced to 6th order in the outermost cells for which only three ghost cells are available
+//
+// Parameter   :  A/X   : Real and imaginary parts at the beginning/end of the step in the patch [27] and its six nearest siblings
+//                H/DK  : Weights of the wave function and i*Laplacian at the beginning/end of the step
+//                S     : Array to store the results
+//-------------------------------------------------------------------------------------------------------
+static void HermitePatch( const real *A[7][2], const real *X[7][2], const real H[2], const real DK[2], Fluid_t S )
+{
+
+   const int G = 3;
+   const int N = PS1 + 2*G;
+   real Lap[2][ CUBE(PS1) ];
+   real Fld[N][N][N];
+
+   for (int v=0; v<2; v++)
+   {
+//    a. collect the data; edges and corners are not required
+      for (int s=0; s<7; s++)
+      {
+         const int d  = s/2;
+         const int Lo[3] = { ( s < 6 && d == 0 ) ? ( ( s%2 ) ? 0 : PS1-G ) : 0,
+                             ( s < 6 && d == 1 ) ? ( ( s%2 ) ? 0 : PS1-G ) : 0,
+                             ( s < 6 && d == 2 ) ? ( ( s%2 ) ? 0 : PS1-G ) : 0 };
+         const int Hi[3] = { ( s < 6 && d == 0 ) ? Lo[0]+G : PS1, ( s < 6 && d == 1 ) ? Lo[1]+G : PS1, ( s < 6 && d == 2 ) ? Lo[2]+G : PS1 };
+         const int Dx[3] = { ( s < 6 && d == 0 ) ? ( ( s%2 ) ? G+PS1 : G-PS1 ) : G,
+                             ( s < 6 && d == 1 ) ? ( ( s%2 ) ? G+PS1 : G-PS1 ) : G,
+                             ( s < 6 && d == 2 ) ? ( ( s%2 ) ? G+PS1 : G-PS1 ) : G };
+
+         for (int k=Lo[2]; k<Hi[2]; k++)
+         for (int j=Lo[1]; j<Hi[1]; j++)
+         {
+            const real *RowA = A[s][v] + ( k*PS1 + j )*PS1;
+            const real *RowX = X[s][v] + ( k*PS1 + j )*PS1;
+            real       *Out  = Fld[ k+Dx[2] ][ j+Dx[1] ] + Dx[0];
+
+            for (int i=Lo[0]; i<Hi[0]; i++)  Out[i] = DK[0]*RowA[i] + DK[1]*RowX[i];
+         }
+      }
+
+//    b. Laplacian
+//       --> coefficients for the distances 0 ... 4
+      const real C8[5] = { (real)(-205.0/72.0), (real)(8.0/5.0), (real)(-1.0/ 5.0), (real)(8.0/315.0), (real)(-1.0/560.0) };
+      const real C6[5] = { (real)( -49.0/18.0), (real)(3.0/2.0), (real)(-3.0/20.0), (real)(1.0/ 90.0), (real)0.0           };
+      const int  Str[2] = { N, N*N };
+
+      for (int k=0; k<PS1; k++)
+      for (int j=0; j<PS1; j++)
+      {
+         const real *F = Fld[k+G][j+G] + G;
+         real       *L = Lap[v] + ( k*PS1 + j )*PS1;
+
+//       x direction
+         for (int i=0; i<PS1; i+=PS1-1)
+            L[i] = C6[0]*F[i] + C6[1]*( F[i+1] + F[i-1] ) + C6[2]*( F[i+2] + F[i-2] ) + C6[3]*( F[i+3] + F[i-3] );
+#        pragma omp simd
+         for (int i=1; i<PS1-1; i++)
+            L[i] = C8[0]*F[i] + C8[1]*( F[i+1] + F[i-1] ) + C8[2]*( F[i+2] + F[i-2] ) + C8[3]*( F[i+3] + F[i-3] )
+                   + C8[4]*( F[i+4] + F[i-4] );
+
+//       y and z directions
+         for (int d=0; d<2; d++)
+         {
+            const int  c     = ( d == 0 ) ? j : k;
+            const bool Outer = ( c == 0  ||  c == PS1-1 );
+            const int  t     = Str[d];
+
+            if ( Outer )
+#              pragma omp simd
+               for (int i=0; i<PS1; i++)
+                  L[i] += C6[0]*F[i] + C6[1]*( F[i+t] + F[i-t] ) + C6[2]*( F[i+2*t] + F[i-2*t] ) + C6[3]*( F[i+3*t] + F[i-3*t] );
+            else
+#              pragma omp simd
+               for (int i=0; i<PS1; i++)
+                  L[i] += C8[0]*F[i] + C8[1]*( F[i+t] + F[i-t] ) + C8[2]*( F[i+2*t] + F[i-2*t] ) + C8[3]*( F[i+3*t] + F[i-3*t] )
+                          + C8[4]*( F[i+4*t] + F[i-4*t] );
+         }
+      }
+   } // for (int v=0; v<2; v++)
+
+// c. results
+   real *Re = S[REAL][0][0], *Im = S[IMAG][0][0], *De = S[DENS][0][0];
+
+#  pragma omp simd
+   for (int t=0; t<CUBE(PS1); t++)
+   {
+      Re[t] = H[0]*A[6][0][t] + H[1]*X[6][0][t] - Lap[1][t];
+      Im[t] = H[0]*A[6][1][t] + H[1]*X[6][1][t] + Lap[0][t];
+      De[t] = SQR( Re[t] ) + SQR( Im[t] );
+   }
+
+} // FUNCTION : HermitePatch
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  Interpolate
 // Description :  Interpolate the wave function on a coarse level in time and store it in the snapshot
 //
@@ -951,12 +1060,14 @@ bool ELBDM_PotSync_GetBufferPot( const int lv, const int PotSg )
 static void Interpolate( const int lv, const double Weight )
 {
 
-   const int Sg      = SgX[lv];
-   const int NGhost  = 3;
-   const int NMax    = PS1 + 2*NGhost;
-   const int SibID[3][3][3] = {  { {18, 10, 19}, {14,   4, 16}, {20, 11, 21} },
-                                 { { 6,  2,  7}, { 0, 999,  1}, { 8,  3,  9} },
-                                 { {22, 12, 23}, {15,   5, 17}, {24, 13, 25} }  };
+   const int  Sg      = SgX[lv];
+   const int  NMax    = PS1;
+
+// see ELBDM_HermiteInTime()
+   const double h     = Weight;
+   const double Kin   = 0.5*ELBDM_ETA*Dt[lv]/SQR( ELBDM_ETA*amr->dh[lv] );
+   const real   H [2] = { (real)( 1.0 - h*h*( 3.0 - 2.0*h ) ), (real)(    h*h*( 3.0 - 2.0*h )       ) };
+   const real   DK[2] = { (real)( h*SQR( 1.0 - h )*Kin       ), (real)( -h*h*( 1.0 - h )*Kin         ) };
 
 #  pragma omp parallel
    {
@@ -988,53 +1099,66 @@ static void Interpolate( const int lv, const double Weight )
             continue;
          }
 
+//       refined patches: density will be overwritten by the finer level
+         if ( amr->patch[0][lv][PID]->son != -1  &&  !UsePsi[lv][PID] )    continue;
+
 //       only the density is required far from the refined regions
          const int NVar = ( UseHermite[lv][PID] ) ? NCOMP_TOTAL : 1;
 
-         for (int v=0; v<NVar; v++)
-         for (int t=0; t<CUBE(PS1); t++)
-            S[v][0][0][t] = (real)( 1.0-Weight )*A[v][0][0][t] + (real)Weight*X[v][0][0][t];
-
-         if ( !UseHermite[lv][PID] )   continue;
-
 #        if ( ELBDM_SCHEME == ELBDM_HYBRID )
-         if ( !amr->use_wave_flag[lv] )   continue;
+         const bool Linear = ( !UseHermite[lv][PID]  ||  !amr->use_wave_flag[lv] );
+#        else
+         const bool Linear = !UseHermite[lv][PID];
 #        endif
+
+         if ( Linear )
+         {
+            for (int v=0; v<NVar; v++)
+            for (int t=0; t<CUBE(PS1); t++)
+               S[v][0][0][t] = (real)( 1.0-Weight )*A[v][0][0][t] + (real)Weight*X[v][0][0][t];
+
+            continue;
+         }
 
          bool AllSib = true;
          for (int s=0; s<26; s++)   if ( amr->patch[0][lv][PID]->sibling[s] < 0 )  AllSib = false;
 
-         const int G       = ( AllSib ) ? NGhost : 0;
-         const int N       = PS1 + 2*G;
-         const int Size[3] = { N, N, N };
-
-         for (int k=0, t=0; k<N; k++)  {  const int k0 = k-G+PS1;
-         for (int j=0;      j<N; j++)  {  const int j0 = j-G+PS1;
-         for (int i=0;      i<N; i++)  {  const int i0 = i-G+PS1;
-
-            const int s      = SibID[ k0/PS1 ][ j0/PS1 ][ i0/PS1 ];
-            const int SibPID = ( s == 999 ) ? PID : amr->patch[0][lv][PID]->sibling[s];
-            Fluid_t   SibA   = amr->patch[1-Sg][lv][SibPID]->fluid;
-            Fluid_t   SibX   = State_X[lv][SibPID];
-
-            Raw[0][t] = SibA[REAL][ k0%PS1 ][ j0%PS1 ][ i0%PS1 ];
-            Raw[1][t] = SibA[IMAG][ k0%PS1 ][ j0%PS1 ][ i0%PS1 ];
-            Raw[3][t] = SibX[REAL][ k0%PS1 ][ j0%PS1 ][ i0%PS1 ];
-            Raw[4][t] = SibX[IMAG][ k0%PS1 ][ j0%PS1 ][ i0%PS1 ];
-            t ++;
-         }}}
-
-         ELBDM_HermiteInTime( Raw, Size, Weight, ELBDM_ETA*Dt[lv], amr->dh[lv], true, Out[0], Out[1] );
-
-         for (int k=0; k<PS1; k++)
-         for (int j=0; j<PS1; j++)
-         for (int i=0; i<PS1; i++)
+         if ( AllSib )
          {
-            const int t = ( (k+G)*N + j+G )*N + i+G;
+            const real *PtrA[7][2], *PtrX[7][2];
 
-            S[REAL][k][j][i] = Out[0][t];
-            S[IMAG][k][j][i] = Out[1][t];
-            S[DENS][k][j][i] = SQR( Out[0][t] ) + SQR( Out[1][t] );
+            for (int s=0; s<7; s++)
+            {
+               const int SibPID = ( s == 6 ) ? PID : amr->patch[0][lv][PID]->sibling[s];
+
+               for (int v=0; v<2; v++)
+               {
+                  PtrA[s][v] = amr->patch[1-Sg][lv][SibPID]->fluid[ REAL+v ][0][0];
+                  PtrX[s][v] = State_X         [lv][SibPID]       [ REAL+v ][0][0];
+               }
+            }
+
+            HermitePatch( PtrA, PtrX, H, DK, S );
+         }
+
+//       one-sided derivatives without using any sibling patch
+         else
+         {
+            const int Size[3] = { PS1, PS1, PS1 };
+
+            memcpy( Raw[0], A[REAL], CUBE(PS1)*sizeof(real) );
+            memcpy( Raw[1], A[IMAG], CUBE(PS1)*sizeof(real) );
+            memcpy( Raw[3], X[REAL], CUBE(PS1)*sizeof(real) );
+            memcpy( Raw[4], X[IMAG], CUBE(PS1)*sizeof(real) );
+
+            ELBDM_HermiteInTime( Raw, Size, Weight, ELBDM_ETA*Dt[lv], amr->dh[lv], true, Out[0], Out[1] );
+
+            for (int t=0; t<CUBE(PS1); t++)
+            {
+               S[REAL][0][0][t] = Out[0][t];
+               S[IMAG][0][0][t] = Out[1][t];
+               S[DENS][0][0][t] = SQR( Out[0][t] ) + SQR( Out[1][t] );
+            }
          }
       } // for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
 
@@ -1316,8 +1440,8 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
             amr->patch[Sg][lv][PID]->fluid = State_X[lv][PID];
          }
 
-//       wave function far from the refined regions has not been interpolated
-         if ( !Final[lv]  &&  PID < amr->NPatchComma[lv][1]  &&  !UseHermite[lv][PID] )   continue;
+//       wave function is only required by the ghost zones of the finer level
+         if ( !Final[lv]  &&  PID < amr->NPatchComma[lv][1]  &&  !UsePsi[lv][PID] )   continue;
 
          if (  amr->patch[PotSg][lv][PID]->pot != NULL  &&  ( PID < amr->NPatchComma[lv][1] || KickBuf )  )
             KickPatch( lv, amr->patch[Sg][lv][PID]->fluid, amr->patch[PotSg][lv][PID]->pot[0][0], ( Weight[lv]-0.5 )*Dt[lv] );
