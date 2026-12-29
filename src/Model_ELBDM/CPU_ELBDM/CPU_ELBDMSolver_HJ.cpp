@@ -149,6 +149,20 @@ static real THIRD_FM_FUNC( const real *Rc, const real Vb, const int t, const rea
 # define THIRD_FM(Rc, Vb, t, _v)   THIRD_FM_FUNC( Rc, Vb, t, _v )
 
 
+// Fourth-order centred flux of rho*grad(S) with third-order upwinding
+// --> combines the second-order fluxes with spacings dh and 2*dh
+//     --> the flux difference is a fourth-order approximation of div( rho*grad(S) ) for point values
+// --> Vb = _dh*( Pc[t] - Pc[t-1] )
+// --> stencil Rc/Pc[t-2 ... t+1], same as MUSCL_FM
+# define FOURTH_DIFF(Rc, t)   ( (Rc[t+1] - Rc[t-2]) - 3*(Rc[t] - Rc[t-1]) )
+# define FOURTH_FM(Rc, Pc, Vb, t, _dh) (   real(2.0/ 3.0)*Vb*( Rc[t-1] + Rc[t] ) \
+                                         - real(1.0/24.0)*(_dh)*(   ( Rc[t-2] + Rc[t  ] )*( Pc[t  ] - Pc[t-2] ) \
+                                                                  + ( Rc[t-1] + Rc[t+1] )*( Pc[t+1] - Pc[t-1] )  ) \
+                                         + real(1.0/12.0)*FABS( Vb )*FOURTH_DIFF( Rc, t )  )
+// only applied if the third difference of the density relative to the density is below this value, and MUSCL_FM is used otherwise
+# define FOURTH_MAX_DIFF      ( real(0.1) )
+
+
 # define GHOST_ZONE_PER_STAGE     2 // ghost zone per Runge-Kutta stage
 
 // Osher-Sethian flux for Hamilton-Jacobi equation
@@ -483,6 +497,13 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
                   const real Flux = MUSCL_FM ( Rc, v, si, TimeCorr );
 #                 elif ( HYBRID_SCHEME == HYBRID_THIRD )
                   const real Flux = THIRD_FM ( Rc, v, si, TimeCorr );
+#                 elif ( HYBRID_SCHEME == HYBRID_FOURTH )
+//                --> no unwrapped phase available for the wide stencil close to cells with wave counterpart
+                  const bool HighOrder = (  !IsCompletelyRefined  &&
+                                            !( ( s_Wave[sj][si-2] | s_Wave[sj][si-1] | s_Wave[sj][si] | s_Wave[sj][si+1] ) & 2 )  &&
+                                            FABS( FOURTH_DIFF( Rc, si ) ) < FOURTH_MAX_DIFF*( Rc[si-1] + Rc[si] )  );
+                  const real Flux      = ( HighOrder ) ? FOURTH_FM( Rc, s_Phas[sj], v, si, _dh )
+                                                       : MUSCL_FM ( Rc, v, si, TimeCorr );
 #                 endif
 
                   s_Face[sj][si]  = Flux;
@@ -539,7 +560,7 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
                {
 //                quantum pressure
                   const real *LogRho = s_LogD[sj];
-#                 if ( HYBRID_QP_ORDER == 4 )
+#                 if ( HYBRID_QP_ORDER == 4  ||  HYBRID_SCHEME == HYBRID_FOURTH )
 //                fourth-order centred gradient and Laplacian of ln(rho) (needs two cells on each side, within GHOST_ZONE_PER_STAGE)
                   const real LogRho_Vel = real(1.0/6.0 )*(  LogRho[si-2] -  8*LogRho[si-1]                  +  8*LogRho[si+1] - LogRho[si+2] );
                   const real LogRho_Lap = real(1.0/12.0)*( -LogRho[si-2] + 16*LogRho[si-1] - 30*LogRho[si] + 16*LogRho[si+1] - LogRho[si+2] );

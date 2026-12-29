@@ -578,12 +578,14 @@ def load_arguments( sys_setting : SystemSetting ):
                        )
 
     parser.add_argument( "--hybrid_scheme", type=str, metavar="TYPE", gamer_name="HYBRID_SCHEME", prefix="HYBRID_",
-                         default="MUSCL", choices=["UPWIND", "FROMM", "MUSCL", "THIRD"],
+                         default="MUSCL", choices=["UPWIND", "FROMM", "MUSCL", "THIRD", "FOURTH"],
                          depend={"model":"ELBDM", "elbdm_scheme":"HYBRID"},
                          help="Fluid scheme for <--elbdm_scheme=HYBRID> (UPWIND: first-order, diffusive, "\
                               "FROMM: second-order, no limiter, unstable for fluid-only simulations, "\
                               "MUSCL: second-order, with limiter, useful for zoom-in and fluid-only simulations, "\
-                              "THIRD: third-order upwind-biased flux, falls back to MUSCL where the face value is not bounded).\n"
+                              "THIRD: third-order upwind-biased flux, falls back to MUSCL where the face value is not bounded, "\
+                              "FOURTH: fourth-order centred flux with third-order upwinding and fourth-order quantum pressure, falls back to MUSCL "\
+                              "next to wave levels and where the density is not smooth).\n"
                        )
 
     parser.add_argument( "--hybrid_qp_order", type=int, metavar="INTEGER", gamer_name="HYBRID_QP_ORDER",

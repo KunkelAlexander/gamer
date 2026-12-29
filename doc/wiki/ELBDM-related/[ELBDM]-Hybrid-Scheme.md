@@ -97,6 +97,8 @@ The configure.py script is the starting point for setting up a simulation. For t
     - `UPWIND`: First-order upwind scheme. It is diffusive but stable.
     - `FROMM`: Second-order Fromm scheme. It has no limiter but can be unstable.
     - `MUSCL`: Second-order MUSCL scheme. It includes a limiter, balancing accuracy and stability.
+    - `THIRD`: Third-order upwind-biased density flux. It falls back to `MUSCL` where the face value is not bounded by the adjacent cells.
+    - `FOURTH`: Fourth-order centred mass flux with third-order upwinding, and fourth-order quantum pressure. It falls back to `MUSCL` next to wave levels and where the density is not smooth. It reduces the error of smooth, resolved flows several times at the same cost, which also allows for a higher threshold in `Input__Flag_Interference`.
 
     For zoom-in and fluid-only simulations, use `--hybrid_scheme MUSCL` since unrefined regions may become unstable otherwise. For fully refined simulations use `--hybrid_scheme FROMM` since it is slightly faster and more accurate than `MUSCL`. In case you encounter instabilities, test the more diffusive, first-order scheme `--hybrid_scheme UPWIND`.
 

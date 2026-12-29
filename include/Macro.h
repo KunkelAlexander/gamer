@@ -128,6 +128,7 @@
 #define HYBRID_MUSCL    2
 #define HYBRID_FROMM    3
 #define HYBRID_THIRD    4
+#define HYBRID_FOURTH   5
 
 
 // ELBDM gramfe schemes

@@ -231,6 +231,8 @@ void Aux_TakeNote()
       fprintf( Note, "HYBRID_SCHEME                   MUSCL\n" );
 #     elif ( HYBRID_SCHEME == HYBRID_THIRD )
       fprintf( Note, "HYBRID_SCHEME                   THIRD\n" );
+#     elif ( HYBRID_SCHEME == HYBRID_FOURTH )
+      fprintf( Note, "HYBRID_SCHEME                   FOURTH\n" );
 #     else
 #     error : ERROR : unsupported HYBRID_SCHEME !!
 #     endif
