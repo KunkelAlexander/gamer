@@ -101,6 +101,60 @@ static void Matrix_SineTransform( real Array[], const int Start, const int Strid
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  Matrix_Solve
+// Description :  Replace the source term in a 16^3 array by the solution (see CPU/CUPOT_PoissonSolver_Matrix)
+//-------------------------------------------------------------------------------------------------------
+GPU_DEVICE
+static void Matrix_Solve( real s_Pot[], const real Const )
+{
+
+// forward transform along x, y, z
+   CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, t*PMS_N,                                1          );
+#  ifdef __CUDACC__
+   __syncthreads();
+#  endif
+   CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, (t/PMS_N)*SQR(PMS_N) + t%PMS_N,         PMS_N      );
+#  ifdef __CUDACC__
+   __syncthreads();
+#  endif
+   CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, t,                                      SQR(PMS_N) );
+#  ifdef __CUDACC__
+   __syncthreads();
+#  endif
+
+// divide by the eigenvalues
+   CGPU_LOOP( t, CUBE(PMS_N) )
+   {
+      const real X = PMS_Lambda[ t % PMS_N ];
+      const real Y = PMS_Lambda[ t / PMS_N % PMS_N ];
+      const real Z = PMS_Lambda[ t / SQR(PMS_N) ];
+
+      s_Pot[t] *= Const / (  X + Y + Z + ( X*Y + Y*Z + X*Z )*(real)( 1.0/6.0 ) + X*Y*Z*(real)( 1.0/30.0 )  );
+   }
+#  ifdef __CUDACC__
+   __syncthreads();
+#  endif
+
+// backward transform along z, y, x
+   CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, t,                                      SQR(PMS_N) );
+#  ifdef __CUDACC__
+   __syncthreads();
+#  endif
+   CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, (t/PMS_N)*SQR(PMS_N) + t%PMS_N,         PMS_N      );
+#  ifdef __CUDACC__
+   __syncthreads();
+#  endif
+   CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, t*PMS_N,                                1          );
+#  ifdef __CUDACC__
+   __syncthreads();
+#  endif
+
+} // FUNCTION : Matrix_Solve
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CPU/CUPOT_PoissonSolver_Matrix
 // Description :  Direct Poisson solver for the compact 6th-order Laplacian (POT_STENCIL_ORDER = 6)
 //
@@ -145,46 +199,7 @@ void CPU_PoissonSolver_Matrix  ( const real g_Rho_Array    [][ CUBE(RHO_NXT) ],
       __syncthreads();
 #     endif
 
-//    forward transform along x, y, z
-      CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, t*PMS_N,                                1          );
-#     ifdef __CUDACC__
-      __syncthreads();
-#     endif
-      CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, (t/PMS_N)*SQR(PMS_N) + t%PMS_N,         PMS_N      );
-#     ifdef __CUDACC__
-      __syncthreads();
-#     endif
-      CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, t,                                      SQR(PMS_N) );
-#     ifdef __CUDACC__
-      __syncthreads();
-#     endif
-
-//    divide by the eigenvalues
-      CGPU_LOOP( t, CUBE(PMS_N) )
-      {
-         const real X = PMS_Lambda[ t % PMS_N ];
-         const real Y = PMS_Lambda[ t / PMS_N % PMS_N ];
-         const real Z = PMS_Lambda[ t / SQR(PMS_N) ];
-
-         s_Pot[t] *= Const / (  X + Y + Z + ( X*Y + Y*Z + X*Z )*(real)( 1.0/6.0 ) + X*Y*Z*(real)( 1.0/30.0 )  );
-      }
-#     ifdef __CUDACC__
-      __syncthreads();
-#     endif
-
-//    backward transform along z, y, x
-      CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, t,                                      SQR(PMS_N) );
-#     ifdef __CUDACC__
-      __syncthreads();
-#     endif
-      CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, (t/PMS_N)*SQR(PMS_N) + t%PMS_N,         PMS_N      );
-#     ifdef __CUDACC__
-      __syncthreads();
-#     endif
-      CGPU_LOOP( t, SQR(PMS_N) )    Matrix_SineTransform( s_Pot, t*PMS_N,                                1          );
-#     ifdef __CUDACC__
-      __syncthreads();
-#     endif
+      Matrix_Solve( s_Pot, Const );
 
 //    store the potential
       CGPU_LOOP( t, CUBE(GRA_NXT) )
@@ -202,6 +217,41 @@ void CPU_PoissonSolver_Matrix  ( const real g_Rho_Array    [][ CUBE(RHO_NXT) ],
 #  endif
 
 } // FUNCTION : CPU/CUPOT_PoissonSolver_Matrix
+
+
+
+
+#ifdef __CUDACC__
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUPOT_PoissonSolver_MatrixBlock
+// Description :  Same as CUPOT_PoissonSolver_Matrix() but only store the potential inside the patches
+//
+// Note        :  1. For OPT__GHOST_BLOCK = 3 (see CUAPI_GhostBlock_Poisson)
+//-------------------------------------------------------------------------------------------------------
+__global__
+void CUPOT_PoissonSolver_MatrixBlock( const real g_Rho_Array[][ CUBE(RHO_NXT) ], real g_Pot_Array_Out[][ CUBE(PS1) ],
+                                      const real Const )
+{
+
+   __shared__ real s_Pot[ CUBE(PMS_N) ];
+   const int P = blockIdx.x;
+
+   CGPU_LOOP( t, CUBE(PMS_N) )   s_Pot[t] = g_Rho_Array[P][t];
+   __syncthreads();
+
+   Matrix_Solve( s_Pot, Const );
+
+   CGPU_LOOP( t, CUBE(PS1) )
+   {
+      const int i = t % PS1       + RHO_GHOST_SIZE;
+      const int j = t / PS1 % PS1 + RHO_GHOST_SIZE;
+      const int k = t / SQR(PS1)  + RHO_GHOST_SIZE;
+
+      g_Pot_Array_Out[P][t] = s_Pot[ ( k*PMS_N + j )*PMS_N + i ];
+   }
+
+} // FUNCTION : CUPOT_PoissonSolver_MatrixBlock
+#endif // #ifdef __CUDACC__
 
 
 

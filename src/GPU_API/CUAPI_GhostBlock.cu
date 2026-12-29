@@ -14,9 +14,30 @@ __global__ void CUFLU_ELBDM_GhostBlock_InterpolatePot( real g_Blk[][3][ CUBE(PS1
                                                        const int g_Nbr[][27], const int g_CF[][2], const int Block0,
                                                        const real WO, const real WN, const bool Quad );
 
+#if ( RHO_NXT == 16 )
+__global__ void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_Group[], const int g_LocalPos[],
+                                               const int g_Table[][64], const real g_OldPot[][ CUBE(PS1) ], const int OldStride,
+                                               const int OldOffset, const real g_Dens[][ CUBE(PS1) ],
+                                               const real g_CrsPot[][2][ CUBE(PS1) ], const int g_Nbr[][27], const int NPatch,
+                                               const real WO0, const real WN0, const real WO1, const real WN1,
+                                               const real RhoSubtract, const real Const );
+__global__ void CUPOT_PoissonSolver_MatrixBlock( const real g_Rho_Array[][ CUBE(RHO_NXT) ], real g_Pot_Array_Out[][ CUBE(PS1) ],
+                                                 const real Const );
+#endif
+__global__ void CUPOT_ELBDM_GhostBlock_KickSource( real g_Src[][ CUBE(PS1) ], const int g_List[], const real g_Pot[][ CUBE(PS1) ],
+                                                   const real g_Dens[][ CUBE(PS1) ], const real g_CrsPot[][2][ CUBE(PS1) ],
+                                                   const real g_CrsDens[][ CUBE(PS1) ], const int g_BlkNbr[][27], const int g_Nbr[][27],
+                                                   const int g_CF[][2], const int g_LocalPos[], const int NPatch, const real WO,
+                                                   const real WN, const real AveDens, const real _12dh, const real CDiv,
+                                                   const real CLap );
+
 void CUAPI_Synchronize();
 
 extern cudaStream_t *Stream;
+
+extern int  GhostBlock_NPatch;
+extern bool GhostBlock_OldPot;
+extern real GhostBlock_PotPara[5];
 
 
 // host (pinned) and device arrays, whose sizes depend on the number of patches and increase if necessary
@@ -26,7 +47,30 @@ struct GB_Array_t
    size_t Size;
 };
 
-static GB_Array_t GB_Array[ GB_NARRAY ] = { };
+// arrays that only depend on the distribution of patches are stored separately for each level (OPT__GHOST_BLOCK = 3)
+#define GB_NLVARRAY  5
+
+static GB_Array_t GB_Memory[ GB_NARRAY + GB_NLVARRAY*NLEVEL ] = { };
+static int        GB_Level = -1;     // -1 --> do not distinguish between different levels
+
+static GB_Array_t &GB_Select( const int ID )
+{
+
+   if ( GB_Level >= 0 )
+   switch ( ID )
+   {
+      case GB_TABLE   : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 0 ];
+      case GB_NBR     : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 1 ];
+      case GB_CF      : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 2 ];
+      case GB_BLKNBR  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 3 ];
+      case GB_BLKLIST : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 4 ];
+   }
+
+   return GB_Memory[ID];
+
+} // FUNCTION : GB_Select
+
+void CUAPI_GhostBlock_SetLevel( const int lv )  {  GB_Level = lv;  }
 
 // indices of the patch groups in the current batch [ double buffering ]
 static int *h_GB_Group[2][2] = { { NULL, NULL }, { NULL, NULL } };   // [0/1: fluid/Poisson solver][ArrayID]
@@ -43,13 +87,14 @@ int        *d_GB_Group[2]    = { NULL, NULL };
 //
 // Parameter   :  ID    : Target array (GB_BLK, ...)
 //                NByte : Required size
+//                Host  : Also allocate the host array
 //
 // Return      :  true/false : success/not enough memory
 //-------------------------------------------------------------------------------------------------------
-bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte )
+bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Host )
 {
 
-   GB_Array_t &A = GB_Array[ID];
+   GB_Array_t &A = GB_Select( ID );
 
    if ( NByte <= A.Size )  return true;
 
@@ -68,7 +113,7 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte )
 
       if ( cudaMalloc( &A.d, Size ) == cudaSuccess )
       {
-         if ( cudaMallocHost( &A.h, Size ) == cudaSuccess )
+         if ( !Host  ||  cudaMallocHost( &A.h, Size ) == cudaSuccess )
          {
             A.Size = Size;
             cudaGetLastError();
@@ -93,8 +138,8 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte )
 // Function    :  CUAPI_GhostBlock_Host/Device
 // Description :  Return the pointers of the host and device arrays
 //-------------------------------------------------------------------------------------------------------
-void *CUAPI_GhostBlock_Host  ( const int ID )  {  return GB_Array[ID].h;  }
-void *CUAPI_GhostBlock_Device( const int ID )  {  return GB_Array[ID].d;  }
+void *CUAPI_GhostBlock_Host  ( const int ID )  {  return GB_Select( ID ).h;  }
+void *CUAPI_GhostBlock_Device( const int ID )  {  return GB_Select( ID ).d;  }
 
 
 
@@ -110,7 +155,7 @@ void CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByt
 {
 
    if ( NByte > 0 )
-   CUDA_CHECK_ERROR(  cudaMemcpyAsync( (char*)GB_Array[ID].d + Offset, (char*)GB_Array[ID].h + Offset, NByte,
+   CUDA_CHECK_ERROR(  cudaMemcpyAsync( (char*)GB_Select( ID ).d + Offset, (char*)GB_Select( ID ).h + Offset, NByte,
                                        cudaMemcpyHostToDevice, Stream[0] )  );
 
 } // FUNCTION : CUAPI_GhostBlock_Send
@@ -162,19 +207,19 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
                                    const bool Psi, const bool Dens, const bool Pot )
 {
 
-   real       (*d_Blk   )[3]   [ CUBE(PS1) ] = (real (*)[3]   [ CUBE(PS1) ])GB_Array[GB_BLK   ].d;
-   real       (*d_Dens  )      [ CUBE(PS1) ] = (real (*)      [ CUBE(PS1) ])GB_Array[GB_DENS  ].d;
-   const real (*d_CrsPsi)[2][2][ CUBE(PS1) ] = (real (*)[2][2][ CUBE(PS1) ])GB_Array[GB_CRSPSI].d;
-   const real (*d_CrsPot)[2]   [ CUBE(PS1) ] = (real (*)[2]   [ CUBE(PS1) ])GB_Array[GB_CRSPOT].d;
-   const int  (*d_Nbr   )[27]                = (int  (*)[27]               )GB_Array[GB_NBR   ].d;
-   const int  (*d_CF    )[2]                 = (int  (*)[2]                )GB_Array[GB_CF    ].d;
+   real       (*d_Blk   )[3]   [ CUBE(PS1) ] = (real (*)[3]   [ CUBE(PS1) ])GB_Select( GB_BLK ).d;
+   real       (*d_Dens  )      [ CUBE(PS1) ] = (real (*)      [ CUBE(PS1) ])GB_Select( GB_DENS ).d;
+   const real (*d_CrsPsi)[2][2][ CUBE(PS1) ] = (real (*)[2][2][ CUBE(PS1) ])GB_Select( GB_CRSPSI ).d;
+   const real (*d_CrsPot)[2]   [ CUBE(PS1) ] = (real (*)[2]   [ CUBE(PS1) ])GB_Select( GB_CRSPOT ).d;
+   const int  (*d_Nbr   )[27]                = (int  (*)[27]               )GB_Select( GB_NBR ).d;
+   const int  (*d_CF    )[2]                 = (int  (*)[2]                )GB_Select( GB_CF ).d;
 
    if ( NCF > 0  &&  ( Psi || Dens ) )
    {
       GB_Matrix_t  Matrix;
       GB_Hermite_t Hermite;
 
-      memcpy( Matrix.M, GB_Array[GB_MATRIX].h, sizeof(Matrix.M) );
+      memcpy( Matrix.M, GB_Select( GB_MATRIX ).h, sizeof(Matrix.M) );
 
 //    see ELBDM_HermiteInTime()
       const double h      = Weight;
@@ -211,6 +256,95 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_Poisson
+// Description :  Solve the Poisson equation in the patch groups listed in GB_GROUP
+//
+// Note        :  1. For OPT__GHOST_BLOCK = 3. All input data must be on GPU already (see ELBDM_GhostBlock_Poisson)
+//                2. The results of the n-th patch group in the list are stored in the n-th group of eight elements in GB_NEWPOT
+//                   (both host and device)
+//
+// Parameter   :  NPG      : Number of patch groups
+//                Const    : (Coefficient in front of the RHS in the Poisson eq.)*dh^2
+//                KickCorr : Solve the correction of OPT__ELBDM_KICK_CORR, with GB_KICKSRC as the source term
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr )
+{
+
+#  if ( RHO_NXT == 16 )
+   real       (*d_Rho   )      [ CUBE(RHO_NXT) ] = (real (*)      [ CUBE(RHO_NXT) ])GB_Select( GB_RHO    ).d;
+   real       (*d_NewPot)      [ CUBE(PS1)     ] = (real (*)      [ CUBE(PS1)     ])GB_Select( GB_NEWPOT ).d;
+   const real (*d_OldPot)      [ CUBE(PS1)     ] = (real (*)      [ CUBE(PS1)     ])GB_Select( ( GhostBlock_OldPot ) ? GB_OLDPOT  : GB_BLK  ).d;
+   const real (*d_Dens  )      [ CUBE(PS1)     ] = (real (*)      [ CUBE(PS1)     ])GB_Select( ( KickCorr          ) ? GB_KICKSRC : GB_DENS ).d;
+   const real (*d_CrsPot)[2]   [ CUBE(PS1)     ] = (real (*)[2]   [ CUBE(PS1)     ])GB_Select( GB_CRSPOT ).d;
+   const int  (*d_Table )[64]                    = (int  (*)[64]                   )GB_Select( GB_TABLE  ).d;
+   const int  (*d_Nbr   )[27]                    = (int  (*)[27]                   )GB_Select( GB_NBR    ).d;
+   const int   *d_Group                          = (int   *                        )GB_Select( GB_GROUP  ).d;
+   const int   *d_LocalPos                       = (int   *                        )GB_Select( GB_LOCALPOS ).d;
+
+   for (int Disp=0; Disp<NPG; Disp+=GB_NPG_BATCH)
+   {
+      const int NBlock = 8*MIN( GB_NPG_BATCH, NPG-Disp );
+
+      CUPOT_ELBDM_GhostBlock_Source <<< NBlock, 256, 0, Stream[0] >>>
+         ( d_Rho, d_Group+Disp, d_LocalPos, d_Table, d_OldPot, ( GhostBlock_OldPot ) ? 1 : 3, ( GhostBlock_OldPot ) ? 0 : 2, d_Dens,
+           d_CrsPot, d_Nbr, GhostBlock_NPatch, GhostBlock_PotPara[0], GhostBlock_PotPara[1], GhostBlock_PotPara[2],
+           GhostBlock_PotPara[3], GhostBlock_PotPara[4], Const );
+
+      CUPOT_PoissonSolver_MatrixBlock <<< NBlock, SQR(RHO_NXT), 0, Stream[0] >>>
+         ( d_Rho, d_NewPot+8*Disp, Const );
+   }
+
+   if ( NPG > 0 )
+   CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_NEWPOT ).h, d_NewPot, (size_t)8*NPG*CUBE(PS1)*sizeof(real),
+                                       cudaMemcpyDeviceToHost, Stream[0] )  );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+   CUAPI_Synchronize();
+#  endif // #if ( RHO_NXT == 16 )
+
+} // FUNCTION : CUAPI_GhostBlock_Poisson
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_KickSource
+// Description :  Launch CUPOT_ELBDM_GhostBlock_KickSource() for all blocks listed in GB_BLKLIST
+//
+// Parameter   :  NBlock  : Number of blocks
+//                NPatch  : Number of patches (real + buffer)
+//                WO/WN   : Weights of the coarse potential at the old/new times
+//                AveDens : Background density
+//                Const   : (Coefficient in front of the RHS in the Poisson eq.)*dh^2
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_KickSource( const int NBlock, const int NPatch, const real WO, const real WN, const real AveDens,
+                                  const double Const, const double dh )
+{
+
+   if ( NBlock > 0 )
+   CUPOT_ELBDM_GhostBlock_KickSource <<< NBlock, 256, 0, Stream[0] >>>
+      ( (real (*)      [ CUBE(PS1) ])GB_Select( GB_KICKSRC ).d,
+        (int   *                    )GB_Select( GB_BLKLIST ).d,
+        (real (*)      [ CUBE(PS1) ])GB_Select( GB_NEWPOT  ).d,
+        (real (*)      [ CUBE(PS1) ])GB_Select( GB_DENS    ).d,
+        (real (*)[2]   [ CUBE(PS1) ])GB_Select( GB_CRSPOT  ).d,
+        (real (*)      [ CUBE(PS1) ])GB_Select( GB_CRSDENS ).d,
+        (int  (*)[27]               )GB_Select( GB_BLKNBR  ).d,
+        (int  (*)[27]               )GB_Select( GB_NBR     ).d,
+        (int  (*)[2]                )GB_Select( GB_CF      ).d,
+        (int   *                    )GB_Select( GB_LOCALPOS).d,
+        NPatch, WO, WN, AveDens, (real)( 1.0/12.0/dh ), (real)( -2.0/SQR(dh)/24.0/16.0 ), (real)( 1.0/Const ) );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+// GB_CRSPOT will be overwritten afterwards
+   CUAPI_Synchronize();
+
+} // FUNCTION : CUAPI_GhostBlock_KickSource
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUAPI_GhostBlock_Free
 // Description :  Free memory
 //-------------------------------------------------------------------------------------------------------
@@ -219,14 +353,14 @@ void CUAPI_GhostBlock_Free()
 
    CUAPI_Synchronize();
 
-   for (int t=0; t<GB_NARRAY; t++)
+   for (int t=0; t<GB_NARRAY+GB_NLVARRAY*NLEVEL; t++)
    {
-      if ( GB_Array[t].h != NULL )  CUDA_CHECK_ERROR(  cudaFreeHost( GB_Array[t].h )  );
-      if ( GB_Array[t].d != NULL )  CUDA_CHECK_ERROR(  cudaFree    ( GB_Array[t].d )  );
+      if ( GB_Memory[t].h != NULL )  CUDA_CHECK_ERROR(  cudaFreeHost( GB_Memory[t].h )  );
+      if ( GB_Memory[t].d != NULL )  CUDA_CHECK_ERROR(  cudaFree    ( GB_Memory[t].d )  );
 
-      GB_Array[t].h    = NULL;
-      GB_Array[t].d    = NULL;
-      GB_Array[t].Size = 0;
+      GB_Memory[t].h    = NULL;
+      GB_Memory[t].d    = NULL;
+      GB_Memory[t].Size = 0;
    }
 
    for (int s=0; s<2; s++)

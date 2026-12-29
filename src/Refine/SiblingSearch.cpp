@@ -12,6 +12,11 @@
 void SiblingSearch( const int lv )
 {
 
+// block tables of OPT__GHOST_BLOCK must be updated
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_GridChanged();
+#  endif
+
 // check
    if ( lv < 0  ||  lv >= NLEVEL )
       Aux_Error( ERROR_INFO, "incorrect parameter %s = %d !!\n", "lv", lv );

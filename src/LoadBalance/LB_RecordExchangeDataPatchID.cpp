@@ -28,6 +28,11 @@ static void SetReceiveSibling( int* RSib_List[] );
 void LB_RecordExchangeDataPatchID( const int Lv, const bool AfterRefine )
 {
 
+// block tables of OPT__GHOST_BLOCK must be updated
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_GridChanged();
+#  endif
+
 //###OPTIMIZATION: NSib_C = 6 for some interpolation schemes
    const int MirSib[27] = { 1,0,3,2,5,4,9,8,7,6,13,12,11,10,17,16,15,14,25,24,23,22,21,20,19,18,26 };
    const int SonLv      = Lv + 1;

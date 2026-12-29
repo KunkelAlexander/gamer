@@ -14,6 +14,11 @@ static void FindBaseSibling( const int PID );
 void SiblingSearch_Base()
 {
 
+// block tables of OPT__GHOST_BLOCK must be updated
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_GridChanged();
+#  endif
+
 // initialize all siblings as -1
    for (int PID=0; PID<amr->num[0]; PID++)
    for (int s=0; s<26; s++)

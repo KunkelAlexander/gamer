@@ -32,6 +32,11 @@ static void SetSiblingExternal_CheckPeriodicity( int *Sibling, const int Boundar
 void LB_SiblingSearch( const int lv, const bool SearchAllPID, const int NInput, int *TargetPID0 )
 {
 
+// block tables of OPT__GHOST_BLOCK must be updated
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_GridChanged();
+#  endif
+
    if ( lv < 0  ||  lv >= NLEVEL )
       Aux_Error( ERROR_INFO, "incorrect parameter %s = %d !!\n", "lv", lv );
 

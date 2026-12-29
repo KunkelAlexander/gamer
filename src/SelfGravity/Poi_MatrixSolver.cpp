@@ -882,6 +882,24 @@ void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot,
    const int NIter = ( WarmStart ) ? POT_NEIGHBOR_ITER : MAX( POT_NEIGHBOR_ITER, 2 );
 
 
+// everything on GPU (OPT__GHOST_BLOCK = 3)
+#  if ( MODEL == ELBDM )
+   if ( WarmStart  &&  NIter == 0  &&  !Unfold  &&  ELBDM_GhostBlock_Poisson( lv, TimeNew, WarmTime, SaveSg_Pot, Const ) )
+   {
+      amr->PotSg    [lv]             = SaveSg_Pot;
+      amr->PotSgTime[lv][SaveSg_Pot] = TimeNew;
+
+      if (  ELBDM_KickCorr_Mode != 1  &&
+            ( TimeNew >= Time[lv-1]  ||  Mis_CompareRealValue( TimeNew, Time[lv-1], NULL, false ) )  )
+         ELBDM_GhostBlock_Invalidate( lv );
+
+      WarmStart = false;
+
+      return;
+   }
+#  endif
+
+
 // 1. unfolded density
 #  if ( MODEL == ELBDM )
 // ghost blocks: also replace the interpolation of the density by that of the wave function

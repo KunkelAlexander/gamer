@@ -1659,8 +1659,8 @@ void Aux_Check_Parameter()
 
 #  if ( MODEL == ELBDM )
 #  ifndef GPU
-   if ( OPT__GHOST_BLOCK == 2  &&  MPI_Rank == 0 )
-      Aux_Message( stderr, "WARNING : OPT__GHOST_BLOCK = 2 is the same as 1 without GPU !!\n" );
+   if ( OPT__GHOST_BLOCK >= 2  &&  MPI_Rank == 0 )
+      Aux_Message( stderr, "WARNING : OPT__GHOST_BLOCK = %d is the same as 1 without GPU !!\n", OPT__GHOST_BLOCK );
 #  endif
 
    for (int lv=1; lv<=MAX_LEVEL; lv++)

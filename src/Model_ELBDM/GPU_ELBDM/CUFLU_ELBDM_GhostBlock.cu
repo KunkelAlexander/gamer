@@ -642,4 +642,175 @@ void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_G
 
 
 
+
+// size of the input arrays around a block: 1 ghost cell for the Laplacian of |grad(Phi)|^2 + 2 for the gradient
+#define KB_GHOST  3
+#define KB_NXT    ( PS1 + 2*KB_GHOST )
+#define KB_CGHOST 3
+#define KB_CNXT   ( PS1/2 + 2*KB_CGHOST )
+#define KB_GNXT   ( PS1 + 2 )
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUPOT_ELBDM_GhostBlock_KickSource
+// Description :  Source term of the correction of OPT__ELBDM_KICK_CORR in patches and ghost blocks
+//
+// Note        :  1. Same as ELBDM_KickCorr_PrepareBlock() in ELBDM_KickCorr.cpp
+//                2. One block per patch or ghost block
+//
+// Parameter   :  g_Src     : Array to store the results
+//                g_List    : Indices of the target patches and ghost blocks
+//                g_Pot     : Potential of all patches at the target time
+//                g_Dens    : Density of all patches at the target time
+//                g_CrsPot  : Coarse potential at the old and new times
+//                g_CrsDens : Coarse density at the target time
+//                g_BlkNbr  : Sibling patches of each patch; -1/-2 --> interpolate the coarse data/copy the nearest cell of the patch
+//                g_Nbr, g_CF, g_LocalPos : See the top of this file and CUPOT_ELBDM_GhostBlock_Source()
+//                NPatch    : Block indices >= NPatch are ghost blocks
+//                WO/WN     : Weights of the coarse potential at the old/new times
+//                AveDens   : Background density
+//                _12dh     : 1/(12*dh)
+//                CDiv/CLap : Coefficients of the divergence and the Laplacian
+//-------------------------------------------------------------------------------------------------------
+__global__
+void CUPOT_ELBDM_GhostBlock_KickSource( real g_Src[][ CUBE(PS1) ], const int g_List[], const real g_Pot[][ CUBE(PS1) ],
+                                        const real g_Dens[][ CUBE(PS1) ], const real g_CrsPot[][2][ CUBE(PS1) ],
+                                        const real g_CrsDens[][ CUBE(PS1) ], const int g_BlkNbr[][27], const int g_Nbr[][27],
+                                        const int g_CF[][2], const int g_LocalPos[], const int NPatch, const real WO, const real WN,
+                                        const real AveDens, const real _12dh, const real CDiv, const real CLap )
+{
+
+   __shared__ real s_In [2][ CUBE(KB_NXT)  ];            // 0/1: potential/density
+   __shared__ real s_Crs[2][ CUBE(KB_CNXT) ];
+   __shared__ real s_G     [ CUBE(KB_GNXT) ];            // |grad(Phi)|^2
+
+   const int  N    = KB_NXT;
+   const int  B    = g_List[blockIdx.x];
+   const bool IsCF = ( B >= NPatch );
+   const int  Oct  = ( IsCF ) ? g_CF[B-NPatch][1]          : g_LocalPos[B%8];
+   const int  Cen  = ( IsCF ) ? g_CF[B-NPatch][0]          : B/8;
+
+
+// 1. collect the data
+   bool Interpolate = IsCF;
+
+   if ( !IsCF )
+   for (int c=0; c<27; c++)   if ( g_BlkNbr[B][c] == -1 )   Interpolate = true;
+
+   if ( Interpolate )
+   {
+      const int *Nbr = g_Nbr[Cen];
+
+      for (int n=threadIdx.x; n<CUBE(KB_CNXT); n+=blockDim.x)
+      {
+         const int i = n%KB_CNXT + GB_CRS_GHOST - KB_CGHOST;
+         const int j = n/KB_CNXT%KB_CNXT + GB_CRS_GHOST - KB_CGHOST;
+         const int k = n/SQR(KB_CNXT) + GB_CRS_GHOST - KB_CGHOST;
+         int Slot, Cell;
+
+         GB_CoarseIdx( i, j, k, Oct, Nbr, Slot, Cell );
+
+         s_Crs[0][n] = GB_CoarsePot( g_CrsPot, i, j, k, Oct, Nbr, WO, WN );
+         s_Crs[1][n] = g_CrsDens[Slot][Cell];
+      }
+      __syncthreads();
+   }
+
+   for (int n=threadIdx.x; n<CUBE(N); n+=blockDim.x)
+   {
+      int       ijk[3] = { n%N, n/N%N, n/SQR(N) };
+      const int c      = ( ( ( ijk[2]+PS1-KB_GHOST )/PS1 )*3 + ( ijk[1]+PS1-KB_GHOST )/PS1 )*3 + ( ijk[0]+PS1-KB_GHOST )/PS1;
+      const int Src    = ( IsCF ) ? -1 : g_BlkNbr[B][c];
+
+      if ( Src == -1 )
+      {
+//       quadratic interpolation: fine cell n lies in the coarse cell (n+Off)/2
+         const int  Off    = 2*KB_CGHOST - KB_GHOST;
+         const real Wgt[3] = { (real)( +5.0/32.0), (real)(+30.0/32.0), (real)( -3.0/32.0) };
+         real Sum[2] = { (real)0.0, (real)0.0 };
+
+         for (int kk=0; kk<3; kk++)
+         {
+            real SumY[2] = { (real)0.0, (real)0.0 };
+
+            for (int jj=0; jj<3; jj++)
+            {
+               const int m = ( ( (ijk[2]+Off)/2 + kk-1 )*KB_CNXT + (ijk[1]+Off)/2 + jj-1 )*KB_CNXT + (ijk[0]+Off)/2;
+               const int x = ( (ijk[0]+Off) & 1 ) ? 2 : 0;
+               const real Wy = Wgt[ ( (ijk[1]+Off) & 1 ) ? 2-jj : jj ];
+
+               for (int v=0; v<2; v++)
+                  SumY[v] += Wy*( Wgt[x]*s_Crs[v][m-1] + Wgt[1]*s_Crs[v][m] + Wgt[2-x]*s_Crs[v][m+1] );
+            }
+
+            const real Wz = Wgt[ ( (ijk[2]+Off) & 1 ) ? 2-kk : kk ];
+
+            for (int v=0; v<2; v++)    Sum[v] += Wz*SumY[v];
+         }
+
+         s_In[0][n] = Sum[0];
+         s_In[1][n] = Sum[1];
+      }
+
+      else
+      {
+         if ( Src < 0 )
+         for (int d=0; d<3; d++)
+         {
+            if ( ijk[d] <  KB_GHOST     )   ijk[d] = KB_GHOST;
+            if ( ijk[d] >= KB_GHOST+PS1 )   ijk[d] = KB_GHOST+PS1-1;
+         }
+
+         const int P = ( Src < 0 ) ? B : Src;
+         const int t = ( ( (ijk[2]+PS1-KB_GHOST)%PS1 )*PS1 + (ijk[1]+PS1-KB_GHOST)%PS1 )*PS1 + (ijk[0]+PS1-KB_GHOST)%PS1;
+
+         s_In[0][n] = g_Pot [P][t];
+         s_In[1][n] = g_Dens[P][t];
+      }
+   }
+   __syncthreads();
+
+
+// 2. |grad(Phi)|^2 in the block and one layer around it
+   for (int n=threadIdx.x; n<CUBE(KB_GNXT); n+=blockDim.x)
+   {
+      const real *P  = s_In[0] + ( ( n/SQR(KB_GNXT) + 2 )*N + n/KB_GNXT%KB_GNXT + 2 )*N + n%KB_GNXT + 2;
+      const real  gx = (real)8.0*( P[+1  ] - P[-1  ] ) - ( P[+2    ] - P[-2    ] );
+      const real  gy = (real)8.0*( P[+N  ] - P[-N  ] ) - ( P[+2*N  ] - P[-2*N  ] );
+      const real  gz = (real)8.0*( P[+N*N] - P[-N*N] ) - ( P[+2*N*N] - P[-2*N*N] );
+
+      s_G[n] = SQR( gx*_12dh ) + SQR( gy*_12dh ) + SQR( gz*_12dh );
+   }
+   __syncthreads();
+
+
+// 3. source term
+   for (int n=threadIdx.x; n<CUBE(PS1); n+=blockDim.x)
+   {
+      const int  t = ( ( n/SQR(PS1) + KB_GHOST )*N + n/PS1%PS1 + KB_GHOST )*N + n%PS1 + KB_GHOST;
+      const int  M = KB_GNXT;
+      const real *G = s_G + ( ( n/SQR(PS1) + 1 )*M + n/PS1%PS1 + 1 )*M + n%PS1 + 1;
+      real Div = (real)0.0;
+
+#     pragma unroll
+      for (int d=0; d<3; d++)
+      {
+         const int   s  = ( d == 0 ) ? 1 : ( d == 1 ) ? N : N*N;
+         const real *P  = s_In[0] + t;
+         const real *R  = s_In[1] + t;
+         const real  FL = ( (real)27.0*( P[0] - P[-s] ) - ( P[  s] - P[-2*s] ) )*( (real)9.0*( R[-s] + R[0] ) - ( R[-2*s] + R[  s] ) );
+         const real  FR = ( (real)27.0*( P[s] - P[ 0] ) - ( P[2*s] - P[-  s] ) )*( (real)9.0*( R[ 0] + R[s] ) - ( R[-  s] + R[2*s] ) );
+
+         Div += CDiv*( FR - FL );
+      }
+
+      g_Src[B][n] = Div + AveDens + CLap*( G[-1] + G[1] + G[-M] + G[M] + G[-M*M] + G[M*M] - (real)6.0*G[0] );
+   }
+
+} // FUNCTION : CUPOT_ELBDM_GhostBlock_KickSource
+
+
+
 #endif // #if ( defined GPU  &&  MODEL == ELBDM  &&  defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )

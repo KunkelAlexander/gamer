@@ -407,7 +407,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__REF_WAVE_DENS",         &OPT__REF_WAVE_DENS,              true,            Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__RHO_GHOST_WAVE",        &OPT__RHO_GHOST_WAVE,             false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__UNFOLD_DENS",           &OPT__UNFOLD_DENS,                false,           Useless_bool,  Useless_bool   );
-   ReadPara->Add( "OPT__GHOST_BLOCK",           &OPT__GHOST_BLOCK,                0,               0,             2              );
+   ReadPara->Add( "OPT__GHOST_BLOCK",           &OPT__GHOST_BLOCK,                0,               0,             3              );
    ReadPara->Add( "OPT__INT_TIME_HERMITE",      &OPT__INT_TIME_HERMITE,           true,            Useless_bool,  Useless_bool   );
 #  endif
 // do not check OPT__CORR_AFTER_ALL_SYNC since it may be reset by Init_ResetParameter()

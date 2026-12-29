@@ -912,7 +912,15 @@
 #  define GB_MATRIX       7
 #  define GB_LOCALPOS     8
 #  define GB_OLDPOT       9
-#  define GB_NARRAY       10
+#  define GB_GROUP        10       // the following arrays are only for OPT__GHOST_BLOCK = 3
+#  define GB_RHO          11
+#  define GB_NEWPOT       12
+#  define GB_KICKSRC      13
+#  define GB_CRSDENS      14
+#  define GB_BLKNBR       15
+#  define GB_BLKLIST      16
+#  define GB_NARRAY       17
+#  define GB_NPG_BATCH    512      // number of patch groups updated by each launch of the Poisson solver
 #endif
 
 
