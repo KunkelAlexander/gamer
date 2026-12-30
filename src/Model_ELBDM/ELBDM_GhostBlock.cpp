@@ -914,6 +914,41 @@ static int GetWeight( const double Time, real &WO, real &WN )
 
 #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 //-------------------------------------------------------------------------------------------------------
+// Function    :  PackAndSend
+// Description :  Fill a host array block by block and send it to GPU
+//
+// Note        :  1. Send the data in chunks of ~4 MB while filling the next chunks
+//                   --> The transfer overlaps with the work on CPU
+//                2. The order of all operations on the stream is the same as when sending all data at once
+//
+// Parameter   :  ID         : Target array
+//                BlockSize  : Size of one block in bytes
+//                Begin, End : Range of the blocks
+//                Pack       : Function to fill the target block
+//-------------------------------------------------------------------------------------------------------
+template <typename Pack_t>
+static void PackAndSend( const int ID, const size_t BlockSize, const int Begin, const int End, const Pack_t &Pack )
+{
+
+   const int Chunk = MAX( 1, (int)( ( (size_t)4 << 20 )/BlockSize ) );
+
+   for (int B0=Begin; B0<End; B0+=Chunk)
+   {
+      const int B1 = MIN( B0+Chunk, End );
+
+#     pragma omp parallel for schedule( static )
+      for (int B=B0; B<B1; B++)  Pack( B );
+
+      CUAPI_GhostBlock_Send( ID, B0*BlockSize, ( B1 - B0 )*BlockSize );
+   }
+
+} // FUNCTION : PackAndSend
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+
+
+
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+//-------------------------------------------------------------------------------------------------------
 // Function    :  WarnMemory
 // Description :  Print a warning message when there is not enough GPU memory for the first time
 //-------------------------------------------------------------------------------------------------------
@@ -1178,29 +1213,29 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
    const int PotSg = (  Mis_CompareRealValue( PrepTime, amr->PotSgTime[lv][ amr->PotSg[lv] ], NULL, false )  )
                      ? amr->PotSg[lv] : 1-amr->PotSg[lv];
 
-#  pragma omp parallel
+   if ( !PoiOnly )
+   PackAndSend( GB_BLK, 3*BlockSize, 0, ( GB_Dev.FaWave ) ? GB.NPatch : NBlock, [&]( const int B )
    {
-      if ( !PoiOnly )
-#     pragma omp for schedule( static ) nowait
-      for (int PID=0; PID<GB.NPatch; PID++)
+      if ( B < GB.NPatch )
       {
-         if ( amr->patch[FluSg][lv][PID]->fluid != NULL )
-            memcpy( h_Blk[PID][0], amr->patch[FluSg][lv][PID]->fluid[REAL], 2*BlockSize );   // assuming IMAG = REAL + 1
+         if ( amr->patch[FluSg][lv][B]->fluid != NULL )
+            memcpy( h_Blk[B][0], amr->patch[FluSg][lv][B]->fluid[REAL], 2*BlockSize );   // assuming IMAG = REAL + 1
 
-         if ( UsePot  &&  amr->patch[PotSg][lv][PID]->pot != NULL )
-            memcpy( h_Blk[PID][2], amr->patch[PotSg][lv][PID]->pot, BlockSize );
+         if ( UsePot  &&  amr->patch[PotSg][lv][B]->pot != NULL )
+            memcpy( h_Blk[B][2], amr->patch[PotSg][lv][B]->pot, BlockSize );
       }
 
-      if ( !GB_Dev.FaWave  &&  !PoiOnly )
-#     pragma omp for schedule( static ) nowait
-      for (int t=0; t<GB.NCF; t++)
+      else
       {
-         memcpy( h_Blk[ GB.NPatch+t ][0], GB.Psi[t], 2*BlockSize );
+         memcpy( h_Blk[B][0], GB.Psi[ B-GB.NPatch ], 2*BlockSize );
 
          if ( UsePot )
-         memcpy( h_Blk[ GB.NPatch+t ][2], GB.Pot[t],   BlockSize );
+         memcpy( h_Blk[B][2], GB.Pot[ B-GB.NPatch ],   BlockSize );
       }
+   } );
 
+#  pragma omp parallel
+   {
 #     pragma omp for schedule( static ) nowait
       for (int n=0; n<NSlot; n++)
       {
@@ -1273,8 +1308,6 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
 
 
 // 7. send data and compute the ghost blocks on GPU
-   if ( !PoiOnly )
-   CUAPI_GhostBlock_Send( GB_BLK,      0, 3*( ( GB_Dev.FaWave ) ? GB.NPatch : NBlock )*BlockSize );
    if ( !NoPsi )
    CUAPI_GhostBlock_Send( GB_CRSPSI,   0, 4*NSlotPsi*BlockSize );
    if ( !PoiOnly )
@@ -1540,40 +1573,31 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
       Range.push_back( std::make_pair( 0, GB.NPatch+GB.NCF ) );
    }
 
-   if ( Correct )
-#  pragma omp parallel for schedule( static )
-   for (int B=0; B<GB.NPatch+GB.NCF; B++)
-      memcpy( h_Dens[B], ELBDM_KickCorr_Block[B], BlockSize );
-
-   else
-   {
-   if ( DensOnly )   PrepareDensity( lv, TimeNew, FluidLv, h_Dens + GB.NPatch );
-
-#  pragma omp parallel
-   {
-#     pragma omp for schedule( static )
-      for (int PID=0; PID<GB.NPatch; PID++)
-         if (  amr->patch[FluSg][lv][PID]->fluid != NULL  &&  ( !UseSubset || Required[PID] )  )
-            memcpy( h_Dens[PID], amr->patch[FluSg][lv][PID]->fluid[DENS], BlockSize );
-
-      if ( !GB_Dev.FaWave  &&  !DensOnly )
-#     pragma omp for schedule( static )
-      for (int t=0; t<GB.NCF; t++)
-      for (int n=0; n<CUBE(PS1); n++)
-         h_Dens[ GB.NPatch+t ][n] = SQR( GB.Psi[t][0][n] ) + SQR( GB.Psi[t][1][n] );
-   }
-   }
+   if ( DensOnly  &&  !Correct )    PrepareDensity( lv, TimeNew, FluidLv, h_Dens + GB.NPatch );
 
 // --> density of the ghost blocks next to a wave level will be computed by GPU
    const int NBlockSend = ( GB_Dev.FaWave && !Correct ) ? GB.NPatch : GB.NPatch+GB.NCF;
 
    for (size_t t=0; t<Range.size(); t++)
-   {
-      const int Begin = MIN( Range[t].first,  NBlockSend );
-      const int End   = MIN( Range[t].second, NBlockSend );
+      PackAndSend( GB_DENS, BlockSize, MIN( Range[t].first, NBlockSend ), MIN( Range[t].second, NBlockSend ), [&]( const int B )
+      {
+         if ( Correct )
+            memcpy( h_Dens[B], ELBDM_KickCorr_Block[B], BlockSize );
 
-      CUAPI_GhostBlock_Send( GB_DENS, Begin*BlockSize, ( End - Begin )*BlockSize );
-   }
+         else if ( B < GB.NPatch )
+         {
+            if (  amr->patch[FluSg][lv][B]->fluid != NULL  &&  ( !UseSubset || Required[B] )  )
+               memcpy( h_Dens[B], amr->patch[FluSg][lv][B]->fluid[DENS], BlockSize );
+         }
+
+         else if ( !DensOnly )
+         {
+            const real *R = GB.Psi[ B-GB.NPatch ][0];
+            const real *I = GB.Psi[ B-GB.NPatch ][1];
+
+            for (int n=0; n<CUBE(PS1); n++)  h_Dens[B][n] = SQR( R[n] ) + SQR( I[n] );
+         }
+      } );
 
    if ( !Correct )
    CUAPI_GhostBlock_Interpolate( GB.NCF, GB.NPatch, IntTime, WN0, GB_Dev.EtaDt, GB_Dev.Kin, OPT__ELBDM_KDK, WO0, WN0, false,
@@ -1588,14 +1612,18 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
       const int PotSg = (  Mis_CompareRealValue( TimeOld, amr->PotSgTime[lv][ amr->PotSg[lv] ], NULL, false )  )
                         ? amr->PotSg[lv] : 1-amr->PotSg[lv];
 
+      for (size_t t=0; t<Range.size(); t++)
+         PackAndSend( GB_OLDPOT, BlockSize, MIN( Range[t].first, GB.NPatch ), MIN( Range[t].second, GB.NPatch ), [&]( const int PID )
+         {
+            real Work[ CUBE(PS1) ];
+
+            if (  amr->patch[PotSg][lv][PID]->pot != NULL  &&  ( !UseSubset || Required[PID] )  )
+               memcpy( h_OldPot[PID], ELBDM_KickCorr_GetPot( lv, PotSg, PID, Work ), BlockSize );
+         } );
+
 #     pragma omp parallel
       {
          real Work[ CUBE(PS1) ];
-
-#        pragma omp for schedule( static ) nowait
-         for (int PID=0; PID<GB.NPatch; PID++)
-            if (  amr->patch[PotSg][lv][PID]->pot != NULL  &&  ( !UseSubset || Required[PID] )  )
-               memcpy( h_OldPot[PID], ELBDM_KickCorr_GetPot( lv, PotSg, PID, Work ), BlockSize );
 
 #        pragma omp for schedule( static )
          for (int n=0; n<GB_Slot[lv].NSlot; n++)
@@ -1603,13 +1631,6 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
             memcpy( h_CrsPot[n][t], ELBDM_KickCorr_GetPot( lv-1, GB_Dev.CrsPotSg[t], GB_Slot[lv].PID[n], Work ), BlockSize );
       }
 
-      for (size_t t=0; t<Range.size(); t++)
-      {
-         const int Begin = MIN( Range[t].first,  GB.NPatch );
-         const int End   = MIN( Range[t].second, GB.NPatch );
-
-         CUAPI_GhostBlock_Send( GB_OLDPOT, Begin*BlockSize, ( End - Begin )*BlockSize );
-      }
       CUAPI_GhostBlock_Send( GB_CRSPOT, 0, 2*(size_t)GB_Slot[lv].NSlot*BlockSize );
    }
 
@@ -1812,14 +1833,17 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
       const int PotSg = (  Mis_CompareRealValue( TimeOld, amr->PotSgTime[lv][ amr->PotSg[lv] ], NULL, false )  )
                         ? amr->PotSg[lv] : 1-amr->PotSg[lv];
 
-#     pragma omp parallel
+      PackAndSend( GB_OLDPOT, BlockSize, 0, GB.NPatch, [&]( const int PID )
       {
          real Work[ CUBE(PS1) ];
 
-#        pragma omp for schedule( static ) nowait
-         for (int PID=0; PID<GB.NPatch; PID++)
-            if ( amr->patch[PotSg][lv][PID]->pot != NULL )
-               memcpy( h_OldPot[PID], ELBDM_KickCorr_GetPot( lv, PotSg, PID, Work ), BlockSize );
+         if ( amr->patch[PotSg][lv][PID]->pot != NULL )
+            memcpy( h_OldPot[PID], ELBDM_KickCorr_GetPot( lv, PotSg, PID, Work ), BlockSize );
+      } );
+
+#     pragma omp parallel
+      {
+         real Work[ CUBE(PS1) ];
 
 #        pragma omp for schedule( static )
          for (int n=0; n<SL.NSlot; n++)
@@ -1827,7 +1851,6 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
             memcpy( h_CrsPot[n][t], ELBDM_KickCorr_GetPot( FaLv, GB_Dev.CrsPotSg[t], SL.PID[n], Work ), BlockSize );
       }
 
-      CUAPI_GhostBlock_Send( GB_OLDPOT, 0, GB.NPatch*BlockSize );
       CUAPI_GhostBlock_Send( GB_CRSPOT, 0, 2*(size_t)SL.NSlot*BlockSize );
    } // if ( KickCorr )
 
