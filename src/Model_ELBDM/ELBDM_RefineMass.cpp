@@ -324,10 +324,21 @@ void ELBDM_RefineMass_End( const int FaLv )
 // 2. rescale the real father patches on this rank
    if ( NAll > 0 )
    {
-      std::vector< std::pair<long,int> > List( amr->NPatchComma[FaLv][1] );
+//    only sort the target patches
+      std::vector<long> KeySort( KeyAll, KeyAll+NAll );
+      std::vector< std::pair<long,int> > List;
 
+      std::sort( KeySort.begin(), KeySort.end() );
+
+#     pragma omp parallel for schedule( static )
       for (int PID=0; PID<amr->NPatchComma[FaLv][1]; PID++)
-         List[PID] = std::make_pair( PatchPositionKey(FaLv,PID), PID );
+      {
+         const long Key = PatchPositionKey( FaLv, PID );
+
+         if (  std::binary_search( KeySort.begin(), KeySort.end(), Key )  )
+#        pragma omp critical
+         List.push_back( std::make_pair( Key, PID ) );
+      }
 
       std::sort( List.begin(), List.end() );
 

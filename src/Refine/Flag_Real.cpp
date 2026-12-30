@@ -237,6 +237,12 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 #  ifdef GRAVITY
    if ( ( FlagWaveErr && WaveErr_GPU == NULL )  ||  Lohner_NVar > 0  ||  Spectral_NVar > 0  ||  Interf_Stride > 0 )
       ELBDM_PotSync_FillHost( lv-1 );
+
+// all other criteria require the data of all patches on CPU
+   if (  ELBDM_GhostBlock_HostStale( lv )  &&
+         ( WaveErr_GPU == NULL  ||  Lohner_NVar > 0  ||  Spectral_NVar > 0  ||  Interf_Stride > 0  ||  OPT__FLAG_RHO  ||
+           OPT__FLAG_RHO_GRADIENT  ||  OPT__FLAG_ENGY_DENSITY  ||  OPT__FLAG_ANGULAR  ||  OPT__FLAG_RADIAL  ||  OPT__FLAG_USER )  )
+      ELBDM_GhostBlock_SyncHost( lv );
 #  endif
 #  endif
 

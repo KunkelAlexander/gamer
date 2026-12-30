@@ -21,6 +21,7 @@ static long    HistEpoch[NLEVEL];                              // same as RealEp
 static bool    HistLost [NLEVEL];
 static long    EpochNow = 0;
 static bool    Solved[NLEVEL][2];                              // Psi was solved instead of being interpolated or extrapolated
+static bool    PhiOnGPU[NLEVEL];                               // Phi is still stored on GPU after changing patches (see KeepEpoch())
 
 // Phi = pot[] + Coeff*Psi of all patches; NULL --> compute it when required
 static real  (*PhiTab[NLEVEL][2])[PS1][PS1][PS1];
@@ -189,6 +190,17 @@ static Field_t Pool_Share( Field_t Ptr )
    return NULL;
 
 } // FUNCTION : Pool_Share
+
+
+
+static long Pool_Size( const Field_t Ptr )
+{
+
+   for (size_t t=0; t<Pool.size(); t++)   if ( Pool[t].Ptr == Ptr )  return Pool[t].Size;
+
+   return 0;
+
+} // FUNCTION : Pool_Size
 
 
 
@@ -438,7 +450,17 @@ bool ELBDM_KickCorr_EnsurePhi( const int lv, const int Sg )
 
    PhiTab[lv][Sg] = Pool_New( amr->num[lv] );
 
-   ELBDM_KickCorr_UpdatePhi( lv, Sg, std::vector<int>() );
+// Phi has not been changed since the last calculation and is still stored on GPU --> only set the patches required by CPU
+   const long  Version  = RealEpoch[0][lv][Sg];
+   const char *HostNeed = ( PhiOnGPU[lv]  &&  Sg == amr->PotSg[lv] ) ? ELBDM_GhostBlock_HostNeed( lv, 1 ) : NULL;
+
+   if ( HostNeed != NULL )    RealEpoch[0][lv][Sg] = 0;
+
+   ELBDM_KickCorr_UpdatePhi( lv, Sg, std::vector<int>(), HostNeed );
+
+   if ( HostNeed != NULL )    RealEpoch[0][lv][Sg] = Version;
+
+   PhiOnGPU[lv] = false;
 
    return true;
 
@@ -1548,6 +1570,31 @@ void ELBDM_KickCorr_Refine_Begin( const int FaLv )
 
 
 
+// Phi and Psi of the real patches are only stored on GPU and have not been changed
+static void KeepEpoch( const int lv, const int Sg, const bool OnGPU, const long Version[2] )
+{
+
+   PhiOnGPU[lv] = OnGPU;
+
+   if ( !OnGPU )
+   {
+      RealEpoch[0][lv][Sg] = 0;
+      HostLost [0][lv][Sg] = false;
+      HostLost [1][lv][Sg] = false;
+
+      return;
+   }
+
+   for (int m=0; m<2; m++)
+   {
+      RealEpoch[m][lv][Sg] = Version[m];
+      HostLost [m][lv][Sg] = true;
+   }
+
+} // FUNCTION : KeepEpoch
+
+
+
 //-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_KickCorr_Refine_End
 // Description :  Set Psi of all patches on levels FaLv and FaLv+1 after refining level FaLv
@@ -1565,26 +1612,41 @@ void ELBDM_KickCorr_Refine_End( const int FaLv )
    const int FaSg  = amr->PotSg[FaLv];
    const int Sg    = amr->PotSg[SonLv];
 
+// most data may only be stored on GPU --> do not change their versions
+   const long FaEpoch [2] = { RealEpoch[0][FaLv ][FaSg], RealEpoch[1][FaLv ][FaSg] };
+   const long SonEpoch[2] = { RealEpoch[0][SonLv][Sg  ], RealEpoch[1][SonLv][Sg  ] };
+
+   ELBDM_GhostBlock_RegridMap( SonLv );
+
 // parent level: the list of buffer patches may have changed
    Free( FaLv, 1-FaSg );
    ELBDM_KickCorr_ResetPhi( FaLv, FaSg );
 
    if ( Table[FaLv][FaSg] != NULL )
    {
-      const double FaCoeff                 = Coeff[FaLv][FaSg];
-      real       (*FaOld)[PS1][PS1][PS1]   = Table[FaLv][FaSg];
+      if ( Pool_Size( Table[FaLv][FaSg] ) < amr->num[FaLv] )
+      {
+         const double FaCoeff                 = Coeff[FaLv][FaSg];
+         real       (*FaOld)[PS1][PS1][PS1]   = Table[FaLv][FaSg];
+         const char  *Valid                   = ELBDM_GhostBlock_RegridValid( FaLv );
 
-      Table[FaLv][FaSg] = NULL;
-      Allocate( FaLv, FaSg );
-      Coeff[FaLv][FaSg] = FaCoeff;
+         Table[FaLv][FaSg] = NULL;
+         Allocate( FaLv, FaSg );
+         Coeff[FaLv][FaSg] = FaCoeff;
 
-#     pragma omp parallel for schedule( static )
-      for (int PID=0; PID<amr->NPatchComma[FaLv][1]; PID++)
-         memcpy( Table[FaLv][FaSg][PID], FaOld[PID], CUBE(PS1)*sizeof(real) );
+#        pragma omp parallel for schedule( static )
+         for (int PID=0; PID<amr->NPatchComma[FaLv][1]; PID++)
+            if ( Valid == NULL  ||  Valid[PID] )
+               memcpy( Table[FaLv][FaSg][PID], FaOld[PID], CUBE(PS1)*sizeof(real) );
 
-      Pool_Delete( FaOld );
+         Pool_Delete( FaOld );
+      }
+
+      const bool OnGPU = ELBDM_GhostBlock_RegridUpdate( FaLv );
 
       ExchangeTable( FaLv, FaSg );
+
+      KeepEpoch( FaLv, FaSg, OnGPU, FaEpoch );
    }
 
 
@@ -1599,14 +1661,26 @@ void ELBDM_KickCorr_Refine_End( const int FaLv )
       Allocate( SonLv, Sg );
       Coeff[SonLv][Sg] = SonCoeff;
 
-      const real dC = (real)( Coeff[FaLv][FaSg] - SonCoeff );
+      const real  dC     = (real)( Coeff[FaLv][FaSg] - SonCoeff );
+      const bool  Active = ELBDM_GhostBlock_RegridActive( SonLv );
+      const char *Valid  = ELBDM_GhostBlock_RegridValid ( SonLv );
 
       ELBDM_KickCorr_Mode = 2;
 
 #     pragma omp parallel for schedule( runtime )
       for (int PID=0; PID<amr->NPatchComma[SonLv][1]; PID++)
       {
-         const real (*Data)[PS1][PS1] = Find( SonLv, PID );
+         if ( Valid != NULL  &&  !Valid[PID] )  continue;
+
+         const real (*Data)[PS1][PS1] = NULL;
+
+         if ( Active )
+         {
+            const int OldPID = ELBDM_GhostBlock_RegridOldPID( PID );
+            if ( OldPID >= 0 )   Data = Store[SonLv].Data[OldPID];
+         }
+         else
+            Data = Find( SonLv, PID );
 
          if ( Data != NULL )
             memcpy( Table[SonLv][Sg][PID], Data, CUBE(PS1)*sizeof(real) );
@@ -1627,8 +1701,18 @@ void ELBDM_KickCorr_Refine_End( const int FaLv )
 
       ELBDM_KickCorr_Mode = 0;
 
+//    the versions are required for finding the data on GPU
+      RealEpoch[0][SonLv][Sg] = SonEpoch[0];
+      RealEpoch[1][SonLv][Sg] = SonEpoch[1];
+
+      const bool OnGPU = ELBDM_GhostBlock_RegridUpdate( SonLv );
+
       ExchangeTable( SonLv, Sg );
+
+      KeepEpoch( SonLv, Sg, OnGPU, SonEpoch );
    }
+
+   else if ( ELBDM_GhostBlock_RegridActive( SonLv ) )    ELBDM_GhostBlock_RegridUpdate( SonLv );
 
    FreeStore( SonLv );
 

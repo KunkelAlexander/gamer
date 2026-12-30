@@ -1018,11 +1018,12 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 
 //          opt-in local mass conservation at (de)refinement (no-ops unless enabled)
 #           if ( MODEL == ELBDM )
+#           ifdef GRAVITY
+            TIMING_FUNC(   ELBDM_GhostBlock_RegridBegin( lv_refine ),   Timer_Refine[lv_refine],   TIMER_ON   );
+#           endif
             ELBDM_RefineMass_Begin( lv_refine );
 #           ifdef GRAVITY
             ELBDM_GhostBlock_ResetPsi( lv_refine );
-#           endif
-#           ifdef GRAVITY
             ELBDM_KickCorr_Refine_Begin( lv_refine );
 #           endif
 #           endif
@@ -1093,6 +1094,9 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 //          must be called after the buffer exchanges above since it may exchange the data on lv_refine again
 #           if ( MODEL == ELBDM )
             TIMING_FUNC(   ELBDM_RefineMass_End( lv_refine ),   Timer_Refine[lv_refine],   TIMER_ON   );
+#           ifdef GRAVITY
+            TIMING_FUNC(   ELBDM_GhostBlock_RegridEnd( lv_refine ),   Timer_Refine[lv_refine],   TIMER_ON   );
+#           endif
 #           endif
             } // if ( RefineRequired )
 

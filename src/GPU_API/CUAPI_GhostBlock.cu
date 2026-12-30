@@ -29,6 +29,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_GatherPsi( real g_Out[][2][2][ CUBE(PS1) 
                                                   const int Loc, const real EtaDt, const real C );
 __global__ void CUFLU_ELBDM_GhostBlock_GatherDens( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const int g_List[] );
 __global__ void CUFLU_ELBDM_GhostBlock_CombineDens( real g_Out[][ CUBE(PS1) ], const real g_In[][2][ CUBE(PS1) ], const real WO, const real WN );
+__global__ void CUFLU_ELBDM_GhostBlock_Move( real g_Data[][ CUBE(PS1) ], const int g_List[][2], const int NField );
 __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[][ CUBE(PS1) ], const real g_In[][ CUBE(PS1) ], const int g_List[],
                                                 const int Offset, const int Stride, const int NField );
 __global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt,
@@ -265,6 +266,56 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Hos
    return false;
 
 } // FUNCTION : CUAPI_GhostBlock_Allocate
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_Grow
+// Description :  Same as CUAPI_GhostBlock_Allocate() but keep the data on GPU
+//
+// Return      :  true/false: success/failure (nothing is changed)
+//-------------------------------------------------------------------------------------------------------
+bool CUAPI_GhostBlock_Grow( const int ID, const size_t NByte )
+{
+
+   GB_Array_t &A = GB_Select( ID );
+
+   if ( NByte <= A.Size )  return true;
+
+   CUAPI_Synchronize();
+
+   for (int t=0; t<2; t++)
+   {
+      const size_t Size = ( t == 0 ) ? NByte + NByte/4 : NByte;
+      void *d = NULL, *h = NULL;
+
+      if ( cudaMalloc( &d, Size ) == cudaSuccess )
+      {
+         if ( A.h == NULL  ||  cudaMallocHost( &h, Size ) == cudaSuccess )
+         {
+            if ( A.Size > 0 )    CUDA_CHECK_ERROR(  cudaMemcpyAsync( d, A.d, A.Size, cudaMemcpyDeviceToDevice, Stream[0] )  );
+
+            CUAPI_Synchronize();
+
+            if ( A.h != NULL )   CUDA_CHECK_ERROR(  cudaFreeHost( A.h )  );
+            if ( A.d != NULL )   CUDA_CHECK_ERROR(  cudaFree    ( A.d )  );
+
+            A.h    = h;
+            A.d    = d;
+            A.Size = Size;
+
+            return true;
+         }
+
+         cudaFree( d );
+      }
+
+      cudaGetLastError();   // reset the error status
+   }
+
+   return false;
+
+} // FUNCTION : CUAPI_GhostBlock_Grow
 
 
 
@@ -711,6 +762,27 @@ void CUAPI_GhostBlock_Scatter( const int N, const int ID_Out, const int Offset, 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
 } // FUNCTION : CUAPI_GhostBlock_Scatter
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_Move
+// Description :  Copy blocks to different indices in the same array
+//
+// Note        :  1. GB_STAGEIDX stores N pairs of target and source indices
+//                2. A target must not be the source of any other pair
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_Move( const int N, const int ID, const int NField )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_Move <<< N, 256, 0, Stream[0] >>>
+      ( (real (*)[ CUBE(PS1) ])GB_Select( ID          ).d,
+        (int  (*)[2]          )GB_Select( GB_STAGEIDX ).d, NField );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_Move
 
 
 

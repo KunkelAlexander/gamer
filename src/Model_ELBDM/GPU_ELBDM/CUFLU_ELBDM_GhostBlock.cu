@@ -811,6 +811,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_StorePot( real g_Pot[][ CUBE(PS1) ], cons
 //                3. GatherDens()  : density = square of the wave function
 //                4. CombineDens() : linear interpolation in time
 //                5. Scatter()     : copy individual blocks to the target indices
+//                6. Move()        : copy blocks within the same array
 //-------------------------------------------------------------------------------------------------------
 __global__ void CUFLU_ELBDM_GhostBlock_Gather( real g_Out[][ CUBE(PS1) ], const real g_In[][ CUBE(PS1) ], const int g_List[],
                                                const int Offset_Out, const int Stride_Out, const int Offset_In, const int Stride_In,
@@ -896,6 +897,19 @@ __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[][ CUBE(PS1) ], const
    for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Out[Out+v][t] = g_In[In+v][t];
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_Scatter
+
+
+
+__global__ void CUFLU_ELBDM_GhostBlock_Move( real g_Data[][ CUBE(PS1) ], const int g_List[][2], const int NField )
+{
+
+   const long Out = (long)g_List[ blockIdx.x ][0]*NField;
+   const long In  = (long)g_List[ blockIdx.x ][1]*NField;
+
+   for (int v=0; v<NField; v++)
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Data[Out+v][t] = g_Data[In+v][t];
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_Move
 
 
 
