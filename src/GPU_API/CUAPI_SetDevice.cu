@@ -120,6 +120,16 @@ void CUAPI_SetDevice( const int Mode )
    } // switch ( Mode )
 
 
+// let CPU sleep while waiting for GPU
+// --> useful when there are more threads than CPU cores, so that other MPI processes can use the cores in the meantime
+   if (  getenv( "GAMER_GPU_BLOCKING_WAIT" ) != NULL  &&  atoi( getenv( "GAMER_GPU_BLOCKING_WAIT" ) ) > 0  )
+   {
+      CUDA_CHECK_ERROR(  cudaSetDeviceFlags( cudaDeviceScheduleBlockingSync )  );
+
+      if ( MPI_Rank == 0 )    Aux_Message( stdout, "NOTE : let CPU sleep while waiting for GPU\n" );
+   }
+
+
 // check
 // (0) load the device properties and the versions of CUDA and driver
    int DriverVersion = 0, RuntimeVersion = 0;

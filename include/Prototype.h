@@ -504,6 +504,7 @@ void ELBDM_GhostBlock_Assemble( const int lv, const double PrepTime, const int N
 void ELBDM_GhostBlock_RecordKick( const int lv, const double Time_t, const double dt, const int PotSg );
 bool ELBDM_GhostBlock_Restrict( const int lv, const double PrepTime, const bool UseDens, const bool FaWave, const real *&Result );
 void ELBDM_GhostBlock_ResetPsi( const int lv );
+void ELBDM_GhostBlock_RecordPot( const int lv, const int Mode, const long Version );
 bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool UsePot );
 bool ELBDM_GhostBlock_OnGPU( const int lv, const double PrepTime );
 bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, const double TimeOld );
@@ -814,6 +815,7 @@ void  CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset
 void  CUAPI_GhostBlock_KickSource( const int NBlock, const int NPatch, const real WO, const real WN, const real AveDens,
                                    const double Const, const double dh );
 void *CUAPI_GhostBlock_Host( const int ID );
+void  CUAPI_GhostBlock_SendStride( const int ID, const size_t Offset, const size_t NByte, const size_t Stride, const int N );
 void  CUAPI_GhostBlock_Receive( const int ID, const size_t NByte, void *Target );
 void  CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByte, const void *Source = NULL );
 int  *CUAPI_GhostBlock_GetGroupArray( const int Solver, const int ArrayID );

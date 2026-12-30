@@ -57,7 +57,7 @@ struct GB_Array_t
 };
 
 // arrays that only depend on the distribution of patches are stored separately for each level (OPT__GHOST_BLOCK = 3)
-#define GB_NLVARRAY  11
+#define GB_NLVARRAY  13
 
 static GB_Array_t GB_Memory[ GB_NARRAY + GB_NLVARRAY*NLEVEL ] = { };
 static int        GB_Level = -1;     // -1 --> do not distinguish between different levels
@@ -75,6 +75,8 @@ static GB_Array_t &GB_Select( const int ID )
       case GB_BLKLIST : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 4 ];
       case GB_WAVEDENS: return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 5 ];
       case GB_WAVEPSI : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 10 ];
+      case GB_LVPHI   : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 11 ];
+      case GB_LVCORR  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 12 ];
       case GB_CRSPHI   :
       case GB_CRSPHI +1:
       case GB_CRSCORR  :
@@ -106,7 +108,7 @@ static void FreeCache()
 {
 
    const int Level_Backup = GB_Level;
-   const int IDList[7]    = { GB_WAVEDENS, GB_WAVEPSI, GB_CRSPHI, GB_CRSPHI+1, GB_CRSCORR, GB_CRSCORR+1, GB_ALLPHI };
+   const int IDList[7]    = { GB_WAVEDENS, GB_WAVEPSI, GB_CRSPHI, GB_CRSPHI+1, GB_CRSCORR, GB_CRSCORR+1, GB_LVPHI };
 
    for (int lv=0; lv<NLEVEL; lv++)
    {
@@ -114,7 +116,7 @@ static void FreeCache()
 
       for (int t=0; t<8; t++)
       {
-         GB_Array_t &A = GB_Select( ( t == 7 ) ? GB_ALLCORR : IDList[t] );
+         GB_Array_t &A = GB_Select( ( t == 7 ) ? GB_LVCORR : IDList[t] );
 
          if ( A.d != NULL )   CUDA_CHECK_ERROR(  cudaFree( A.d )  );
 
@@ -171,7 +173,7 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Hos
 
 // t = 2: free all arrays that only avoid transferring the same data again
    const bool IsCache = ( ID == GB_WAVEDENS  ||  ID == GB_WAVEPSI  ||  ( ID >= GB_CRSPHI && ID < GB_CRSCORR+2 )  ||
-                          ID == GB_ALLPHI  ||  ID == GB_ALLCORR );
+                          ID == GB_LVPHI  ||  ID == GB_LVCORR );
 
    for (int t=0; t<( (IsCache)?2:3 ); t++)
    {
@@ -278,6 +280,21 @@ void CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByt
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_SendStride
+// Description :  Copy N segments of NByte bytes from the host array to the device array. Two successive segments are Stride bytes apart
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_SendStride( const int ID, const size_t Offset, const size_t NByte, const size_t Stride, const int N )
+{
+
+   if ( N > 0 )
+   CUDA_CHECK_ERROR(  cudaMemcpy2DAsync( (char*)GB_Select( ID ).d + Offset, Stride, (char*)GB_Select( ID ).h + Offset, Stride,
+                                         NByte, N, cudaMemcpyHostToDevice, Stream[0] )  );
+
+} // FUNCTION : CUAPI_GhostBlock_SendStride
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUAPI_GhostBlock_Receive
 // Description :  Copy the first NByte bytes of an array from device to host and wait for the results (for debugging only)
 //-------------------------------------------------------------------------------------------------------
@@ -327,8 +344,8 @@ void CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real E
    CUFLU_ELBDM_GhostBlock_LoadBlock <<< NPatch, 256, 0, Stream[0] >>>
       ( (real (*)[3][ CUBE(PS1) ])GB_Select( GB_BLK     ).d,
         (real (*)[2][ CUBE(PS1) ])GB_Select( GB_WAVEPSI ).d,
-        (real (*)   [ CUBE(PS1) ])GB_Select( GB_ALLPHI  ).d,
-        (real (*)   [ CUBE(PS1) ])GB_Select( GB_ALLCORR ).d,
+        (real (*)   [ CUBE(PS1) ])GB_Select( GB_LVPHI  ).d,
+        (real (*)   [ CUBE(PS1) ])GB_Select( GB_LVCORR ).d,
         NReal, EtaDt, COld, CNew, Dens );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );

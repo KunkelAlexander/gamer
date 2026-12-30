@@ -15,6 +15,7 @@ static double  dtNow[NLEVEL];                                  // current time-s
 static bool    BufferIsPhi[NLEVEL][2];                         // buffer patches in Table[] still store Phi instead of Psi
 static double  PsiTime[NLEVEL][2];                             // physical time of Psi
 static long    Epoch[2][NLEVEL][2];                            // version of Phi/Psi; 0 --> unknown (see ELBDM_KickCorr_GetEpoch())
+static long    RealEpoch[2][NLEVEL][2];                        // same as Epoch[] but only for the real patches
 static long    EpochNow = 0;
 static bool    Solved[NLEVEL][2];                              // Psi was solved instead of being interpolated or extrapolated
 
@@ -231,6 +232,8 @@ static void Free( const int lv, const int Sg )
    Table      [lv][Sg] = NULL;
    Epoch   [0][lv][Sg] = 0;
    Epoch   [1][lv][Sg] = 0;
+   RealEpoch[0][lv][Sg] = 0;
+   RealEpoch[1][lv][Sg] = 0;
    Coeff      [lv][Sg] = 0.0;
    BufferIsPhi[lv][Sg] = false;
    Solved     [lv][Sg] = false;
@@ -334,8 +337,9 @@ static void ExchangeTable( const int lv, const int Sg )
 
    delete [] Backup;
 
-   BufferIsPhi[lv][Sg] = false;
-   Epoch[1][lv][Sg] = ++ EpochNow;
+   BufferIsPhi  [lv][Sg] = false;
+   Epoch     [1][lv][Sg] = ++ EpochNow;
+   RealEpoch [1][lv][Sg] = EpochNow;
 
 } // FUNCTION : ExchangeTable
 
@@ -378,6 +382,19 @@ long ELBDM_KickCorr_GetEpoch( const int lv, const int Sg, const int Mode )
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_KickCorr_GetRealEpoch
+// Description :  Same as ELBDM_KickCorr_GetEpoch() but does not change when only updating the buffer patches
+//-------------------------------------------------------------------------------------------------------
+long ELBDM_KickCorr_GetRealEpoch( const int lv, const int Sg, const int Mode )
+{
+
+   return ( Mode < 1  ||  Table[lv][Sg] == NULL ) ? 0 : RealEpoch[Mode-1][lv][Sg];
+
+} // FUNCTION : ELBDM_KickCorr_GetRealEpoch
+
+
+
 
 //-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_KickCorr_GetCoeff / ELBDM_KickCorr_EnsurePhi
@@ -396,8 +413,6 @@ bool ELBDM_KickCorr_EnsurePhi( const int lv, const int Sg )
    PhiTab[lv][Sg] = Pool_New( amr->num[lv] );
 
    ELBDM_KickCorr_UpdatePhi( lv, Sg, std::vector<int>() );
-
-   Epoch[0][lv][Sg] = ++ EpochNow;
 
    return true;
 
@@ -433,6 +448,9 @@ void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int
 
       for (int t=0; t<CUBE(PS1); t++)  Phi[t] = Pot[t] + C*Psi[t];
    }
+
+   Epoch    [0][lv][Sg] = ++ EpochNow;
+   RealEpoch[0][lv][Sg] = EpochNow;
 
 } // FUNCTION : ELBDM_KickCorr_UpdatePhi
 
@@ -1182,6 +1200,8 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 //    store the results in PhiTab[] directly
       if ( !Reuse )  Redirect( lv, Sg, PhiTab[lv][Sg] );
 
+      ELBDM_GhostBlock_RecordPot( lv, 1, 0 );
+
       ELBDM_KickCorr_Mode = 1;
       Poi_MatrixSolver( lv, TimeNew, Sg, Poi_Coeff );
       ELBDM_KickCorr_Mode = 0;
@@ -1225,6 +1245,8 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       Coeff      [lv][Sg] = C;
       Epoch   [0][lv][Sg] = ++ EpochNow;
       Epoch   [1][lv][Sg] = Epoch[1][lv][SgOld];
+      RealEpoch[0][lv][Sg] = EpochNow;
+      RealEpoch[1][lv][Sg] = RealEpoch[1][lv][SgOld];
 
       Pool_Delete( OldPsi );
 
@@ -1243,8 +1265,11 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       else              memcpy( amr->patch[Sg][lv][PID]->pot, PhiTab[lv][Sg][PID], CUBE(PS1)*sizeof(real) );
    }
 
-   BufferIsPhi[lv][Sg] = true;
-   Epoch[0][lv][Sg]    = ++ EpochNow;
+   BufferIsPhi[lv][Sg]  = true;
+   Epoch    [0][lv][Sg] = ++ EpochNow;
+   RealEpoch[0][lv][Sg] = EpochNow;
+
+   ELBDM_GhostBlock_RecordPot( lv, 1, EpochNow );
 
 
    if ( OldValid  &&  HasOld  &&  OldTime < PsiTime[lv][SgOld] )
@@ -1274,6 +1299,7 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       BufferIsPhi[lv][Sg] = false;
       Coeff      [lv][Sg] = C;
       Epoch   [1][lv][Sg] = ++ EpochNow;
+      RealEpoch[1][lv][Sg] = EpochNow;
       ELBDM_KickCorr_BufferReady = true;
 
       return;
@@ -1363,6 +1389,8 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 //    store the results in Table[] directly
       Redirect( lv, Sg, Table[lv][Sg] );
 
+      ELBDM_GhostBlock_RecordPot( lv, 2, 0 );
+
       ELBDM_KickCorr_Mode = 2;
       Poi_MatrixSolver( lv, TimeNew, Sg, Poi_Coeff );
       ELBDM_KickCorr_Mode = 0;
@@ -1388,6 +1416,10 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    Coeff  [lv][Sg] = C;
    PsiTime[lv][Sg] = TimeNew;
    Solved [lv][Sg] = true;
+
+   RealEpoch[1][lv][Sg] = ++ EpochNow;
+
+   ELBDM_GhostBlock_RecordPot( lv, 2, EpochNow );
 
    delete [] Grad2_Lv0;
 

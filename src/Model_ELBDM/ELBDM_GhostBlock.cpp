@@ -859,6 +859,7 @@ extern real (*ELBDM_KickCorr_Block)[ CUBE(PS1) ];
 extern real (*ELBDM_KickCorr_Result)[PS1][PS1][PS1];
 const real *ELBDM_KickCorr_GetArray( const int lv, const int Sg, const int Mode );
 long ELBDM_KickCorr_GetEpoch( const int lv, const int Sg, const int Mode );
+long ELBDM_KickCorr_GetRealEpoch( const int lv, const int Sg, const int Mode );
 
 double ELBDM_KickCorr_GetCoeff( const int lv, const int Sg );
 bool   ELBDM_KickCorr_EnsurePhi( const int lv, const int Sg );
@@ -883,8 +884,16 @@ struct GhostBlockPsi_t
    GhostBlockPsi_t() : State(0), N(0), Hash(0), Cache(-1), Time(-1.0), KickDt(0.0), KickC(0.0) {}
 } GB_Psi[NLEVEL];
 
-static long GB_AllEpoch[2] = { 0, 0 };    // version of the data in GB_ALLPHI/CORR (see ELBDM_KickCorr_GetEpoch())
-static int  GB_AllCache    = -1;
+// Phi and Psi of all patches kept on GPU
+struct GhostBlockPot_t
+{
+   long Epoch    [2];         // version of the data (see ELBDM_KickCorr_GetEpoch()); 0 --> not available
+   long RealEpoch[2];         // same but only for the real patches
+   bool Pending  [2];         // the results of the Poisson solver have been stored but their version is not known yet
+   int  Cache;                // CUAPI_GhostBlock_CacheVersion()
+
+   GhostBlockPot_t() : Cache(-1) {  for (int m=0; m<2; m++)  {  Epoch[m] = RealEpoch[m] = 0;  Pending[m] = false;  }  }
+} GB_Pot[NLEVEL];
 
 // data of a single level on GPU
 static struct GhostBlockGPU_t
@@ -1038,6 +1047,100 @@ static bool IsDirty( const int lv, const int PID )
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  AllocatePot / LoadPot / StorePot
+// Description :  Allocate GB_LVPHI (Mode = 1) or GB_LVCORR (Mode = 2) /
+//                Make sure that this array stores Phi or Psi of all patches in the target sandglass /
+//                Copy the results of the Poisson solver in all real patches to this array
+//
+// Note        :  1. For OPT__GHOST_BLOCK = 3 with OPT__ELBDM_KICK_CORR
+//                2. LoadPot(): only send the buffer patches if the real patches are on GPU already
+//                3. StorePot(): the version of the data will be set by ELBDM_GhostBlock_RecordPot()
+//
+// Return      :  false --> not available
+//-------------------------------------------------------------------------------------------------------
+static bool AllocatePot( const int lv, const int Mode )
+{
+
+   GhostBlockPot_t &P     = GB_Pot[lv];
+   const int AllocVersion = CUAPI_GhostBlock_AllocVersion();
+   const bool Success     = CUAPI_GhostBlock_Allocate( ( Mode == 1 ) ? GB_LVPHI : GB_LVCORR,
+                                                       GhostBlock[lv].NPatch*CUBE(PS1)*sizeof(real), false );
+
+// all data have been lost
+   if ( P.Cache != CUAPI_GhostBlock_CacheVersion() )
+   for (int m=0; m<2; m++)
+   {
+      P.Epoch    [m] = 0;
+      P.RealEpoch[m] = 0;
+      P.Pending  [m] = false;
+   }
+
+// this array has been allocated again
+   if ( !Success  ||  CUAPI_GhostBlock_AllocVersion() != AllocVersion )
+   {
+      P.Epoch    [Mode-1] = 0;
+      P.RealEpoch[Mode-1] = 0;
+      P.Pending  [Mode-1] = false;
+   }
+
+   P.Cache = CUAPI_GhostBlock_CacheVersion();
+
+   return Success;
+
+} // FUNCTION : AllocatePot
+
+
+
+static bool LoadPot( const int lv, const int Sg, const int Mode )
+{
+
+   GhostBlockPot_t &P         = GB_Pot[lv];
+   const int        ID        = ( Mode == 1 ) ? GB_LVPHI : GB_LVCORR;
+   const int        NPatch    = GhostBlock[lv].NPatch;
+   const int        NReal     = amr->NPatchComma[lv][1];
+   const size_t     BlockSize = CUBE(PS1)*sizeof(real);
+   const real      *Pot       = ELBDM_KickCorr_GetArray( lv, Sg, Mode );
+   const long       Epoch     = ELBDM_KickCorr_GetEpoch    ( lv, Sg, Mode );
+   const long       RealEpoch = ELBDM_KickCorr_GetRealEpoch( lv, Sg, Mode );
+
+   if ( Pot == NULL  ||  !AllocatePot( lv, Mode ) )   return false;
+
+   if ( Epoch != 0  &&  Epoch == P.Epoch[Mode-1] )    return true;
+
+   const int Begin = ( RealEpoch != 0  &&  RealEpoch == P.RealEpoch[Mode-1] ) ? NReal : 0;
+
+   CUAPI_GhostBlock_Send( ID, Begin*BlockSize, ( NPatch - Begin )*BlockSize, Pot );
+
+   P.Epoch    [Mode-1] = Epoch;
+   P.RealEpoch[Mode-1] = RealEpoch;
+   P.Pending  [Mode-1] = false;
+
+   return true;
+
+} // FUNCTION : LoadPot
+
+
+
+static void StorePot( const int lv, const int Mode )
+{
+
+   GhostBlockPot_t &P = GB_Pot[lv];
+
+   P.Epoch    [Mode-1] = 0;
+   P.RealEpoch[Mode-1] = 0;
+   P.Pending  [Mode-1] = false;
+
+   if ( !AllocatePot( lv, Mode ) )  return;
+
+   CUAPI_GhostBlock_Copy( ( Mode == 1 ) ? GB_LVPHI : GB_LVCORR, GB_NEWPOT, 0, 1, amr->NPatchComma[lv][1], CUBE(PS1)*sizeof(real) );
+
+   P.Pending  [Mode-1] = true;
+
+} // FUNCTION : StorePot
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  LoadPsi
 // Description :  Set GB_BLK from the data on GPU
 //
@@ -1070,37 +1173,7 @@ static bool LoadPsi( const int lv, const double PrepTime, const int PotSg, const
          ( !Mis_CompareRealValue( PrepTime, amr->PotSgTime[lv][PotSg], NULL, false ) || !ELBDM_KickCorr_EnsurePhi( lv, PotSg ) )  )
       return false;
 
-   const int AllocVersion = CUAPI_GhostBlock_AllocVersion();
-
-   if (  !CUAPI_GhostBlock_Allocate( GB_ALLPHI,  NPatch*BlockSize, false )  ||
-         !CUAPI_GhostBlock_Allocate( GB_ALLCORR, NPatch*BlockSize, false )  )
-   {
-      GB_AllCache = -1;
-      return false;
-   }
-
-// the data are lost when increasing the size
-   if ( CUAPI_GhostBlock_AllocVersion() != AllocVersion )   GB_AllCache = -1;
-
-   const real *Phi  = ELBDM_KickCorr_GetArray( lv, PotSg, 1 );
-   const real *Corr = ELBDM_KickCorr_GetArray( lv, PotSg, 2 );
-
-   if ( UsePhi )
-   {
-      if ( Phi == NULL  ||  Corr == NULL )   return false;
-
-      const long Epoch[2] = { ELBDM_KickCorr_GetEpoch( lv, PotSg, 1 ), ELBDM_KickCorr_GetEpoch( lv, PotSg, 2 ) };
-
-      if ( Epoch[0] == 0  ||  Epoch[0] != GB_AllEpoch[0]  ||  GB_AllCache != CUAPI_GhostBlock_CacheVersion() )
-         CUAPI_GhostBlock_Send( GB_ALLPHI,  0, NPatch*BlockSize, Phi  );
-
-      if ( Epoch[1] == 0  ||  Epoch[1] != GB_AllEpoch[1]  ||  GB_AllCache != CUAPI_GhostBlock_CacheVersion() )
-         CUAPI_GhostBlock_Send( GB_ALLCORR, 0, NPatch*BlockSize, Corr );
-
-      GB_AllEpoch[0] = Epoch[0];
-      GB_AllEpoch[1] = Epoch[1];
-      GB_AllCache    = CUAPI_GhostBlock_CacheVersion();
-   }
+   if (  UsePhi  &&  ( !LoadPot( lv, PotSg, 1 ) || !LoadPot( lv, PotSg, 2 ) )  )    return false;
 
    CUAPI_GhostBlock_LoadBlock( ( Dens ) ? NReal : NPatch, NReal, ( Kick ) ? (real)( ELBDM_ETA*W.KickDt ) : (real)0.0, (real)W.KickC,
                                ( Dens ) ? (real)0.0 : (real)ELBDM_KickCorr_GetCoeff( lv, PotSg ), Dens );
@@ -1136,14 +1209,18 @@ static bool SendOldPot( const int lv, const int Sg, const int Mode, const std::v
    const int    NPatch    = GhostBlock[lv].NPatch;
    const size_t BlockSize = CUBE(PS1)*sizeof(real);
    const real  *Pot       = ELBDM_KickCorr_GetArray( lv, Sg, Mode );
-   const long   Epoch     = ELBDM_KickCorr_GetEpoch( lv, Sg, Mode );
 
    if ( Pot == NULL )   return false;
 
-// already on GPU
-   if ( Epoch != 0  &&  Epoch == GB_AllEpoch[Mode-1]  &&  GB_AllCache == CUAPI_GhostBlock_CacheVersion() )
+// already on GPU except for the buffer patches, or all patches are required
+   const long RealEpoch = ELBDM_KickCorr_GetRealEpoch( lv, Sg, Mode );
+   const bool OnGPU     = ( RealEpoch != 0  &&  RealEpoch == GB_Pot[lv].RealEpoch[Mode-1]  &&
+                            GB_Pot[lv].Cache == CUAPI_GhostBlock_CacheVersion() );
+   const bool All       = ( Range.size() == 1  &&  Range[0].first == 0  &&  Range[0].second >= NPatch );
+
+   if (  ( OnGPU || All )  &&  LoadPot( lv, Sg, Mode )  )
    {
-      CUAPI_GhostBlock_Copy( GB_OLDPOT, ( Mode == 1 ) ? GB_ALLPHI : GB_ALLCORR, 0, 1, NPatch, BlockSize );
+      CUAPI_GhostBlock_Copy( GB_OLDPOT, ( Mode == 1 ) ? GB_LVPHI : GB_LVCORR, 0, 1, NPatch, BlockSize );
 
       return true;
    }
@@ -1202,11 +1279,49 @@ static bool LoadCoarse( const int lv, const int Mode, int Loc[2] )
 
    long *Stored = SL.CrsEpoch[ Mode-1 ];
 
+// for debugging only (see CheckBlock()): the data on CPU must not change without changing the version
+   static unsigned long CheckHash[NLEVEL][2][2];
+   static const bool    Check = (  getenv( "GAMER_CHECK_GHOST_BLOCK" ) != NULL  &&  atoi( getenv( "GAMER_CHECK_GHOST_BLOCK" ) ) > 0  );
+
+   const auto HashCoarse = [&]( const int t )
+   {
+      const int Mode_Backup = ELBDM_KickCorr_Mode;
+      unsigned long H = 1469598103934665603UL;
+      real Work[ CUBE(PS1) ];
+
+      ELBDM_KickCorr_Mode = Mode;
+
+      for (int n=0; n<NSlot; n++)
+      {
+         if ( amr->patch[ GB_Dev.CrsPotSg[t] ][FaLv][ SL.PID[n] ]->pot == NULL )    continue;
+
+         const real *Data = ELBDM_KickCorr_GetPot( FaLv, GB_Dev.CrsPotSg[t], SL.PID[n], Work );
+
+         for (int c=0; c<CUBE(PS1); c++)
+         {
+            unsigned int Bits = 0;
+            memcpy( &Bits, Data+c, MIN( sizeof(real), sizeof(Bits) ) );
+            H  = ( H ^ Bits )*1099511628211UL;
+            H ^= H >> 32;
+         }
+      }
+
+      ELBDM_KickCorr_Mode = Mode_Backup;
+
+      return H;
+   };
+
    for (int t=0; t<2; t++)    Loc[t] = ( Stored[0] == Target[t] ) ? 0 : ( Stored[1] == Target[t] ) ? 1 : -1;
 
    for (int t=0; t<2; t++)
    {
-      if ( Loc[t] >= 0 )   continue;
+      if ( Loc[t] >= 0 )
+      {
+         if ( Check  &&  HashCoarse( t ) != CheckHash[lv][ Mode-1 ][ Loc[t] ] )
+            fprintf( stderr, "CHECK rank %d lv %d coarse %s at the %s time: CHANGED without a new version !!\n",
+                     MPI_Rank, lv, ( Mode == 1 ) ? "Phi" : "Psi", ( t == 0 ) ? "old" : "new" );
+         continue;
+      }
 
       if ( t == 1  &&  Target[1] == Target[0] )
       {
@@ -1236,6 +1351,8 @@ static bool LoadCoarse( const int lv, const int Mode, int Loc[2] )
       CUAPI_GhostBlock_Send( ID+Loc[t], 0, NSlot*BlockSize, h_Buf );
 
       Stored[ Loc[t] ] = Target[t];
+
+      if ( Check )   CheckHash[lv][ Mode-1 ][ Loc[t] ] = HashCoarse( t );
    }
 
    return true;
@@ -1707,6 +1824,9 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
                               CrsPsi_Time[0] == GB_Dev.CrsTime[0]  &&  CrsPsi_Time[1] == GB_Dev.CrsTime[1]  );
    const bool SendCrsPsi = ( !NoPsi  &&  !SameCrsPsi );
 
+// only send one of the two times if the other is the same (synchronized levels) or not required (restriction)
+   const bool OneCrsPsi  = (  CrsFluSg[0] == CrsFluSg[1]  ||  Restrict  );
+
 #  pragma omp parallel
    {
 #     pragma omp for schedule( static ) nowait
@@ -1716,6 +1836,7 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
 
          if ( n < NSlotPsi  &&  SendCrsPsi )
          for (int t=0; t<2; t++)
+            if ( !OneCrsPsi  ||  t == IntTime )
             memcpy( h_CrsPsi[n][t], amr->patch[ CrsFluSg[t] ][FaLv][PID]->fluid[REAL], 2*BlockSize );
       }
 
@@ -1776,8 +1897,10 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
 
 
 // 7. send data and compute the ghost blocks on GPU
-   if ( SendCrsPsi )
+   if ( SendCrsPsi  &&  !OneCrsPsi )
    CUAPI_GhostBlock_Send( GB_CRSPSI,   0, 4*NSlotPsi*BlockSize );
+   if ( SendCrsPsi  &&   OneCrsPsi )
+   CUAPI_GhostBlock_SendStride( GB_CRSPSI, 2*IntTime*BlockSize, 2*BlockSize, 4*BlockSize, NSlotPsi );
    if ( NewSlot )
    {
       CUAPI_GhostBlock_Send( GB_TABLE, 0, (size_t)GB.NPG*GB_NTABLE*sizeof(int) );
@@ -1787,7 +1910,8 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
       SL.Version = GridVersion;
    }
 
-   CrsPsi_lv      = ( NoPsi  ||  PoiOnly ) ? -1 : lv;
+   if ( SendCrsPsi  ||  NoPsi )
+   CrsPsi_lv      = ( NoPsi  ||  PoiOnly  ||  OneCrsPsi ) ? -1 : lv;
    CrsPsi_Version = SL.Version;
    CrsPsi_Counter = AdvanceCounter[FaLv];
    CrsPsi_Time[0] = GB_Dev.CrsTime[0];
@@ -1892,6 +2016,30 @@ void ELBDM_GhostBlock_RecordKick( const int lv, const double Time_t, const doubl
 #  endif
 
 } // FUNCTION : ELBDM_GhostBlock_RecordKick
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_RecordPot
+// Description :  Set the version of the results of the Poisson solver kept on GPU
+//
+// Note        :  1. Do nothing if the last solution is not on GPU
+//                2. Version = 0 --> only forget the results without a version
+//-------------------------------------------------------------------------------------------------------
+void ELBDM_GhostBlock_RecordPot( const int lv, const int Mode, const long Version )
+{
+
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+   GhostBlockPot_t &P = GB_Pot[lv];
+
+   if ( !P.Pending[Mode-1] )  return;
+
+   P.Pending[Mode-1] = false;
+
+   if ( Version != 0 )  P.RealEpoch[Mode-1] = Version;
+#  endif
+
+} // FUNCTION : ELBDM_GhostBlock_RecordPot
 
 
 
@@ -2490,6 +2638,9 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
    real *Direct = ( Subset == NULL  &&  ELBDM_KickCorr_Result != NULL ) ? ELBDM_KickCorr_Result[0][0][0] : NULL;
 
    CUAPI_GhostBlock_Poisson( NPG, Const, KickCorr, Direct );
+
+// keep the results on GPU for the next step
+   if ( Subset == NULL  &&  ELBDM_KickCorr_Mode != 0  &&  CUAPI_GhostBlock_CacheVersion() == 0 )   StorePot( lv, ELBDM_KickCorr_Mode );
 
    const real (*Result)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_NEWPOT );
 
