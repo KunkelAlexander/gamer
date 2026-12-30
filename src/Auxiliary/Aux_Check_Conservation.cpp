@@ -30,6 +30,11 @@ extern double ELBDM_MassPsi;
 void Aux_Check_Conservation( const char *comment )
 {
 
+// data may only be stored on GPU
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_SyncAll();
+#  endif
+
    static bool FirstTime = true;
    char FileName[2*MAX_STRING];
    sprintf( FileName, "%s/Record__Conservation", OUTPUT_DIR );

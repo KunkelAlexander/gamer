@@ -808,6 +808,11 @@ int main( int argc, char *argv[] )
       if ( OPT__RECORD_MEMORY )
       TIMING_FUNC(   Aux_GetMemInfo(),                Timer_Main[4],   TIMER_ON   );
 
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+      if ( OPT__RECORD_USER )
+      TIMING_FUNC(   ELBDM_GhostBlock_SyncAll(),      Timer_Main[4],   TIMER_ON   );
+#     endif
+
       if ( OPT__RECORD_USER )
       TIMING_FUNC(   Aux_Record_User_Ptr(),           Timer_Main[4],   TIMER_ON   );
 
@@ -841,6 +846,10 @@ int main( int argc, char *argv[] )
 //    4. perform yt inline analysis
 //    ---------------------------------------------------------------------------------------------------
 #     ifdef SUPPORT_LIBYT
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+      TIMING_FUNC(   ELBDM_GhostBlock_SyncAll(),      Timer_Main[7],   TIMER_ON   );
+#     endif
+
       TIMING_FUNC(   YT_Inline(),                     Timer_Main[7],   TIMER_ON   );
 #     endif
 //    ---------------------------------------------------------------------------------------------------

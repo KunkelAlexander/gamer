@@ -17,6 +17,11 @@
 void Aux_Check_Restrict( const int lv, const char *comment )
 {
 
+// data may only be stored on GPU
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_SyncAll();
+#  endif
+
 // check
 #  ifdef LOAD_BALANCE
    if ( MPI_Rank == 0 )

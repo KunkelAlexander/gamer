@@ -510,6 +510,7 @@ void ELBDM_GhostBlock_ResetPsi( const int lv );
 void ELBDM_GhostBlock_BeginStep( const int lv, const double TimeNew );
 void ELBDM_GhostBlock_EndStep( const int lv, const bool Final );
 void ELBDM_GhostBlock_SyncHost( const int lv );
+void ELBDM_GhostBlock_SyncAll();
 void ELBDM_GhostBlock_RegridBegin( const int FaLv );
 bool ELBDM_GhostBlock_RegridActive( const int lv );
 void ELBDM_GhostBlock_RegridMap( const int SonLv );

@@ -59,6 +59,11 @@ void LB_Init_LoadBalance( const bool Redistribute, const bool SendGridData, cons
                           const bool SortRealPatch, const int TLv )
 {
 
+// data may only be stored on GPU
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_SyncAll();
+#  endif
+
    if ( MPI_Rank == 0 )
    {
       char lv_str[MAX_STRING];

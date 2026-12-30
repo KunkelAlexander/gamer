@@ -15,6 +15,11 @@
 void Aux_Check_Finite( const int lv, const char *comment )
 {
 
+// data may only be stored on GPU
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_SyncAll();
+#  endif
+
    int NVar = NCOMP_TOTAL;    // fluid
 #  ifdef GRAVITY
    NVar ++;                   // potential

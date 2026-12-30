@@ -20,6 +20,11 @@
 void Aux_Record_Center()
 {
 
+// data may only be stored on GPU
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_SyncAll();
+#  endif
+
    static bool FirstTime = true;
    char FileName[2*MAX_STRING];
    sprintf( FileName, "%s/Record__Center", OUTPUT_DIR );

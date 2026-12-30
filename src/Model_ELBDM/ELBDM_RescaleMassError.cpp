@@ -26,6 +26,11 @@ static double ELBDM_InitMassPsi = NULL_REAL;
 void ELBDM_RescaleMassError()
 {
 
+// data may only be stored on GPU
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_SyncAll();
+#  endif
+
 #  ifdef GRAVITY
    ELBDM_GhostBlock_ResetPsi( -1 );
 #  endif

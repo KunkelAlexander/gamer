@@ -3872,7 +3872,7 @@ static bool RegridOnGPU( const int lv )
 // Function    :  ELBDM_GhostBlock_BeginStep / EndStep / SkipHost / HostStale
 // Description :  Keep the results of a step on GPU except for the patches required by CPU
 //
-// Note        :  1. CPU requires the data in all patches only before any patches change and at the end of a base-level step
+// Note        :  1. CPU requires the data in all patches only for the output and some auxiliary functions
 //                   --> Otherwise the wave function, density, and potential of most patches never leave GPU
 //                       --> See GetHostPatch() for the patches always stored on CPU
 //                       --> The kicks and time-step are computed on GPU too
@@ -3888,6 +3888,9 @@ void ELBDM_GhostBlock_BeginStep( const int lv, const double TimeNew )
 
 #  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
    static const int Option = ( getenv( "GAMER_SKIP_HOST" ) == NULL ) ? 2 : atoi( getenv( "GAMER_SKIP_HOST" ) );
+
+// end of a base-level step: data are only copied to CPU when required (see ELBDM_GhostBlock_SyncAll())
+   static const bool KeepAtRoot = (  getenv( "GAMER_ROOT_GPU" ) == NULL  ||  atoi( getenv( "GAMER_ROOT_GPU" ) ) != 0  );
 
    SkipNow[lv] = false;
    SetKeepCache();
@@ -3913,9 +3916,9 @@ void ELBDM_GhostBlock_BeginStep( const int lv, const double TimeNew )
    {
       if ( TimeNew < Time[l]  &&  !Mis_CompareRealValue( TimeNew, Time[l], NULL, false )  )    break;
 
-//    end of a base-level step, patches change, or the data for correcting the parent level are not computed by GPU
+//    patches change or the data for correcting the parent level are not computed by GPU
 //    --> AdvanceCounter[] has already been updated on all parent levels
-      if ( l == 0  ||  ( AdvanceCounter[l] % REGRID_COUNT == 0  &&  !RegridOnGPU( l ) )  ||
+      if (  ( l == 0  &&  !KeepAtRoot )  ||  ( AdvanceCounter[l] % REGRID_COUNT == 0  &&  !RegridOnGPU( l ) )  ||
            !OPT__FIXUP_RESTRICT  ||  OPT__RESTRICT_GHOST != 2 )  return;
    }
 
@@ -4277,6 +4280,21 @@ void ELBDM_GhostBlock_SyncHost( const int lv )
 #  endif
 
 } // FUNCTION : ELBDM_GhostBlock_SyncHost
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_SyncAll
+// Description :  Same as ELBDM_GhostBlock_SyncHost() but for all levels
+//
+// Note        :  Must be invoked by all routines outside EvolveLevel() that access the data in all patches
+//-------------------------------------------------------------------------------------------------------
+void ELBDM_GhostBlock_SyncAll()
+{
+
+   for (int lv=0; lv<NLEVEL; lv++)  ELBDM_GhostBlock_SyncHost( lv );
+
+} // FUNCTION : ELBDM_GhostBlock_SyncAll
 
 
 

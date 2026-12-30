@@ -250,6 +250,11 @@ void Output_DumpData( const int Stage )
 // output data
    if ( OutputData || OutputData_RunTime || OutputData_Walltime )
    {
+//    data may only be stored on GPU
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+      ELBDM_GhostBlock_SyncAll();
+#     endif
+
 //    sort real patches by their load-balance indices to improve bitwise reproducibility
 #     ifdef LOAD_BALANCE
       if ( OPT__SORT_PATCH_BY_LBIDX )

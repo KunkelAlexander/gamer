@@ -40,6 +40,11 @@
 void Flu_CorrAfterAllSync()
 {
 
+// data may only be stored on GPU
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_SyncAll();
+#  endif
+
 // nothing to do if there are only base-level patches
    if ( NLEVEL == 1  ||  NPatchTotal[1] == 0 )     return;
 

@@ -25,6 +25,11 @@ double ELBDM_Vcm[3] = { NULL_REAL, NULL_REAL, NULL_REAL };
 void ELBDM_RemoveMotionCM()
 {
 
+// data may only be stored on GPU
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_SyncAll();
+#  endif
+
 // check
    for (int d=0; d<3; d++)
    {
