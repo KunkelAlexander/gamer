@@ -26,6 +26,10 @@ static double ELBDM_InitMassPsi = NULL_REAL;
 void ELBDM_RescaleMassError()
 {
 
+#  ifdef GRAVITY
+   ELBDM_GhostBlock_ResetPsi( -1 );
+#  endif
+
    if ( ELBDM_InitMassPsi == NULL_REAL )
    {
       if ( MPI_Rank == 0 ) ELBDM_InitMassPsi = ConRef[1];

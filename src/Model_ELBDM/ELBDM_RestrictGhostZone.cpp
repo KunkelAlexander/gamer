@@ -72,6 +72,67 @@ static void AssembleBlock( const int lv, const int PID0, const int FluSg, const 
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  StoreFather
+// Description :  Store the results of the restriction in the father patches
+//
+// Parameter   :  FaOut : Results of all patch groups
+//                        --> wave level : density, real part, imaginary part
+//                            fluid level: density, phase
+//-------------------------------------------------------------------------------------------------------
+static void StoreFather( const int FaLv, const int FaFluSg, const real (*FaOut)[3][ CUBE(PS1) ] )
+{
+
+   const int  SonLv  = FaLv + 1;
+   const int  NPG    = amr->NPatchComma[SonLv][1]/8;
+   const bool FaWave = amr->use_wave_flag[FaLv];
+
+#  pragma omp parallel for schedule( runtime )
+   for (int t=0; t<NPG; t++)
+   {
+      const int FaPID = amr->patch[0][SonLv][ 8*t ]->father;
+
+      memcpy( amr->patch[FaFluSg][FaLv][FaPID]->fluid[DENS], FaOut[t][0], CUBE(PS1)*sizeof(real) );
+
+      if ( FaWave )
+      {
+         memcpy( amr->patch[FaFluSg][FaLv][FaPID]->fluid[REAL], FaOut[t][1], CUBE(PS1)*sizeof(real) );
+         memcpy( amr->patch[FaFluSg][FaLv][FaPID]->fluid[IMAG], FaOut[t][2], CUBE(PS1)*sizeof(real) );
+      }
+
+#     if ( ELBDM_SCHEME == ELBDM_HYBRID )
+      else
+      {
+//       same phase matching as in Flu_FixUp_Restrict()
+         real (*NewPha)[PS1][PS1] = amr->patch[  FaFluSg][FaLv][FaPID]->fluid[PHAS];
+         real (*OldPha)[PS1][PS1] = amr->patch[1-FaFluSg][FaLv][FaPID]->fluid[PHAS];
+         const bool OldValid      = ( amr->FluSgTime[FaLv][1-FaFluSg] >= 0.0 );
+
+         for (int k=0; k<PS1; k++)
+         for (int j=0; j<PS1; j++)
+         for (int i=0; i<PS1; i++)
+         {
+            real Phase = FaOut[t][1][ ( k*PS1 + j )*PS1 + i ];
+
+            if ( ELBDM_MATCH_PHASE )
+            {
+//             the phase of the previous sandglass can be invalid on newly created patches
+//             --> use the current phase instead; do not match anything if that is invalid too (e.g., during initialisation)
+               const bool UseOld = ( OldValid  &&  FABS(OldPha[k][j][i]) < (real)1.0e30 );
+               const real Ref    = ( UseOld ) ? OldPha[k][j][i] : NewPha[k][j][i];
+               if ( FABS(Ref) < (real)1.0e30 )   Phase = ELBDM_UnwrapPhase( Ref, Phase );
+            }
+
+            NewPha[k][j][i] = Phase;
+         }
+      }
+#     endif
+   } // for (int t=0; t<NPG; t++)
+
+} // FUNCTION : StoreFather
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_RestrictGhostZone
 // Description :  Restrict density and wave function from the wave level "FaLv+1" to level "FaLv" with centred
 //                stencils that use two ghost cells around each patch group
@@ -159,6 +220,18 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
    {
       ELBDM_GhostBlock_Invalidate( SonLv );
       ELBDM_GhostBlock_SetTable( SonLv );
+
+//    use GPU
+      const bool  UseDens = ( SonLv < TOP_LEVEL  &&  NPatchTotal[SonLv+1] > 0 );      // see note 8
+      const real *Result  = NULL;
+
+      if ( Wide  &&  ELBDM_GhostBlock_Restrict( SonLv, amr->FluSgTime[SonLv][SonFluSg], UseDens, FaWave, Result ) )
+      {
+         StoreFather( FaLv, FaFluSg, (const real (*)[3][ CUBE(PS1) ])Result );
+
+         ELBDM_GhostBlock_Invalidate( SonLv );
+         return;
+      }
 
       UseBlock = ELBDM_GhostBlock_PreparePsi( SonLv, amr->FluSgTime[SonLv][SonFluSg] );
    }
@@ -407,47 +480,7 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
 
 
 // 6. write back to the father patches
-#  pragma omp parallel for schedule( runtime )
-   for (int t=0; t<NPG; t++)
-   {
-      const int FaPID = amr->patch[0][SonLv][ PID0[t] ]->father;
-
-      memcpy( amr->patch[FaFluSg][FaLv][FaPID]->fluid[DENS], FaOut[t][0], CUBE(PS1)*sizeof(real) );
-
-      if ( FaWave )
-      {
-         memcpy( amr->patch[FaFluSg][FaLv][FaPID]->fluid[REAL], FaOut[t][1], CUBE(PS1)*sizeof(real) );
-         memcpy( amr->patch[FaFluSg][FaLv][FaPID]->fluid[IMAG], FaOut[t][2], CUBE(PS1)*sizeof(real) );
-      }
-
-#     if ( ELBDM_SCHEME == ELBDM_HYBRID )
-      else
-      {
-//       same phase matching as in Flu_FixUp_Restrict()
-         real (*NewPha)[PS1][PS1] = amr->patch[  FaFluSg][FaLv][FaPID]->fluid[PHAS];
-         real (*OldPha)[PS1][PS1] = amr->patch[1-FaFluSg][FaLv][FaPID]->fluid[PHAS];
-         const bool OldValid      = ( amr->FluSgTime[FaLv][1-FaFluSg] >= 0.0 );
-
-         for (int k=0; k<PS1; k++)
-         for (int j=0; j<PS1; j++)
-         for (int i=0; i<PS1; i++)
-         {
-            real Phase = FaOut[t][1][k][j][i];
-
-            if ( ELBDM_MATCH_PHASE )
-            {
-//             the phase of the previous sandglass can be invalid on newly created patches
-//             --> use the current phase instead; do not match anything if that is invalid too (e.g., during initialisation)
-               const bool UseOld = ( OldValid  &&  FABS(OldPha[k][j][i]) < (real)1.0e30 );
-               const real Ref    = ( UseOld ) ? OldPha[k][j][i] : NewPha[k][j][i];
-               if ( FABS(Ref) < (real)1.0e30 )   Phase = ELBDM_UnwrapPhase( Ref, Phase );
-            }
-
-            NewPha[k][j][i] = Phase;
-         }
-      }
-#     endif
-   } // for (int t=0; t<NPG; t++)
+   StoreFather( FaLv, FaFluSg, (const real (*)[3][ CUBE(PS1) ])FaOut );
 
 
 // the ghost blocks have been interpolated from the father level before the correction

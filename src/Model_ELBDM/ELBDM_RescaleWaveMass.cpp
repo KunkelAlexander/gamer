@@ -262,6 +262,10 @@ void ELBDM_RescaleWaveMass()
 
    if ( !WM_Enabled )   return;
 
+#  ifdef GRAVITY
+   ELBDM_GhostBlock_ResetPsi( -1 );
+#  endif
+
    if ( OPT__CORR_AFTER_ALL_SYNC != CORR_AFTER_SYNC_EVERY_STEP )
       Aux_Error( ERROR_INFO, "GAMER_RESCALE_WAVE_MASS requires OPT__CORR_AFTER_ALL_SYNC = 1 !!\n" );
 

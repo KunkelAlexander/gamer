@@ -502,6 +502,8 @@ void ELBDM_GhostBlock_PreparePot( const int lv, const double PrepTime );
 void ELBDM_GhostBlock_Assemble( const int lv, const double PrepTime, const int NPG, const int *PID0_List,
                                 real Psi[][2][ CUBE(PS2+2*PS1) ], real Pot[][ CUBE(PS2+2*PS1) ] );
 void ELBDM_GhostBlock_RecordKick( const int lv, const double Time_t, const double dt, const int PotSg );
+bool ELBDM_GhostBlock_Restrict( const int lv, const double PrepTime, const bool UseDens, const bool FaWave, const real *&Result );
+void ELBDM_GhostBlock_ResetPsi( const int lv );
 bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool UsePot );
 bool ELBDM_GhostBlock_OnGPU( const int lv, const double PrepTime );
 bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, const double TimeOld );
@@ -685,7 +687,6 @@ bool   ELBDM_PotSync_IsCoarse( const int lv );
 bool   ELBDM_PotSync_GetBufferPot( const int lv, const int PotSg );
 #ifdef LOAD_BALANCE
 bool   ELBDM_PotSync_GetBufferFluid( const int lv, const int FluSg );
-void   ELBDM_PotSync_FixUp_Begin( const int lv );
 bool   ELBDM_PotSync_FixUp_End( const int lv );
 #endif
 void   ELBDM_PotSync_Begin( const int lv, const double TimeOld, const double TimeNew, const double dt );
@@ -803,13 +804,17 @@ void  CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool Kick
 void *CUAPI_GhostBlock_HostMalloc( const size_t NByte );
 bool  CUAPI_GhostBlock_HostFree( void *Ptr );
 int   CUAPI_GhostBlock_CacheVersion();
+int   CUAPI_GhostBlock_AllocVersion();
 void  CUAPI_GhostBlock_CombinePot( const int NSlot, const int Loc[2], const int LocC[2], const real C0, const real C1 );
-void  CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew );
+void  CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew, const bool Dens );
+void  CUAPI_GhostBlock_StorePsi( const int NReal );
+void  CUAPI_GhostBlock_Restrict( const int NPG, const int NPatch, const bool UseDens, const bool FaWave );
 void  CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset, const int Stride, const int NBlock,
                              const size_t BlockSize );
 void  CUAPI_GhostBlock_KickSource( const int NBlock, const int NPatch, const real WO, const real WN, const real AveDens,
                                    const double Const, const double dh );
 void *CUAPI_GhostBlock_Host( const int ID );
+void  CUAPI_GhostBlock_Receive( const int ID, const size_t NByte, void *Target );
 void  CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByte, const void *Source = NULL );
 int  *CUAPI_GhostBlock_GetGroupArray( const int Solver, const int ArrayID );
 void  CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int IntTime, const double Weight, const double EtaDt,

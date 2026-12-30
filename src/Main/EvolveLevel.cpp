@@ -820,11 +820,6 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 #        endif
 
 //       OPT__POT_SYNC_LV: only exchange the data changed by the fix-up operations
-#        if ( MODEL == ELBDM  &&  defined GRAVITY  &&  defined LOAD_BALANCE )
-         TIMING_FUNC(   ELBDM_PotSync_FixUp_Begin( lv ),
-                        Timer_FixUp[lv],   TIMER_ON   );
-#        endif
-
 //       12-1. use the average data on fine grids to correct the coarse-grid data
          if ( OPT__FIXUP_RESTRICT )
          {
@@ -1016,6 +1011,9 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 //          opt-in local mass conservation at (de)refinement (no-ops unless enabled)
 #           if ( MODEL == ELBDM )
             ELBDM_RefineMass_Begin( lv_refine );
+#           ifdef GRAVITY
+            ELBDM_GhostBlock_ResetPsi( lv_refine );
+#           endif
 #           ifdef GRAVITY
             ELBDM_KickCorr_Refine_Begin( lv_refine );
 #           endif

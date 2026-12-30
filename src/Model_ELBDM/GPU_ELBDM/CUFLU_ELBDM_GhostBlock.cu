@@ -417,36 +417,279 @@ __global__ void CUFLU_ELBDM_GhostBlock_StoreDensity( real g_Dens[][ CUBE(PS1) ],
 //                g_Corr    : Correction of the kick
 //                NReal     : Number of real patches
 //                EtaDt     : ELBDM_ETA*time interval of the kick
+//                            --> 0: the results already include it
 //                COld/CNew : Coefficients of the correction for the kick and for the next step
+//                Dens      : Store the density instead of the potential (for CUFLU_ELBDM_GhostBlock_Restrict())
 //-------------------------------------------------------------------------------------------------------
 __global__ void CUFLU_ELBDM_GhostBlock_LoadBlock( real g_Blk[][3][ CUBE(PS1) ], const real g_WavePsi[][2][ CUBE(PS1) ],
                                                   const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int NReal,
-                                                  const real EtaDt, const real COld, const real CNew )
+                                                  const real EtaDt, const real COld, const real CNew, const bool Dens )
 {
 
-   const int B = blockIdx.x;
+   const int  B    = blockIdx.x;
+   const bool Kick = ( EtaDt != (real)0.0 );
 
    for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
    {
-      const real Phi  = g_Phi [B][t];
-      const real Corr = g_Corr[B][t];
+      const real Phi  = ( Kick || !Dens ) ? g_Phi [B][t] : (real)0.0;
+      const real Corr = ( Kick || !Dens ) ? g_Corr[B][t] : (real)0.0;
 
       if ( B < NReal )
       {
-         const real Phase = EtaDt*( Phi - COld*Corr );
-         const real Cos   = COS( Phase );
-         const real Sin   = SIN( Phase );
-         const real Re    = g_WavePsi[B][0][t];
-         const real Im    = g_WavePsi[B][1][t];
+         real Re = g_WavePsi[B][0][t];
+         real Im = g_WavePsi[B][1][t];
 
-         g_Blk[B][0][t] = Cos*Re + Sin*Im;
-         g_Blk[B][1][t] = Cos*Im - Sin*Re;
+//       the density is not affected by the kick
+         if ( Dens )    g_Blk[B][2][t] = Re*Re + Im*Im;
+
+         if ( Kick )
+         {
+            const real Phase = EtaDt*( Phi - COld*Corr );
+            const real Cos   = COS( Phase );
+            const real Sin   = SIN( Phase );
+            const real Tmp   = Cos*Re + Sin*Im;
+
+            Im = Cos*Im - Sin*Re;
+            Re = Tmp;
+         }
+
+         g_Blk[B][0][t] = Re;
+         g_Blk[B][1][t] = Im;
       }
 
-      g_Blk[B][2][t] = Phi - CNew*Corr;
+      if ( !Dens )   g_Blk[B][2][t] = Phi - CNew*Corr;
    }
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_LoadBlock
+
+
+
+#define GB_RES_GHOST    5                             // same as RG_NGHOST in ELBDM_RestrictGhostZone.cpp
+#define GB_RES_NFINE    ( PS2 + 2*GB_RES_GHOST )
+#define GB_RES_NPT      12
+
+// 12-point stencil of the wave function: same as C12[] in ELBDM_RestrictGhostZone()
+__constant__ const real GB_Res12[GB_RES_NPT] = {
+   (real)-3.0318872401063516e-04, (real)+2.9949508511511410e-03, (real)-1.5063784451419458e-02, (real)+5.2697006644247917e-02,
+   (real)-1.5561100851759005e-01, (real)+6.1528602423093059e-01, (real)+6.1528602410705502e-01, (real)-1.5561100842444936e-01,
+   (real)+5.2697006592704508e-02, (real)-1.5063784431492189e-02, (real)+2.9949508463431953e-03, (real)-3.0318872347066432e-04 };
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  GB_ResCell
+// Description :  Value of a fine cell in the region with GB_RES_GHOST ghost cells around a patch group
+//
+// Parameter   :  v       : 0/1/2 --> real part/imaginary part/density
+//                UseDens : v == 2: use the stored density in the patches; otherwise the square of the wave function
+//-------------------------------------------------------------------------------------------------------
+__device__ static __forceinline__
+real GB_ResCell( const real g_Blk[][3][ CUBE(PS1) ], const int *Table, const int NPatch, const bool UseDens,
+                 const int v, const int i, const int j, const int k )
+{
+
+   const int gi = i + PS1 - GB_RES_GHOST;
+   const int gj = j + PS1 - GB_RES_GHOST;
+   const int gk = k + PS1 - GB_RES_GHOST;
+   const int B  = Table[ ( (gk/PS1)*4 + gj/PS1 )*4 + gi/PS1 ];
+   const int C  = ( (gk%PS1)*PS1 + gj%PS1 )*PS1 + gi%PS1;
+
+   if ( v < 2  ||  ( UseDens && B < NPatch ) )  return g_Blk[B][v][C];
+
+   const real Re = g_Blk[B][0][C];
+   const real Im = g_Blk[B][1][C];
+
+   return Re*Re + Im*Im;
+
+} // FUNCTION : GB_ResCell
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  GB_ResFlux
+// Description :  Mass exchanged across the coarse face f
+//
+// Parameter   :  Lyr : Sum over the 2x2 transverse cells in all layers of fine cells
+//                n   : Index of the transverse father cell
+//-------------------------------------------------------------------------------------------------------
+__device__ static __forceinline__
+double GB_ResFlux( const double Lyr[][ SQR(PS1) ], const int f, const int n )
+{
+
+   const double L0    = Lyr[2*f  ][n], L1 = Lyr[2*f+1][n];
+   const double R0    = Lyr[2*f+2][n], R1 = Lyr[2*f+3][n];
+   const double BoxL  = 0.125*( L0 + L1 );
+   const double BoxR  = 0.125*( R0 + R1 );
+   const double Limit = 0.15*( ( BoxL < BoxR ) ? BoxL : BoxR );
+   const double Diff  = 0.25*( R0 - L1 )/16.0;
+
+   return ( Diff > Limit ) ? Limit : ( Diff < -Limit ) ? -Limit : Diff;
+
+} // FUNCTION : GB_ResFlux
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_Restrict
+// Description :  Restrict the density and wave function of a patch group to its father patch
+//
+// Note        :  1. Same as ELBDM_RestrictGhostZone() with OPT__RESTRICT_GHOST = 2
+//                2. One CUDA block per patch group
+//                3. Double precision for the density to conserve mass
+//
+// Parameter   :  g_Out   : Array to store the results
+//                          --> father on a wave level : density, real part, imaginary part
+//                              father on a fluid level: density, phase
+//                g_Blk   : Wave function and density of all blocks
+//                g_Table : Block tables
+//                NPatch  : Block indices >= NPatch are ghost blocks
+//                UseDens : Use the density stored in the patches instead of the square of the wave function
+//                FaWave  : Whether the father level uses the wave scheme
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_Restrict( real g_Out[][3][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ],
+                                                 const int g_Table[][64], const int NPatch, const bool UseDens, const bool FaWave )
+{
+
+   const int  P     = blockIdx.x;
+   const int *Table = g_Table[P];
+   const int  G     = GB_RES_GHOST;
+   const int  NF    = GB_RES_NFINE;
+
+   __shared__ double s_Lyr[ PS2+4 ][ SQR(PS1) ];
+   __shared__ double s_New[ CUBE(PS1) ];
+   __shared__ double s_Rescale;
+   __shared__ real   s_Z  [ PS1*GB_RES_NFINE*GB_RES_NFINE ];
+   __shared__ real   s_Psi[2][ CUBE(PS1) ];
+
+   real *s_Y = (real*)s_Lyr;                             // reuse the memory
+
+
+// 1. density
+   double Gain = 0.0;                                    // only on thread 0
+
+   for (int d=0; d<3; d++)
+   {
+//    transverse father cells a/b along the first/second direction other than d
+      for (int t=threadIdx.x; t<(PS2+4)*SQR(PS1); t+=blockDim.x)
+      {
+         const int n = t/SQR(PS1) + G - 2;
+         const int a = G + 2*( t%PS1     );
+         const int b = G + 2*( t/PS1%PS1 );
+
+         double Sum = 0.0;
+
+         for (int c=0; c<4; c++)
+         {
+            const int ta = a + ( c&1 );
+            const int tb = b + ( c>>1 );
+
+            Sum += (double)GB_ResCell( g_Blk, Table, NPatch, UseDens, 2, ( d == 0 ) ? n  : ta,
+                                                                         ( d == 0 ) ? ta : ( d == 1 ) ? n : tb,
+                                                                         ( d == 2 ) ? n  : tb );
+         }
+
+         s_Lyr[ t/SQR(PS1) ][ t%SQR(PS1) ] = Sum;
+      }
+
+      __syncthreads();
+
+      for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+      {
+         const int i = t%PS1, j = t/PS1%PS1, k = t/SQR(PS1);
+         const int f = ( d == 0 ) ? i : ( d == 1 ) ? j : k;
+         const int n = ( d == 0 ) ? k*PS1+j : ( d == 1 ) ? k*PS1+i : j*PS1+i;
+
+         if ( d == 0 )  s_New[t] = 0.125*( s_Lyr[2*f+2][n] + s_Lyr[2*f+3][n] );
+
+         s_New[t] -= GB_ResFlux( s_Lyr, f+1, n ) - GB_ResFlux( s_Lyr, f, n );
+      }
+
+//    coarse-fine faces
+      if ( threadIdx.x == 0 )
+      {
+         const int  Stride = ( d == 0 ) ? 1 : ( d == 1 ) ? 4 : 16;
+         const int  Center = 16 + 4 + 1;
+         const bool Left   = ( Table[ Center -   Stride ] >= NPatch );
+         const bool Right  = ( Table[ Center + 2*Stride ] >= NPatch );
+
+         for (int n=0; n<SQR(PS1); n++)
+         {
+            if ( Left  )   Gain += GB_ResFlux( s_Lyr, 0,   n );
+            if ( Right )   Gain -= GB_ResFlux( s_Lyr, PS1, n );
+         }
+      }
+
+      __syncthreads();
+   } // for (int d=0; d<3; d++)
+
+   if ( threadIdx.x == 0 )
+   {
+      double Mass = 0.0;
+
+      for (int t=0; t<CUBE(PS1); t++)  Mass += s_New[t];
+
+      s_Rescale = ( Mass > 0.0 ) ? ( Mass - Gain )/Mass : 1.0;
+   }
+
+
+// 2. wave function: restriction along z, y, and x
+   for (int v=0; v<2; v++)
+   {
+      for (int t=threadIdx.x; t<PS1*SQR(NF); t+=blockDim.x)
+      {
+         const int i = t%NF, j = t/NF%NF, k = t/SQR(NF);
+         real Sum = (real)0.0;
+
+         for (int c=0; c<GB_RES_NPT; c++)
+            Sum += GB_Res12[c]*GB_ResCell( g_Blk, Table, NPatch, UseDens, v, i, j, 2*k+c );
+
+         s_Z[t] = Sum;
+      }
+
+      __syncthreads();
+
+      for (int t=threadIdx.x; t<SQR(PS1)*NF; t+=blockDim.x)
+      {
+         const int i = t%NF, j = t/NF%PS1, k = t/(NF*PS1);
+         real Sum = (real)0.0;
+
+         for (int c=0; c<GB_RES_NPT; c++)    Sum += GB_Res12[c]*s_Z[ ( k*NF + 2*j+c )*NF + i ];
+
+         s_Y[t] = Sum;
+      }
+
+      __syncthreads();
+
+      for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+      {
+         const int i = t%PS1, jk = t/PS1;
+         real Sum = (real)0.0;
+
+         for (int c=0; c<GB_RES_NPT; c++)    Sum += GB_Res12[c]*s_Y[ jk*NF + 2*i+c ];
+
+         s_Psi[v][t] = Sum;
+      }
+
+      __syncthreads();
+   } // for (int v=0; v<2; v++)
+
+
+// 3. store the results
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      g_Out[P][0][t] = (real)( s_New[t]*s_Rescale );
+
+      if ( FaWave )
+      {
+         g_Out[P][1][t] = s_Psi[0][t];
+         g_Out[P][2][t] = s_Psi[1][t];
+      }
+
+      else
+         g_Out[P][1][t] = ATAN2( s_Psi[1][t], s_Psi[0][t] );
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_Restrict
 
 
 

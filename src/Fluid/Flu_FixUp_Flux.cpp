@@ -23,6 +23,10 @@
 void Flu_FixUp_Flux( const int lv, const long TVar )
 {
 
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_ResetPsi( lv );
+#  endif
+
    const bool CheckMinPres_No = false;
    const real Const[6]        = { real(-1.0/amr->dh[lv]), real(+1.0/amr->dh[lv]),
                                   real(-1.0/amr->dh[lv]), real(+1.0/amr->dh[lv]),

@@ -16,7 +16,9 @@ __global__ void CUFLU_ELBDM_GhostBlock_CombinePot( real g_CrsPot[][2][ CUBE(PS1)
                                                    const real g_Corr1[][ CUBE(PS1) ], const real C0, const real C1 );
 __global__ void CUFLU_ELBDM_GhostBlock_LoadBlock( real g_Blk[][3][ CUBE(PS1) ], const real g_WavePsi[][2][ CUBE(PS1) ],
                                                   const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int NReal,
-                                                  const real EtaDt, const real COld, const real CNew );
+                                                  const real EtaDt, const real COld, const real CNew, const bool Dens );
+__global__ void CUFLU_ELBDM_GhostBlock_Restrict( real g_Out[][3][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ],
+                                                 const int g_Table[][64], const int NPatch, const bool UseDens, const bool FaWave );
 __global__ void CUFLU_ELBDM_GhostBlock_InterpolatePot( real g_Blk[][3][ CUBE(PS1) ], const real g_CrsPot[][2][ CUBE(PS1) ],
                                                        const int g_Nbr[][27], const int g_CF[][2], const int Block0,
                                                        const real WO, const real WN, const bool Quad );
@@ -130,6 +132,11 @@ static void FreeCache()
 
 int CUAPI_GhostBlock_CacheVersion()  {  return CacheVersion;  }
 
+// number of times any array has been allocated again, by which its data are lost
+static int AllocVersion = 0;
+
+int CUAPI_GhostBlock_AllocVersion()  {  return AllocVersion;  }
+
 
 
 //-------------------------------------------------------------------------------------------------------
@@ -150,6 +157,8 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Hos
    GB_Array_t &A = GB_Select( ID );
 
    if ( NByte <= A.Size )  return true;
+
+   AllocVersion ++;
 
    CUAPI_Synchronize();
 
@@ -269,6 +278,22 @@ void CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByt
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_Receive
+// Description :  Copy the first NByte bytes of an array from device to host and wait for the results (for debugging only)
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_Receive( const int ID, const size_t NByte, void *Target )
+{
+
+   CUAPI_Synchronize();
+
+   if ( NByte > 0 )
+   CUDA_CHECK_ERROR(  cudaMemcpy( Target, GB_Select( ID ).d, NByte, cudaMemcpyDeviceToHost )  );
+
+} // FUNCTION : CUAPI_GhostBlock_Receive
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUAPI_GhostBlock_Copy
 // Description :  Copy blocks between two device arrays
 //
@@ -295,7 +320,7 @@ void CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset,
 // Function    :  CUAPI_GhostBlock_LoadBlock
 // Description :  Launch CUFLU_ELBDM_GhostBlock_LoadBlock() for all patches
 //-------------------------------------------------------------------------------------------------------
-void CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew )
+void CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew, const bool Dens )
 {
 
    if ( NPatch > 0 )
@@ -304,11 +329,56 @@ void CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real E
         (real (*)[2][ CUBE(PS1) ])GB_Select( GB_WAVEPSI ).d,
         (real (*)   [ CUBE(PS1) ])GB_Select( GB_ALLPHI  ).d,
         (real (*)   [ CUBE(PS1) ])GB_Select( GB_ALLCORR ).d,
-        NReal, EtaDt, COld, CNew );
+        NReal, EtaDt, COld, CNew, Dens );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
 } // FUNCTION : CUAPI_GhostBlock_LoadBlock
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_StorePsi
+// Description :  Copy the wave function of all real patches from GB_BLK to GB_WAVEPSI
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_StorePsi( const int NReal )
+{
+
+   const size_t BlockSize = CUBE(PS1)*sizeof(real);
+
+   if ( NReal > 0 )
+   CUDA_CHECK_ERROR(  cudaMemcpy2DAsync( GB_Select( GB_WAVEPSI ).d, 2*BlockSize, GB_Select( GB_BLK ).d, 3*BlockSize, 2*BlockSize, NReal,
+                                         cudaMemcpyDeviceToDevice, Stream[0] )  );
+
+} // FUNCTION : CUAPI_GhostBlock_StorePsi
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_Restrict
+// Description :  Launch CUFLU_ELBDM_GhostBlock_Restrict() for all patch groups and wait for the results
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_Restrict( const int NPG, const int NPatch, const bool UseDens, const bool FaWave )
+{
+
+   GB_Array_t &Out = GB_Select( GB_RESTRICT );
+
+   if ( NPG > 0 )
+   {
+      CUFLU_ELBDM_GhostBlock_Restrict <<< NPG, 128, 0, Stream[0] >>>
+         ( (real (*)[3][ CUBE(PS1) ])Out.d,
+           (real (*)[3][ CUBE(PS1) ])GB_Select( GB_BLK   ).d,
+           (int  (*)[64]            )GB_Select( GB_TABLE ).d,
+           NPatch, UseDens, FaWave );
+
+      CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( Out.h, Out.d, (size_t)3*NPG*CUBE(PS1)*sizeof(real), cudaMemcpyDeviceToHost, Stream[0] )  );
+   }
+
+   CUAPI_Synchronize();
+
+} // FUNCTION : CUAPI_GhostBlock_Restrict
 
 
 

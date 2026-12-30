@@ -870,7 +870,8 @@ extern bool GhostBlock_StorePsi;
 // --> CPU repeats all operations on its own copy. Patches changed by anything other than the kick must be sent again
 struct GhostBlockPsi_t
 {
-   int               State;   // 0: not available, 1: evolved by the wave solver, 2: kicked by CPU afterwards
+   int               State;   // 0: not available, 1: evolved by the wave solver, 2: kicked by CPU afterwards,
+                              // 3: all real patches are up to date (after the restriction to the parent level)
    int               N;       // number of real patches
    unsigned long     Hash;    // hash value of their positions
    int               Cache;   // CUAPI_GhostBlock_CacheVersion()
@@ -1044,11 +1045,13 @@ static bool IsDirty( const int lv, const int PID )
 //                2. Phi and Psi of all patches are transferred directly from the page-locked host arrays. They will also be used by
 //                   the Poisson solver as the old potential
 //
-// Parameter   :  Range : Ranges of the patches to be sent from CPU (including all buffer patches and ghost blocks)
+// Parameter   :  Dens  : Set the density instead of the potential
+//                Range : Ranges of the patches to be sent from CPU (including all buffer patches and ghost blocks)
 //
 // Return      :  false --> not available; must send everything
 //-------------------------------------------------------------------------------------------------------
-static bool LoadPsi( const int lv, const double PrepTime, const int PotSg, const int NBlock, std::vector< std::pair<int,int> > &Range )
+static bool LoadPsi( const int lv, const double PrepTime, const int PotSg, const int NBlock, const bool Dens,
+                     std::vector< std::pair<int,int> > &Range )
 {
 
    GhostBlockPsi_t &W = GB_Psi[lv];
@@ -1056,30 +1059,55 @@ static bool LoadPsi( const int lv, const double PrepTime, const int PotSg, const
    const int    NReal     = amr->NPatchComma[lv][1];
    const size_t BlockSize = CUBE(PS1)*sizeof(real);
 
-   if ( W.State != 2  ||  W.N != NReal  ||  W.Cache != CUAPI_GhostBlock_CacheVersion()  ||
-        !Mis_CompareRealValue( PrepTime, W.Time, NULL, false )  ||  W.Hash != HashPatch( lv )  ||
-        !ELBDM_KickCorr_EnsurePhi( lv, PotSg ) )
+   const bool   Kick      = ( W.State == 2 );
+   const bool   UsePhi    = ( Kick || !Dens );
+
+   if ( W.State < 2  ||  W.N != NReal  ||  W.Cache != CUAPI_GhostBlock_CacheVersion()  ||
+        !Mis_CompareRealValue( PrepTime, W.Time, NULL, false )  ||  W.Hash != HashPatch( lv )  )
       return false;
 
+   if (  UsePhi  &&
+         ( !Mis_CompareRealValue( PrepTime, amr->PotSgTime[lv][PotSg], NULL, false ) || !ELBDM_KickCorr_EnsurePhi( lv, PotSg ) )  )
+      return false;
+
+   const int AllocVersion = CUAPI_GhostBlock_AllocVersion();
+
    if (  !CUAPI_GhostBlock_Allocate( GB_ALLPHI,  NPatch*BlockSize, false )  ||
-         !CUAPI_GhostBlock_Allocate( GB_ALLCORR, NPatch*BlockSize, false )  )   return false;
+         !CUAPI_GhostBlock_Allocate( GB_ALLCORR, NPatch*BlockSize, false )  )
+   {
+      GB_AllCache = -1;
+      return false;
+   }
+
+// the data are lost when increasing the size
+   if ( CUAPI_GhostBlock_AllocVersion() != AllocVersion )   GB_AllCache = -1;
 
    const real *Phi  = ELBDM_KickCorr_GetArray( lv, PotSg, 1 );
    const real *Corr = ELBDM_KickCorr_GetArray( lv, PotSg, 2 );
 
-   if ( Phi == NULL  ||  Corr == NULL )   return false;
+   if ( UsePhi )
+   {
+      if ( Phi == NULL  ||  Corr == NULL )   return false;
 
-   CUAPI_GhostBlock_Send( GB_ALLPHI,  0, NPatch*BlockSize, Phi  );
-   CUAPI_GhostBlock_Send( GB_ALLCORR, 0, NPatch*BlockSize, Corr );
+      const long Epoch[2] = { ELBDM_KickCorr_GetEpoch( lv, PotSg, 1 ), ELBDM_KickCorr_GetEpoch( lv, PotSg, 2 ) };
 
-   GB_AllEpoch[0] = ELBDM_KickCorr_GetEpoch( lv, PotSg, 1 );
-   GB_AllEpoch[1] = ELBDM_KickCorr_GetEpoch( lv, PotSg, 2 );
-   GB_AllCache    = CUAPI_GhostBlock_CacheVersion();
+      if ( Epoch[0] == 0  ||  Epoch[0] != GB_AllEpoch[0]  ||  GB_AllCache != CUAPI_GhostBlock_CacheVersion() )
+         CUAPI_GhostBlock_Send( GB_ALLPHI,  0, NPatch*BlockSize, Phi  );
 
-   CUAPI_GhostBlock_LoadBlock( NPatch, NReal, (real)( ELBDM_ETA*W.KickDt ), (real)W.KickC, (real)ELBDM_KickCorr_GetCoeff( lv, PotSg ) );
+      if ( Epoch[1] == 0  ||  Epoch[1] != GB_AllEpoch[1]  ||  GB_AllCache != CUAPI_GhostBlock_CacheVersion() )
+         CUAPI_GhostBlock_Send( GB_ALLCORR, 0, NPatch*BlockSize, Corr );
+
+      GB_AllEpoch[0] = Epoch[0];
+      GB_AllEpoch[1] = Epoch[1];
+      GB_AllCache    = CUAPI_GhostBlock_CacheVersion();
+   }
+
+   CUAPI_GhostBlock_LoadBlock( ( Dens ) ? NReal : NPatch, NReal, ( Kick ) ? (real)( ELBDM_ETA*W.KickDt ) : (real)0.0, (real)W.KickC,
+                               ( Dens ) ? (real)0.0 : (real)ELBDM_KickCorr_GetCoeff( lv, PotSg ), Dens );
 
    Range.clear();
 
+   if ( Kick )
    for (int PID=0; PID<NReal; PID++)
    {
       if ( !W.Dirty[PID]  &&  !IsDirty( lv, PID ) )   continue;
@@ -1279,6 +1307,115 @@ static void SendCoarsePot( const int lv, const int Mode )
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CheckBlock
+// Description :  Compare GB_BLK with the data on CPU (for debugging only)
+//
+// Note        :  1. Enabled by the environment variable GAMER_CHECK_GHOST_BLOCK=1. Very slow
+//                2. Print the maximum relative L2 errors among all patches and ghost blocks. The second numbers are for the potential
+//                   (or for the density in ELBDM_GhostBlock_Restrict())
+//                   --> Differences of ~1e-6 are due to rounding errors
+//-------------------------------------------------------------------------------------------------------
+static void CheckBlock( const int lv, const double PrepTime, const int FluSg, const int PotSg, const bool UsePot, const bool Restrict,
+                        const std::vector< std::pair<int,int> > &Range )
+{
+
+   static int Enabled = -1;
+
+   if ( Enabled < 0 )   Enabled = (  getenv( "GAMER_CHECK_GHOST_BLOCK" ) != NULL  &&  atoi( getenv( "GAMER_CHECK_GHOST_BLOCK" ) ) > 0  );
+   if ( !Enabled )      return;
+
+   GhostBlock_t &GB = GhostBlock[lv];
+   const int  NReal    = amr->NPatchComma[lv][1];
+   const bool CheckCF  = GB_Dev.FaWave;
+   const int  NBlock   = GB.NPatch + GB.NCF;
+   real (*Blk)[3][ CUBE(PS1) ] = new real [NBlock][3][ CUBE(PS1) ];
+
+   CUAPI_GhostBlock_Receive( GB_BLK, NBlock*sizeof(Blk[0]), Blk );
+
+   if ( CheckCF )
+   {
+      ELBDM_GhostBlock_PreparePsi( lv, PrepTime );
+      if ( UsePot )  ELBDM_GhostBlock_PreparePot( lv, PrepTime );
+   }
+
+   std::vector<char> Sent( NBlock, 0 );
+   for (size_t r=0; r<Range.size(); r++)
+   for (int B=Range[r].first; B<Range[r].second; B++)    Sent[B] = 1;
+
+// 0/1/2/3 : real patches kept on GPU/real patches sent/buffer patches/ghost blocks
+   const char  *Name[4] = { "kept", "sent", "buffer", "ghost" };
+   int    N     [4]    = { 0, 0, 0, 0 }, Worst[4] = { -1, -1, -1, -1 };
+   double Max[4][2]    = { {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0} };
+   double Tot[4][2][2] = { };
+
+   for (int B=0; B<NBlock; B++)
+   {
+      const int T = ( B < NReal ) ? Sent[B] : ( B < GB.NPatch ) ? 2 : 3;
+
+      if ( T == 3  &&  !CheckCF )   continue;
+      if ( T == 2  &&  ( amr->patch[FluSg][lv][B]->fluid == NULL || ( UsePot && amr->patch[PotSg][lv][B]->pot == NULL ) ) )  continue;
+
+      double Err[2] = { 0.0, 0.0 }, Ref[2] = { 0.0, 0.0 };
+
+      for (int v=0; v<3; v++)
+      {
+         const real *Cpu = NULL;
+
+         if ( v < 2 )         Cpu = ( T == 3 ) ? GB.Psi[ B-GB.NPatch ][v] : amr->patch[FluSg][lv][B]->fluid[ REAL+v ][0][0];
+         else if ( UsePot )   Cpu = ( T == 3 ) ? GB.Pot[ B-GB.NPatch ]    : amr->patch[PotSg][lv][B]->pot[0][0];
+         else if ( Restrict  &&  T != 3 )
+                              Cpu = amr->patch[FluSg][lv][B]->fluid[DENS][0][0];
+
+         if ( Cpu == NULL )   continue;
+
+         for (int t=0; t<CUBE(PS1); t++)
+         {
+            Err[v/2] += SQR( (double)Blk[B][v][t] - (double)Cpu[t] );
+            Ref[v/2] += SQR( (double)Cpu[t] );
+         }
+      }
+
+      N[T] ++;
+
+      for (int m=0; m<2; m++)
+      {
+         const double E = ( Ref[m] > 0.0 ) ? sqrt( Err[m]/Ref[m] ) : 0.0;
+
+         Tot[T][m][0] += Err[m];
+         Tot[T][m][1] += Ref[m];
+
+         if ( !( E <= Max[T][m] ) )
+         {
+            Max[T][m] = E;
+            if ( m == 0 )  Worst[T] = B;
+         }
+      }
+   } // for (int B=0; B<NBlock; B++)
+
+   for (int T=0; T<4; T++)
+   {
+      if ( N[T] == 0 )  continue;
+
+      const int B = Worst[T];
+
+      fprintf( stderr, "CHECK rank %d lv %d %s %-6s N %7d | psi: max %.1e total %.1e | %s: max %.1e total %.1e | worst %d son %d flux %d\n",
+               MPI_Rank, lv, ( Restrict ) ? "restrict" : "wave", Name[T], N[T],
+               Max[T][0], ( Tot[T][0][1] > 0.0 ) ? sqrt( Tot[T][0][0]/Tot[T][0][1] ) : 0.0, ( Restrict ) ? "dens" : "pot",
+               Max[T][1], ( Tot[T][1][1] > 0.0 ) ? sqrt( Tot[T][1][0]/Tot[T][1][1] ) : 0.0, B,
+               ( B >= 0  &&  B < NReal ) ? amr->patch[0][lv][B]->son : -1, ( B >= 0  &&  B < NReal ) ? (int)IsDirty( lv, B ) : -1 );
+   }
+
+   if ( CheckCF )    ELBDM_GhostBlock_Invalidate( lv );
+
+   delete [] Blk;
+
+} // FUNCTION : CheckBlock
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+
+
+
 //-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_GhostBlock_SendToGPU
 // Description :  Send all patches on the target level and the coarse patches around them to GPU, and compute the ghost blocks there
@@ -1292,10 +1429,11 @@ static void SendCoarsePot( const int lv, const int Mode )
 // Parameter   :  lv       : Target level
 //                PrepTime : Target time
 //                UsePot   : Also send the potential
+//                Restrict : Send the density instead of the potential for ELBDM_GhostBlock_Restrict()
 //
 // Return      :  false --> use CPU instead, for example, when there is not enough GPU memory
 //-------------------------------------------------------------------------------------------------------
-static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, const double PoiTimeOld )
+static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, const double PoiTimeOld, const bool Restrict=false )
 {
 
 #  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
@@ -1353,13 +1491,13 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
          if (  amr->PotSgTime[FaLv][s] >= 0.0  &&  Mis_CompareRealValue( amr->PotSgTime[FaLv][s], GB_Dev.CrsTime[t], NULL, false )  )
             CrsPotSg[t] = s;
 
-      if ( CrsPotSg[t] < 0 )  return false;
+      if ( CrsPotSg[t] < 0  &&  !Restrict )  return false;
    }
 
    real WO, WN;
    const int IntTime = GetWeight( PrepTime, WO, WN );
 
-   if ( IntTime < 0 )   return false;
+   if ( IntTime < 0  ||  ( Restrict && IntTime == 2 ) )  return false;
 
    if ( GB_Dev.CrsTime[0] == GB_Dev.CrsTime[1] )
       GB_Dev.EtaDt = 0.0;
@@ -1529,7 +1667,7 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
 
    if ( !PoiOnly )
    {
-      if ( UsePot )  LoadPsi( lv, PrepTime, PotSg, NBlockSend, BlkRange );
+      if ( UsePot || Restrict )  LoadPsi( lv, PrepTime, PotSg, NBlockSend, Restrict, BlkRange );
 
       GB_Psi[lv].State = 0;
    }
@@ -1545,6 +1683,9 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
 
          if ( UsePot  &&  amr->patch[PotSg][lv][B]->pot != NULL )
             memcpy( h_Blk[B][2], amr->patch[PotSg][lv][B]->pot, BlockSize );
+
+         if ( Restrict  &&  amr->patch[FluSg][lv][B]->fluid != NULL )
+            memcpy( h_Blk[B][2], amr->patch[FluSg][lv][B]->fluid[DENS], BlockSize );
       }
 
       else
@@ -1654,13 +1795,18 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
 
 // the potential is only required by the ghost blocks computed on GPU
 // --> the potential without the correction of the kick will be sent separately
-   if ( !PoiOnly  &&  GB_Dev.FaWave )  SendCoarsePot( lv, 0 );
+   if ( !PoiOnly  &&  GB_Dev.FaWave  &&  !Restrict )  SendCoarsePot( lv, 0 );
 
    CUAPI_GhostBlock_Send( GB_LOCALPOS, 0, 8*sizeof(int) );
 
    if ( !PoiOnly )
    CUAPI_GhostBlock_Interpolate( GB.NCF, GB.NPatch, IntTime, WN, GB_Dev.EtaDt, GB_Dev.Kin, OPT__ELBDM_KDK, WO, WN,
                                  ( OPT__POT_INT_SCHEME == INT_QUAD ), GB_Dev.FaWave, false, GB_Dev.FaWave && UsePot );
+
+   if ( !PoiOnly )   CheckBlock( lv, PrepTime, FluSg, PotSg, UsePot, Restrict, BlkRange );
+
+// the results of ELBDM_GhostBlock_Restrict() are not used by the Poisson solver
+   if ( Restrict )   return true;
 
 // store the density computed by the wave solver on GPU
    if ( !PoiOnly )
@@ -1746,6 +1892,86 @@ void ELBDM_GhostBlock_RecordKick( const int lv, const double Time_t, const doubl
 #  endif
 
 } // FUNCTION : ELBDM_GhostBlock_RecordKick
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_ResetPsi
+// Description :  Do not reuse the wave function on GPU after it has been changed on CPU
+//
+// Note        :  1. After the restriction to the parent level, no patches on GPU are supposed to change until the next step
+//                2. lv < 0 --> reset all levels no matter when their wave functions were stored
+//-------------------------------------------------------------------------------------------------------
+void ELBDM_GhostBlock_ResetPsi( const int lv )
+{
+
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+   if ( lv < 0 )
+      for (int l=0; l<NLEVEL; l++)     GB_Psi[l].State = 0;
+
+   else if ( GB_Psi[lv].State == 3 )   GB_Psi[lv].State = 0;
+#  endif
+
+} // FUNCTION : ELBDM_GhostBlock_ResetPsi
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_Restrict
+// Description :  Restrict all patch groups on the target level to their father patches on GPU
+//
+// Note        :  1. For OPT__GHOST_BLOCK = 3 and OPT__RESTRICT_GHOST = 2. See ELBDM_RestrictGhostZone()
+//                2. ELBDM_GhostBlock_SetTable() must be invoked in advance
+//                3. The wave function sent here will be reused by the next step on this level
+//
+// Parameter   :  lv       : Target level (sons)
+//                PrepTime : Target time
+//                UseDens  : Use the density stored in the patches instead of the square of the wave function
+//                FaWave   : Whether the father level uses the wave scheme
+//                Result   : Results [patch group][3][8^3]; see CUFLU_ELBDM_GhostBlock_Restrict()
+//
+// Return      :  false --> use CPU instead
+//-------------------------------------------------------------------------------------------------------
+bool ELBDM_GhostBlock_Restrict( const int lv, const double PrepTime, const bool UseDens, const bool FaWave, const real *&Result )
+{
+
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+   if ( OPT__GHOST_BLOCK < 3 )   return false;
+
+   const int    NPG       = GhostBlock[lv].NPG;
+   const int    NReal     = amr->NPatchComma[lv][1];
+   const size_t BlockSize = CUBE(PS1)*sizeof(real);
+
+   if (  !CUAPI_GhostBlock_Allocate( GB_RESTRICT, (size_t)3*NPG*BlockSize )  )      return false;
+   if (  !SendToGPU( lv, PrepTime, false, NULL_REAL, true )  )                      return false;
+
+   if (  OPT__ELBDM_KICK_CORR  &&  !ELBDM_REMOVE_MOTION_CM  &&
+         CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*(size_t)NReal*BlockSize, false )  )
+   {
+      GhostBlockPsi_t &W = GB_Psi[lv];
+
+      CUAPI_GhostBlock_StorePsi( NReal );
+
+      W.State = 3;
+      W.N     = NReal;
+      W.Hash  = HashPatch( lv );
+      W.Cache = CUAPI_GhostBlock_CacheVersion();
+      W.Time  = PrepTime;
+   }
+
+   CUAPI_GhostBlock_Restrict( NPG, GhostBlock[lv].NPatch, UseDens, FaWave );
+
+   Result = (real*)CUAPI_GhostBlock_Host( GB_RESTRICT );
+
+   return true;
+
+#  else
+
+   return false;
+
+#  endif
+
+} // FUNCTION : ELBDM_GhostBlock_Restrict
 
 
 

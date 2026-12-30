@@ -232,6 +232,10 @@ void Flu_FixUp_Restrict( const int FaLv, const int SonFluSg, const int FaFluSg, 
    Mis_CompareRealValue( Time[FaLv], Time[SonLv], __FUNCTION__, true );
 
 
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_ResetPsi( FaLv );
+#  endif
+
    const bool ResFlu  = TVarCC & _TOTAL;
 #  ifdef GRAVITY
    const bool ResPot  = TVarCC & _POTE;

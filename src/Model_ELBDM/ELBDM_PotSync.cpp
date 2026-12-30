@@ -53,9 +53,6 @@ static std::vector<Fluid_t> State_X[NLEVEL];
 static std::vector<char> NearSend[2][NLEVEL];
 static std::vector<char> NearRecv[2][NLEVEL];
 
-// hash values of the patches to be sent before the fix-up operations
-static std::vector<unsigned long> FixUpHash[NLEVEL];
-
 // data to be exchanged on a single level
 struct Exchange_t
 {
@@ -316,64 +313,13 @@ bool ELBDM_PotSync_GetBufferFluid( const int lv, const int FluSg )
 
 
 //-------------------------------------------------------------------------------------------------------
-// Function    :  HashSendPatch
-// Description :  Compute the hash values of all patches in the send list
-//-------------------------------------------------------------------------------------------------------
-static void HashSendPatch( const int lv, std::vector<unsigned long> &Hash )
-{
-
-   const std::vector<int> Disp = GetDisp( amr->LB->SendH_NList[lv] );
-   const int FluSg = amr->FluSg[lv];
-
-   Hash.assign( Disp[MPI_NRank], 0 );
-
-   for (int r=0; r<MPI_NRank; r++)
-   {
-#     pragma omp parallel for schedule( runtime )
-      for (int t=0; t<amr->LB->SendH_NList[lv][r]; t++)
-      {
-         const real   *Data = amr->patch[FluSg][lv][ amr->LB->SendH_IDList[lv][r][t] ]->fluid[0][0][0];
-         unsigned long H    = 1469598103934665603UL;
-
-         for (int c=0; c<NCOMP_TOTAL*CUBE(PS1); c++)
-         {
-            unsigned long Bits = 0;
-            memcpy( &Bits, Data+c, sizeof(real) );
-            H = ( H ^ Bits )*1099511628211UL;
-            H ^= H >> 32;
-         }
-
-         Hash[ Disp[r]+t ] = H;
-      }
-   }
-
-} // FUNCTION : HashSendPatch
-
-
-
-//-------------------------------------------------------------------------------------------------------
-// Function    :  ELBDM_PotSync_FixUp_Begin
-// Description :  Record the data before the fix-up operations
-//
-// Note        :  1. Work together with ELBDM_PotSync_FixUp_End()
-//                2. The buffer patches are already up to date at this point. Fix-up operations only change refined patches and
-//                   patches adjacent to the coarse-fine boundaries.
-//                   --> Only exchange these patches afterward
-//-------------------------------------------------------------------------------------------------------
-void ELBDM_PotSync_FixUp_Begin( const int lv )
-{
-
-   if ( OPT__POT_SYNC_LV > 0  &&  KickBuffer() )   HashSendPatch( lv, FixUpHash[lv] );
-
-} // FUNCTION : ELBDM_PotSync_FixUp_Begin
-
-
-
-//-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_PotSync_FixUp_End
 // Description :  Exchange the data changed by the fix-up operations
 //
-// Note        :  Return false if not applicable --> must invoke Buf_GetBufferData()
+// Note        :  1. Return false if not applicable --> must invoke Buf_GetBufferData()
+//                2. The buffer patches are already up to date before the fix-up operations, which only change refined patches and
+//                   patches adjacent to the coarse-fine boundaries.
+//                   --> Only exchange these patches
 //-------------------------------------------------------------------------------------------------------
 static void Exchange( const std::vector<Exchange_t> &Item );
 
@@ -382,15 +328,21 @@ bool ELBDM_PotSync_FixUp_End( const int lv )
 
    if ( OPT__POT_SYNC_LV <= 0  ||  !KickBuffer()  ||  NCOMP_TOTAL != 3 )   return false;
 
-   std::vector<unsigned long> HashNew;
-   HashSendPatch( lv, HashNew );
-
    std::vector<int>  SendDisp = GetDisp( amr->LB->SendH_NList[lv] );
    std::vector<int>  RecvDisp = GetDisp( amr->LB->RecvH_NList[lv] );
    std::vector<char> SendFlag( SendDisp[MPI_NRank]+1, 0 );
    std::vector<char> RecvFlag( RecvDisp[MPI_NRank]+1, 0 );
 
-   for (size_t t=0; t<HashNew.size(); t++)   SendFlag[t] = ( HashNew[t] != FixUpHash[lv][t] ) ? 2 : 0;
+   for (int r=0; r<MPI_NRank; r++)
+   for (int t=0; t<amr->LB->SendH_NList[lv][r]; t++)
+   {
+      const patch_t *Patch = amr->patch[0][lv][ amr->LB->SendH_IDList[lv][r][t] ];
+      bool Changed         = ( Patch->son != -1 );
+
+      for (int s=0; s<6; s++)    Changed |= ( Patch->flux[s] != NULL );
+
+      SendFlag[ SendDisp[r]+t ] = ( Changed ) ? 2 : 0;
+   }
 
    MPI_Alltoallv( SendFlag.data(), amr->LB->SendH_NList[lv], SendDisp.data(), MPI_CHAR,
                   RecvFlag.data(), amr->LB->RecvH_NList[lv], RecvDisp.data(), MPI_CHAR, MPI_COMM_WORLD );
