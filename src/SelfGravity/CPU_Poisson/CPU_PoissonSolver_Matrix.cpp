@@ -153,6 +153,11 @@ static void Matrix_Solve( real s_Pot[], const real Const )
 
 
 
+// only the functions above are required by CUFLU_ELBDM_GhostBlock.cu
+#ifndef MATRIX_SOLVE_ONLY
+
+
+
 
 //-------------------------------------------------------------------------------------------------------
 // Function    :  CPU/CUPOT_PoissonSolver_Matrix
@@ -252,6 +257,8 @@ void CUPOT_PoissonSolver_MatrixBlock( const real g_Rho_Array[][ CUBE(RHO_NXT) ],
 
 } // FUNCTION : CUPOT_PoissonSolver_MatrixBlock
 #endif // #ifdef __CUDACC__
+
+#endif // #ifndef MATRIX_SOLVE_ONLY
 
 
 

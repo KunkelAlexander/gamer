@@ -114,7 +114,8 @@ __global__ void CUFLU_ELBDMSolver_GramFE_MATMUL( real g_Fluid_In [][FLU_NIN ][ C
                                                  real g_Flux     [][9][NFLUX_TOTAL][ SQR(PS2) ],
                                                  gramfe_matmul_float g_TimeEvo[][ FLU_NXT*2 ],
                                                  const real dt, const real dh, const real Eta, const bool StoreFlux,
-                                                 const bool XYZ, const real MinDens );
+                                                 const bool XYZ, const real MinDens,
+                                      const int g_Group[], const int g_Table[][64], const real g_Blk[][3][ CUBE(PS1) ], const real EtaPreKick );
 #  else // GRAMFE_SCHEME
 #     error : ERROR : unsupported GRAMFE_SCHEME !!
 #  endif // GRAMFE_SCHEME

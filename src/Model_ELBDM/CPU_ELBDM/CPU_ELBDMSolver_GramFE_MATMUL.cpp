@@ -152,6 +152,41 @@ static gramfe_input_complex_type get_output( const gramfe_input_complex_type Out
 #  endif
 }
 
+// data of all patches on GPU --> see CUFLU_ELBDM_GhostBlock_Assemble()
+struct GramFE_Blk_t
+{
+   const int  *Table;                      // indices of the 4^3 blocks of the target patch group
+   const real (*Blk)[3][ CUBE(PS1) ];      // wave function and potential of all blocks (NULL --> use g_Fluid_In[])
+   real        Eta;                        // first half-kick
+};
+
+#ifdef __CUDACC__
+GPU_DEVICE
+static void GramFE_LoadBlk( const GramFE_Blk_t &Input, const uint Idx, real &Re, real &Im )
+{
+
+   const uint i = Idx%FLU_NXT, j = Idx/FLU_NXT%FLU_NXT, k = Idx/SQR(FLU_NXT);
+   const int  B = Input.Table[ ( (k/PS1)*4 + j/PS1 )*4 + i/PS1 ];
+   const int  C = ( (k%PS1)*PS1 + j%PS1 )*PS1 + i%PS1;
+
+   Re = Input.Blk[B][0][C];
+   Im = Input.Blk[B][1][C];
+
+   if ( Input.Eta == (real)0.0 )    return;
+
+   const real Phase = Input.Eta*Input.Blk[B][2][C];
+   const real Cos_P = COS( Phase );
+   const real Sin_P = SIN( Phase );
+   const real Re0   = Re;
+
+   Re = Cos_P*Re0 + Sin_P*Im;
+   Im = Cos_P*Im  - Sin_P*Re0;
+
+} // FUNCTION : GramFE_LoadBlk
+#endif
+
+
+
 GPU_DEVICE
 static void CUFLU_Advance( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
                            real g_Fluid_Out[][FLU_NOUT ][ CUBE(PS2) ],
@@ -162,7 +197,7 @@ static void CUFLU_Advance( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
                            gramfe_matmul_complex_type* s_TimeEvo,
                            const bool FinalOut, const int XYZ, const real MinDens,
                            real g_Flux[][9][NFLUX_TOTAL][ SQR(PS2) ], const bool StoreFlux, const real dh_dt,
-                           gramfe_matmul_complex_type *s_Layer1, gramfe_flux_float s_dMass[][4*PS1] );
+                           gramfe_matmul_complex_type *s_Layer1, gramfe_flux_float s_dMass[][4*PS1], const GramFE_Blk_t Input );
 
 
 
@@ -199,7 +234,8 @@ void CUFLU_ELBDMSolver_GramFE_MATMUL( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT
                                       real g_Flux     [][9][NFLUX_TOTAL][ SQR(PS2) ],
                                       gramfe_matmul_float g_TimeEvo[][ FLU_NXT*2 ],
                                       const real dt, const real dh, const real Eta, const bool StoreFlux,
-                                      const bool XYZ, const real MinDens )
+                                      const bool XYZ, const real MinDens,
+                                      const int g_Group[], const int g_Table[][64], const real g_Blk[][3][ CUBE(PS1) ], const real EtaPreKick )
 #else
 void CPU_ELBDMSolver_GramFE_MATMUL(   real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
                                       real g_Fluid_Out[][FLU_NOUT][ CUBE(PS2) ],
@@ -273,28 +309,41 @@ void CPU_ELBDMSolver_GramFE_MATMUL(   real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT
 // convert the mass transferred across a face to flux
    const real dh_dt = dh/dt;
 
+// load the input data from the patches directly
+   GramFE_Blk_t Input;
+
+#  ifdef __CUDACC__
+   Input.Table = ( g_Blk == NULL ) ? NULL : g_Table[ g_Group[ blockIdx.x ] ];
+   Input.Blk   = g_Blk;
+   Input.Eta   = EtaPreKick;
+#  else
+   Input.Table = NULL;
+   Input.Blk   = NULL;
+   Input.Eta   = (real)0.0;
+#  endif
+
 
    if ( XYZ )
    {
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                                   0,              0, s_In, s_Out, s_TimeEvo, false, 0, MinDens,
-                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass, Input );
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                      FLU_GHOST_SIZE,              0, s_In, s_Out, s_TimeEvo, false, 3, MinDens,
-                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass, Input );
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                      FLU_GHOST_SIZE, FLU_GHOST_SIZE, s_In, s_Out, s_TimeEvo, true,  6, MinDens,
-                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass, Input );
    } else {
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                                   0,              0, s_In, s_Out, s_TimeEvo, false, 6, MinDens,
-                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass, Input );
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                                   0, FLU_GHOST_SIZE, s_In, s_Out, s_TimeEvo, false, 3, MinDens,
-                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass, Input );
       CUFLU_Advance( g_Fluid_In, g_Fluid_Out, NPatchGroup,
                      FLU_GHOST_SIZE, FLU_GHOST_SIZE, s_In, s_Out, s_TimeEvo, true,  0, MinDens,
-                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass );
+                     g_Flux, StoreFlux, dh_dt, s_Layer1, s_dMass, Input );
    }
 
 } // FUNCTION : CUFLU_ELBDMSolver_GramFE_MATMUL
@@ -342,7 +391,7 @@ void CUFLU_Advance( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
                     const bool FinalOut,
                     const int XYZ, const real MinDens,
                     real g_Flux[][9][NFLUX_TOTAL][ SQR(PS2) ], const bool StoreFlux, const real dh_dt,
-                    gramfe_matmul_complex_type *s_Layer1, gramfe_flux_float s_dMass[][4*PS1] )
+                    gramfe_matmul_complex_type *s_Layer1, gramfe_flux_float s_dMass[][4*PS1], const GramFE_Blk_t Input )
 {
 
    const uint size_j       = FLU_NXT -  j_gap * 2; // number of y-columns to be updated
@@ -429,10 +478,22 @@ void CUFLU_Advance( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT) ],
                Idx1 = get1D1( k, j, si, XYZ );
                Idx2 = get1D1( k, j, sm, XYZ );
 
-               const real Re1 = g_Fluid_In[bx][0][Idx1];
-               const real Im1 = g_Fluid_In[bx][1][Idx1];
-               const real Re2 = g_Fluid_In[bx][0][Idx2];
-               const real Im2 = g_Fluid_In[bx][1][Idx2];
+               real Re1, Im1, Re2, Im2;
+
+//             first sweep: all cells are only used once
+               if ( Input.Blk != NULL  &&  j_gap == 0  &&  k_gap == 0 )
+               {
+                  GramFE_LoadBlk( Input, Idx1, Re1, Im1 );
+                  GramFE_LoadBlk( Input, Idx2, Re2, Im2 );
+               }
+
+               else
+               {
+                  Re1 = g_Fluid_In[bx][0][Idx1];
+                  Im1 = g_Fluid_In[bx][1][Idx1];
+                  Re2 = g_Fluid_In[bx][0][Idx2];
+                  Im2 = g_Fluid_In[bx][1][Idx2];
+               }
 
                if ( FluxPass ) {
                   s_In[sj][ IN_IDX(si) ] = { Re1, Im1 };

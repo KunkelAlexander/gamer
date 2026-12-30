@@ -103,7 +103,8 @@ void CUFLU_ELBDMSolver_GramFE_MATMUL( real g_Fluid_In [][FLU_NIN ][ CUBE(FLU_NXT
                                       real g_Flux     [][9][NFLUX_TOTAL][ SQR(PS2) ],
                                       gramfe_matmul_float g_Evolve[][ FLU_NXT*2 ],
                                       const real dt, const real _dh, const real Eta, const bool StoreFlux,
-                                      const bool XYZ, const real MinDens );
+                                      const bool XYZ, const real MinDens,
+                                      const int g_Group[], const int g_Table[][64], const real g_Blk[][3][ CUBE(PS1) ], const real EtaPreKick );
 #else
 #  error : ERROR : unsupported GRAMFE_SCHEME !!
 #endif // GRAMFE_SCHEME
@@ -720,7 +721,14 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
 
 //    collect the input data including ghost zones and apply the first half-kick
 #     if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
-      if ( GhostBlock_FluPending != NULL )
+//    --> the solver loads the data from the patches directly if possible
+#     if ( WAVE_SCHEME == WAVE_GRAMFE  &&  GRAMFE_SCHEME == GRAMFE_MATMUL )
+      const bool LoadBlk = ( GhostBlock_FluPending != NULL );
+#     else
+      const bool LoadBlk = false;
+#     endif
+
+      if ( GhostBlock_FluPending != NULL  &&  !LoadBlk )
          CUFLU_ELBDM_GhostBlock_Assemble <<< NPatch_per_Stream[s], 256, 0, Stream[s] >>>
             ( d_Flu_Array_F_In + UsedPatch[s],
               d_GB_Group[0]    + UsedPatch[s],
@@ -772,7 +780,15 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
               d_Flu_Array_F_Out + UsedPatch[s],
               d_Flux_Array      + UsedPatch[s],
               d_Flu_TimeEvo,
-              dt, dh, ELBDM_Eta, StoreFlux && OPT__GRAMFE_UNITARY, XYZ, MinDens );
+              dt, dh, ELBDM_Eta, StoreFlux && OPT__GRAMFE_UNITARY, XYZ, MinDens,
+#             if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
+              d_GB_Group[0] + UsedPatch[s],
+              ( LoadBlk ) ? (const int  (*)[64])            CUAPI_GhostBlock_Device( GB_TABLE ) : NULL,
+              ( LoadBlk ) ? (const real (*)[3][ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_BLK   ) : NULL,
+              GhostBlock_FluEta );
+#             else
+              NULL, NULL, NULL, (real)0.0 );
+#             endif
 #     else
 #        error : ERROR : unsupported GRAMFE_SCHEME !!
 #     endif // GRAMFE_SCHEME

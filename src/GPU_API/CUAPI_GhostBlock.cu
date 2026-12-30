@@ -70,6 +70,12 @@ __global__ void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], co
                                                const real g_CrsPot[][2][ CUBE(PS1) ], const int g_Nbr[][27], const int NPatch,
                                                const real WO0, const real WN0, const real WO1, const real WN1,
                                                const real RhoSubtract, const real Const );
+__global__ void CUPOT_ELBDM_GhostBlock_Solve( real g_PotOut[][ CUBE(PS1) ], const int g_Group[], const int g_LocalPos[],
+                                               const int g_Table[][64], const real g_OldPot[][ CUBE(PS1) ], const int OldStride,
+                                               const int OldOffset, const real g_Dens[][ CUBE(PS1) ],
+                                               const real g_CrsPot[][2][ CUBE(PS1) ], const int g_Nbr[][27], const int NPatch,
+                                               const real WO0, const real WN0, const real WO1, const real WN1,
+                                               const real RhoSubtract, const real Const );
 __global__ void CUPOT_PoissonSolver_MatrixBlock( const real g_Rho_Array[][ CUBE(RHO_NXT) ], real g_Pot_Array_Out[][ CUBE(PS1) ],
                                                  const real Const );
 #endif
@@ -963,7 +969,6 @@ void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickC
 {
 
 #  if ( RHO_NXT == 16 )
-   real       (*d_Rho   )      [ CUBE(RHO_NXT) ] = (real (*)      [ CUBE(RHO_NXT) ])GB_Select( GB_RHO    ).d;
    real       (*d_NewPot)      [ CUBE(PS1)     ] = (real (*)      [ CUBE(PS1)     ])GB_Select( GB_NEWPOT ).d;
    const real (*d_OldPot)      [ CUBE(PS1)     ] = (real (*)      [ CUBE(PS1)     ])GB_Select( ( GhostBlock_OldPot ) ? GB_OLDPOT  : GB_BLK  ).d;
    const real (*d_Dens  )      [ CUBE(PS1)     ] = (real (*)      [ CUBE(PS1)     ])GB_Select( ( KickCorr          ) ? GB_KICKSRC : GB_DENS ).d;
@@ -973,18 +978,11 @@ void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickC
    const int   *d_Group                          = (int   *                        )GB_Select( GB_GROUP  ).d;
    const int   *d_LocalPos                       = (int   *                        )GB_Select( GB_LOCALPOS ).d;
 
-   for (int Disp=0; Disp<NPG; Disp+=GB_NPG_BATCH)
-   {
-      const int NBlock = 8*MIN( GB_NPG_BATCH, NPG-Disp );
-
-      CUPOT_ELBDM_GhostBlock_Source <<< NBlock, 256, 0, Stream[0] >>>
-         ( d_Rho, d_Group+Disp, d_LocalPos, d_Table, d_OldPot, ( GhostBlock_OldPot ) ? 1 : 3, ( GhostBlock_OldPot ) ? 0 : 2, d_Dens,
-           d_CrsPot, d_Nbr, GhostBlock_NPatch, GhostBlock_PotPara[0], GhostBlock_PotPara[1], GhostBlock_PotPara[2],
-           GhostBlock_PotPara[3], GhostBlock_PotPara[4], Const );
-
-      CUPOT_PoissonSolver_MatrixBlock <<< NBlock, SQR(RHO_NXT), 0, Stream[0] >>>
-         ( d_Rho, d_NewPot+8*Disp, Const );
-   }
+   if ( NPG > 0 )
+   CUPOT_ELBDM_GhostBlock_Solve <<< 8*NPG, SQR(RHO_NXT), 0, Stream[0] >>>
+      ( d_NewPot, d_Group, d_LocalPos, d_Table, d_OldPot, ( GhostBlock_OldPot ) ? 1 : 3, ( GhostBlock_OldPot ) ? 0 : 2, d_Dens,
+        d_CrsPot, d_Nbr, GhostBlock_NPatch, GhostBlock_PotPara[0], GhostBlock_PotPara[1], GhostBlock_PotPara[2],
+        GhostBlock_PotPara[3], GhostBlock_PotPara[4], Const );
 
    if ( NPG > 0  &&  Download )
    CUDA_CHECK_ERROR(  cudaMemcpyAsync( ( Result == NULL ) ? GB_Select( GB_NEWPOT ).h : Result, d_NewPot, (size_t)8*NPG*CUBE(PS1)*sizeof(real),

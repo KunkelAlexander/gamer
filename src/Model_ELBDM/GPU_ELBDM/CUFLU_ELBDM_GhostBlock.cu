@@ -1,4 +1,9 @@
 #include "CUFLU.h"
+#include "CUPOT.h"
+
+// Matrix_Solve()
+#define MATRIX_SOLVE_ONLY
+#include "../../SelfGravity/CPU_Poisson/CPU_PoissonSolver_Matrix.cpp"
 
 #if ( defined GPU  &&  MODEL == ELBDM  &&  defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
 
@@ -1719,8 +1724,8 @@ void CUFLU_ELBDM_GhostBlock_Assemble( real g_Fluid[][FLU_NIN][ CUBE(FLU_NXT) ], 
 //                RhoSubtract : Background density
 //                Const       : (Coefficient in front of the RHS in the Poisson eq.)*dh^2
 //-------------------------------------------------------------------------------------------------------
-__global__
-void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_Group[], const int g_LocalPos[],
+__device__ static __forceinline__
+void GB_Source( real Rho[], const int g_Group[], const int g_LocalPos[],
                                     const int g_Table[][64], const real g_OldPot[][ CUBE(PS1) ], const int OldStride,
                                     const int OldOffset, const real g_Dens[][ CUBE(PS1) ],
                                     const real g_CrsPot[][2][ CUBE(PS1) ], const int g_Nbr[][27], const int NPatch,
@@ -1780,7 +1785,7 @@ void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_G
          const real Quad  = F2 - (real)4.0*F1 + (real)18.0*C;
          const real Mixed = E  - (real)4.0*F1 + (real)12.0*C;
 
-         g_Rho[P][ k*SQR(RHO_NXT) + n ] = C - RhoSubtract + (real)( 1.0/12.0 )*Lap + (real)( 1.0/360.0 )*Quad
+         Rho[ k*SQR(RHO_NXT) + n ] = C - RhoSubtract + (real)( 1.0/12.0 )*Lap + (real)( 1.0/360.0 )*Quad
                                         + (real)( 2.0/360.0 + 1.0/180.0 )*Mixed;
       }
 
@@ -1879,13 +1884,67 @@ void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_G
          t[d1] = n%RHO_NXT;
          t[d2] = n/RHO_NXT;
 
-         g_Rho[P][ ( t[2]*RHO_NXT + t[1] )*RHO_NXT + t[0] ] -= Sum*(real)( 1.0/30.0 )/Const;
+         Rho[ ( t[2]*RHO_NXT + t[1] )*RHO_NXT + t[0] ] -= Sum*(real)( 1.0/30.0 )/Const;
       }
       __syncthreads();
    } // d0, Side
    }
 
+} // FUNCTION : GB_Source
+
+
+
+__global__
+void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_Group[], const int g_LocalPos[],
+                                    const int g_Table[][64], const real g_OldPot[][ CUBE(PS1) ], const int OldStride,
+                                    const int OldOffset, const real g_Dens[][ CUBE(PS1) ],
+                                    const real g_CrsPot[][2][ CUBE(PS1) ], const int g_Nbr[][27], const int NPatch,
+                                    const real WO0, const real WN0, const real WO1, const real WN1,
+                                    const real RhoSubtract, const real Const )
+{
+
+   GB_Source( g_Rho[ blockIdx.x ], g_Group, g_LocalPos, g_Table, g_OldPot, OldStride, OldOffset, g_Dens, g_CrsPot, g_Nbr, NPatch, WO0, WN0, WO1, WN1,
+              RhoSubtract, Const );
+
 } // FUNCTION : CUPOT_ELBDM_GhostBlock_Source
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUPOT_ELBDM_GhostBlock_Solve
+// Description :  CUPOT_ELBDM_GhostBlock_Source() + CUPOT_PoissonSolver_MatrixBlock()
+//
+// Note        :  The source term is only stored in shared memory, which avoids writing it to and loading it from the global memory
+//
+// Parameter   :  g_PotOut : Potential
+//                Others   : See CUPOT_ELBDM_GhostBlock_Source()
+//-------------------------------------------------------------------------------------------------------
+__global__
+void CUPOT_ELBDM_GhostBlock_Solve( real g_PotOut[][ CUBE(PS1) ], const int g_Group[], const int g_LocalPos[],
+                                    const int g_Table[][64], const real g_OldPot[][ CUBE(PS1) ], const int OldStride,
+                                    const int OldOffset, const real g_Dens[][ CUBE(PS1) ],
+                                    const real g_CrsPot[][2][ CUBE(PS1) ], const int g_Nbr[][27], const int NPatch,
+                                    const real WO0, const real WN0, const real WO1, const real WN1,
+                                    const real RhoSubtract, const real Const )
+{
+
+   __shared__ real s_Pot[ CUBE(RHO_NXT) ];
+
+   GB_Source( s_Pot, g_Group, g_LocalPos, g_Table, g_OldPot, OldStride, OldOffset, g_Dens, g_CrsPot, g_Nbr, NPatch, WO0, WN0, WO1, WN1,
+              RhoSubtract, Const );
+
+   Matrix_Solve( s_Pot, Const );
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const int i = t%PS1     + RHO_GHOST_SIZE;
+      const int j = t/PS1%PS1 + RHO_GHOST_SIZE;
+      const int k = t/SQR(PS1) + RHO_GHOST_SIZE;
+
+      g_PotOut[ blockIdx.x ][t] = s_Pot[ ( k*RHO_NXT + j )*RHO_NXT + i ];
+   }
+
+} // FUNCTION : CUPOT_ELBDM_GhostBlock_Solve
 #endif // #if ( RHO_NXT == 16 )
 
 

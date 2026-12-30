@@ -5032,8 +5032,7 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
    const int SendSuccess = Success;
 
    Success = Success  &&  CUAPI_GhostBlock_Allocate( GB_GROUP,  (size_t)NPG*sizeof(int) )
-                      &&  CUAPI_GhostBlock_Allocate( GB_NEWPOT, GB.NPatch*BlockSize )
-                      &&  CUAPI_GhostBlock_Allocate( GB_RHO,    (size_t)8*GB_NPG_BATCH*CUBE(RHO_NXT)*sizeof(real), false );
+                      &&  CUAPI_GhostBlock_Allocate( GB_NEWPOT, GB.NPatch*BlockSize );
    if ( KickCorr )
    Success = Success  &&  CUAPI_GhostBlock_Allocate( GB_KICKSRC, ( GB.NPatch + GB.NCF )*BlockSize, false )
                       &&  CUAPI_GhostBlock_Allocate( GB_CRSDENS, SL.NSlot*BlockSize )
