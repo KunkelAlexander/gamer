@@ -932,7 +932,8 @@
 #  define GB_LVPHI        23       // Phi and Psi of all patches on each level
 #  define GB_LVCORR       24
 #  define GB_RESTRICT     25       // results of the restriction
-#  define GB_NARRAY       26
+#  define GB_BAD          26       // ghost blocks with unphysical results
+#  define GB_NARRAY       27
 #  define GB_NPG_BATCH    512      // number of patch groups updated by each launch of the Poisson solver
 #endif
 

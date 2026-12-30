@@ -129,6 +129,9 @@ const std::vector<int> *ELBDM_PotSync_GetPatchList( const int lv )
 
 } // FUNCTION : ELBDM_PotSync_GetPatchList
 
+// real patches whose potential is estimated instead of being solved in the middle of a coarse step
+const std::vector<int> *ELBDM_PotSync_GetEstimated( const int lv )  {  return &EstPID[lv];  }
+
 
 
 //-------------------------------------------------------------------------------------------------------

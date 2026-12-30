@@ -11,12 +11,17 @@ __global__ void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1
                                                        const real g_CrsPsi[][2][2][ CUBE(PS1) ], const real g_CrsPot[][2][ CUBE(PS1) ],
                                                        const int g_Nbr[][27], const int g_CF[][2], const GB_Matrix_t Matrix,
                                                        const GB_Hermite_t Hermite, const int Block0, const int IntTime );
+__global__ void CUFLU_ELBDM_GhostBlock_InterpolateFluid( real g_Blk[][3][ CUBE(PS1) ], real g_Dens[][ CUBE(PS1) ], int g_Bad[],
+                                                         const real g_CrsFlu[][2][2][ CUBE(PS1) ], const int g_Nbr[][27],
+                                                         const int g_CF[][2], const GB_Matrix_t Matrix, const int Block0,
+                                                         const real WO, const real WN );
 __global__ void CUFLU_ELBDM_GhostBlock_CombinePot( real g_CrsPot[][2][ CUBE(PS1) ], const real g_Phi0[][ CUBE(PS1) ],
                                                    const real g_Phi1[][ CUBE(PS1) ], const real g_Corr0[][ CUBE(PS1) ],
                                                    const real g_Corr1[][ CUBE(PS1) ], const real C0, const real C1 );
 __global__ void CUFLU_ELBDM_GhostBlock_LoadBlock( real g_Blk[][3][ CUBE(PS1) ], const real g_WavePsi[][2][ CUBE(PS1) ],
                                                   const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int NReal,
                                                   const real EtaDt, const real COld, const real CNew, const bool Dens );
+__global__ void CUFLU_ELBDM_GhostBlock_StorePot( real g_Pot[][ CUBE(PS1) ], const real g_NewPot[][ CUBE(PS1) ], const int g_Group[] );
 __global__ void CUFLU_ELBDM_GhostBlock_Restrict( real g_Out[][3][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ],
                                                  const int g_Table[][64], const int NPatch, const bool UseDens, const bool FaWave );
 __global__ void CUFLU_ELBDM_GhostBlock_InterpolatePot( real g_Blk[][3][ CUBE(PS1) ], const real g_CrsPot[][2][ CUBE(PS1) ],
@@ -372,6 +377,27 @@ void CUAPI_GhostBlock_StorePsi( const int NReal )
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_StorePot
+// Description :  Copy the results of the Poisson solver from GB_NEWPOT to the target array (GB_LVPHI or GB_LVCORR)
+//
+// Parameter   :  NPG : Number of patch groups listed in GB_GROUP
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_StorePot( const int ID, const int NPG )
+{
+
+   if ( NPG > 0 )
+   CUFLU_ELBDM_GhostBlock_StorePot <<< 8*NPG, 256, 0, Stream[0] >>>
+      ( (real (*)[ CUBE(PS1) ])GB_Select( ID        ).d,
+        (real (*)[ CUBE(PS1) ])GB_Select( GB_NEWPOT ).d,
+        (int   *              )GB_Select( GB_GROUP  ).d );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_StorePot
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUAPI_GhostBlock_Restrict
 // Description :  Launch CUFLU_ELBDM_GhostBlock_Restrict() for all patch groups and wait for the results
 //-------------------------------------------------------------------------------------------------------
@@ -464,10 +490,11 @@ int *CUAPI_GhostBlock_GetGroupArray( const int Solver, const int ArrayID )
 //                KDK      : Whether the KDK scheme is adopted
 //                Others   : See CUFLU_ELBDM_GhostBlock_InterpolatePsi/Pot()
 //                Psi/Dens/Pot : Compute the wave function/density/potential
+//                FaFluid  : The parent level uses the fluid scheme --> the host array GB_BAD labels unphysical results
 //-------------------------------------------------------------------------------------------------------
 void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int IntTime, const double Weight, const double EtaDt,
                                    const double Kin, const bool KDK, const real WO, const real WN, const bool Quad,
-                                   const bool Psi, const bool Dens, const bool Pot )
+                                   const bool Psi, const bool Dens, const bool Pot, const bool FaFluid )
 {
 
    real       (*d_Blk   )[3]   [ CUBE(PS1) ] = (real (*)[3]   [ CUBE(PS1) ])GB_Select( GB_BLK ).d;
@@ -477,7 +504,20 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
    const int  (*d_Nbr   )[27]                = (int  (*)[27]               )GB_Select( GB_NBR ).d;
    const int  (*d_CF    )[2]                 = (int  (*)[2]                )GB_Select( GB_CF ).d;
 
-   if ( NCF > 0  &&  ( Psi || Dens ) )
+   if ( NCF > 0  &&  ( Psi || Dens )  &&  FaFluid )
+   {
+      GB_Matrix_t Matrix;
+
+      memcpy( Matrix.M, GB_Select( GB_MATRIX ).h, sizeof(Matrix.M) );
+
+      CUFLU_ELBDM_GhostBlock_InterpolateFluid <<< NCF, 144, 0, Stream[0] >>>
+         ( ( Psi )?d_Blk:NULL, ( Dens )?d_Dens:NULL, (int*)GB_Select( GB_BAD ).d, d_CrsPsi, d_Nbr, d_CF, Matrix, Block0, WO, WN );
+
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_BAD ).h, GB_Select( GB_BAD ).d, NCF*sizeof(int),
+                                          cudaMemcpyDeviceToHost, Stream[0] )  );
+   }
+
+   if ( NCF > 0  &&  ( Psi || Dens )  &&  !FaFluid )
    {
       GB_Matrix_t  Matrix;
       GB_Hermite_t Hermite;

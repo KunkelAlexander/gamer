@@ -17,6 +17,7 @@
 
 #define GB_CRS_GHOST  4
 #define GB_CRS_NXT    12
+#define GB_FLU_REF    ( ( 5*GB_CRS_NXT + 5 )*GB_CRS_NXT + 5 )   // central cell of the coarse region of a ghost block
 #define GB_N          32                                 // PS2 + 2*8
 #define GB_POT_NXT    ( PS1 + 2*( RHO_GHOST_SIZE+1 ) )   // potential including the boundary layer of the matrix Poisson solver
 
@@ -357,6 +358,88 @@ void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1) ], real g
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_InterpolateFluid
+// Description :  Wave function of the ghost blocks next to a fluid level
+//
+// Note        :  1. Linear interpolation of density and phase in time, and the same matrices in space as
+//                   CUFLU_ELBDM_GhostBlock_InterpolatePsi()
+//                   --> never unwrap the phase, which can change by any amount between adjacent cells in fast flows
+//                2. Subtract the phase of a central cell from all cells to reduce the rounding errors
+//                3. Ghost blocks with unphysical results will be computed again by CPU
+//
+// Parameter   :  g_CrsFlu : Same as g_CrsPsi in CUFLU_ELBDM_GhostBlock_InterpolatePsi() but for density and phase
+//                g_Bad    : 1 --> the results are unphysical
+//                WO/WN    : Weights of the old/new times
+//                Others   : See CUFLU_ELBDM_GhostBlock_InterpolatePsi()
+//-------------------------------------------------------------------------------------------------------
+__global__
+void CUFLU_ELBDM_GhostBlock_InterpolateFluid( real g_Blk[][3][ CUBE(PS1) ], real g_Dens[][ CUBE(PS1) ], int g_Bad[],
+                                              const real g_CrsFlu[][2][2][ CUBE(PS1) ], const int g_Nbr[][27],
+                                              const int g_CF[][2], const GB_Matrix_t Matrix, const int Block0,
+                                              const real WO, const real WN )
+{
+
+   __shared__ real s_Flu[2][ CUBE(GB_CRS_NXT) ];
+   __shared__ real s_Ref;
+
+   const int  P   = blockIdx.x;
+   const int  Oct = g_CF[P][1];
+   const int *Nbr = g_Nbr[ g_CF[P][0] ];
+
+   if ( threadIdx.x == 0 )    g_Bad[P] = 0;
+
+   for (int n=threadIdx.x; n<CUBE(GB_CRS_NXT); n+=blockDim.x)
+   {
+      int Slot, Cell;
+      GB_CoarseIdx( n%GB_CRS_NXT, n/GB_CRS_NXT%GB_CRS_NXT, n/SQR(GB_CRS_NXT), Oct, Nbr, Slot, Cell );
+
+      for (int v=0; v<2; v++)
+      {
+//       avoid accessing invalid data at the unnecessary time
+         real Sum = (real)0.0;
+         if ( WO != (real)0.0 )  Sum += WO*g_CrsFlu[Slot][0][v][Cell];
+         if ( WN != (real)0.0 )  Sum += WN*g_CrsFlu[Slot][1][v][Cell];
+
+         s_Flu[v][n] = Sum;
+      }
+
+      if ( n == GB_FLU_REF )  s_Ref = s_Flu[1][n];
+   }
+
+   __syncthreads();
+
+   for (int n=threadIdx.x; n<CUBE(GB_CRS_NXT); n+=blockDim.x)  s_Flu[1][n] -= s_Ref;
+
+   __syncthreads();
+
+   GB_Interpolate<0>( s_Flu, Matrix );
+   GB_Interpolate<1>( s_Flu, Matrix );
+   GB_Interpolate<2>( s_Flu, Matrix );
+
+   for (int n=threadIdx.x; n<CUBE(PS1); n+=blockDim.x)
+   {
+      const int  t    = ( n/SQR(PS1)*GB_CRS_NXT + n/PS1%PS1 )*GB_CRS_NXT + n%PS1;
+      const real Dens = s_Flu[0][t];
+      const real Phas = s_Flu[1][t] + s_Ref;
+
+      if (  !( Dens >= (real)0.0 )  ||  Phas != Phas  )  g_Bad[P] = 1;
+
+      if ( g_Blk != NULL )
+      {
+         const real Amp = SQRT( Dens );
+
+         g_Blk[Block0+P][0][n] = Amp*COS( Phas );
+         g_Blk[Block0+P][1][n] = Amp*SIN( Phas );
+      }
+
+      if ( g_Dens != NULL )   g_Dens[Block0+P][n] = Dens;
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_InterpolateFluid
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_StoreDensity
 // Description :  Store the density of the evolved wave function patch by patch for the Poisson solver
 //
@@ -690,6 +773,26 @@ __global__ void CUFLU_ELBDM_GhostBlock_Restrict( real g_Out[][3][ CUBE(PS1) ], c
    }
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_Restrict
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_StorePot
+// Description :  Store the results of the Poisson solver in the target patch groups patch by patch
+//
+// Parameter   :  g_Pot    : Array to store the potential of all patches
+//                g_NewPot : Results of the Poisson solver
+//                g_Group  : Indices of the target patch groups
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_StorePot( real g_Pot[][ CUBE(PS1) ], const real g_NewPot[][ CUBE(PS1) ], const int g_Group[] )
+{
+
+   const int B   = blockIdx.x;
+   const int PID = 8*g_Group[B/8] + B%8;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Pot[PID][t] = g_NewPot[B][t];
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_StorePot
 
 
 

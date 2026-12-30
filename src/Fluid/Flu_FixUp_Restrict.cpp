@@ -439,8 +439,7 @@ void Flu_FixUp_Restrict( const int FaLv, const int SonFluSg, const int FaFluSg, 
                if ( !amr->use_wave_flag[FaLv] && ELBDM_MATCH_PHASE )
 //                the phase of the previous sandglass can be invalid (e.g., on patches created after that sandglass was filled)
 //                --> fall back to the current father phase, which is the best available reference for the unwrapping
-                  avgphase = ELBDM_UnwrapPhase( ( FABS(OldPFaPtr[k][j][i]) < (real)1.0e30 ) ? OldPFaPtr[k][j][i] : PFaPtr[k][j][i],
-                                                avgphase );
+                  avgphase = ELBDM_MatchPhase( OldPFaPtr[k][j][i], PFaPtr[k][j][i], avgphase );
 
                if ( !amr->use_wave_flag[FaLv] ) {
                   if ( TVarCC & _DENS )   DFaPtr[k][j][i] = avgdens;
@@ -564,8 +563,7 @@ void Flu_FixUp_Restrict( const int FaLv, const int SonFluSg, const int FaFluSg, 
                if ( !amr->use_wave_flag[FaLv] && ELBDM_MATCH_PHASE ) {
 //                the phase of the previous sandglass can be invalid (e.g., on patches created after that sandglass was filled)
 //                --> fall back to the current father phase, which is the best available reference for the unwrapping
-                  avgphase = ELBDM_UnwrapPhase( ( FABS(OldPFaPtr[kk][jj][ii]) < (real)1.0e30 ) ? OldPFaPtr[kk][jj][ii] : PFaPtr[kk][jj][ii],
-                                                avgphase );
+                  avgphase = ELBDM_MatchPhase( OldPFaPtr[kk][jj][ii], PFaPtr[kk][jj][ii], avgphase );
                }
 
                if ( !amr->use_wave_flag[FaLv] ) {

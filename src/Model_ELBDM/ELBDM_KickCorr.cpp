@@ -39,6 +39,7 @@ int ELBDM_KickCorr_Mode = 0;
 real (*ELBDM_KickCorr_Result)[PS1][PS1][PS1] = NULL;
 
 const std::vector<int> *ELBDM_PotSync_GetPatchList( const int lv );
+const std::vector<int> *ELBDM_PotSync_GetEstimated( const int lv );
 void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List );
 
 // Psi of the real patches stored before changing the patch indices
@@ -449,7 +450,13 @@ void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int
       for (int t=0; t<CUBE(PS1); t++)  Phi[t] = Pot[t] + C*Psi[t];
    }
 
-   Epoch    [0][lv][Sg] = ++ EpochNow;
+   std::vector<int> Changed;
+   for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)   if ( !Correct[PID] )  Changed.push_back( PID );
+
+   Epoch[0][lv][Sg] = ++ EpochNow;
+
+   ELBDM_GhostBlock_UpdatePot( lv, 1, RealEpoch[0][lv][Sg], EpochNow, Changed );
+
    RealEpoch[0][lv][Sg] = EpochNow;
 
 } // FUNCTION : ELBDM_KickCorr_UpdatePhi
@@ -1247,6 +1254,8 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       Epoch   [1][lv][Sg] = Epoch[1][lv][SgOld];
       RealEpoch[0][lv][Sg] = EpochNow;
       RealEpoch[1][lv][Sg] = RealEpoch[1][lv][SgOld];
+
+      ELBDM_GhostBlock_RecordPot( lv, 1, EpochNow, ( List == NULL ) ? NULL : ELBDM_PotSync_GetEstimated( lv ) );
 
       Pool_Delete( OldPsi );
 

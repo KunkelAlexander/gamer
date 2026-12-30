@@ -117,9 +117,7 @@ static void StoreFather( const int FaLv, const int FaFluSg, const real (*FaOut)[
             {
 //             the phase of the previous sandglass can be invalid on newly created patches
 //             --> use the current phase instead; do not match anything if that is invalid too (e.g., during initialisation)
-               const bool UseOld = ( OldValid  &&  FABS(OldPha[k][j][i]) < (real)1.0e30 );
-               const real Ref    = ( UseOld ) ? OldPha[k][j][i] : NewPha[k][j][i];
-               if ( FABS(Ref) < (real)1.0e30 )   Phase = ELBDM_UnwrapPhase( Ref, Phase );
+               Phase = ELBDM_MatchPhase( ( OldValid ) ? OldPha[k][j][i] : (real)HUGE_NUMBER, NewPha[k][j][i], Phase );
             }
 
             NewPha[k][j][i] = Phase;

@@ -7,6 +7,7 @@
 #include "Typedef.h"
 #include "AMR.h"
 #include "GatherTree.h"
+#include <vector>
 
 // Auxiliary
 void Aux_Check_MemFree( const double MinMemFree_Total, const char *comment );
@@ -503,8 +504,9 @@ void ELBDM_GhostBlock_Assemble( const int lv, const double PrepTime, const int N
                                 real Psi[][2][ CUBE(PS2+2*PS1) ], real Pot[][ CUBE(PS2+2*PS1) ] );
 void ELBDM_GhostBlock_RecordKick( const int lv, const double Time_t, const double dt, const int PotSg );
 bool ELBDM_GhostBlock_Restrict( const int lv, const double PrepTime, const bool UseDens, const bool FaWave, const real *&Result );
+void ELBDM_GhostBlock_UpdatePot( const int lv, const int Mode, const long OldVersion, const long NewVersion, const std::vector<int> &Changed );
 void ELBDM_GhostBlock_ResetPsi( const int lv );
-void ELBDM_GhostBlock_RecordPot( const int lv, const int Mode, const long Version );
+void ELBDM_GhostBlock_RecordPot( const int lv, const int Mode, const long Version, const std::vector<int> *Estimated=NULL );
 bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool UsePot );
 bool ELBDM_GhostBlock_OnGPU( const int lv, const double PrepTime );
 bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, const double TimeOld );
@@ -695,6 +697,7 @@ bool ELBDM_GravityKick( const int lv, const double dt, const int SaveSg_Flu );
 void   ELBDM_PotSync_Solve( const int SyncLv, const double Time_t );
 void   ELBDM_CoveredDensity( const int lv, const int FluSgNew, const int FluSgOld, const bool Buffer );
 real   ELBDM_UnwrapPhase( const real Phase_Ref, const real Phase_Wrapped );
+real   ELBDM_MatchPhase( const real Phase_Old, const real Phase_New, const real Phase );
 real   ELBDM_SetTaylor3Coeff( const real dt, const real dh, const real Eta );
 void   ELBDM_RemoveMotionCM();
 void   ELBDM_DerivedField( real Out[], const real In[], const int FieldID, const int Dir, const int NGhost, const real dh );
@@ -809,6 +812,7 @@ int   CUAPI_GhostBlock_AllocVersion();
 void  CUAPI_GhostBlock_CombinePot( const int NSlot, const int Loc[2], const int LocC[2], const real C0, const real C1 );
 void  CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew, const bool Dens );
 void  CUAPI_GhostBlock_StorePsi( const int NReal );
+void  CUAPI_GhostBlock_StorePot( const int ID, const int NPG );
 void  CUAPI_GhostBlock_Restrict( const int NPG, const int NPatch, const bool UseDens, const bool FaWave );
 void  CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset, const int Stride, const int NBlock,
                              const size_t BlockSize );
@@ -821,7 +825,7 @@ void  CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NBy
 int  *CUAPI_GhostBlock_GetGroupArray( const int Solver, const int ArrayID );
 void  CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int IntTime, const double Weight, const double EtaDt,
                                     const double Kin, const bool KDK, const real WO, const real WN, const bool Quad,
-                                    const bool Psi, const bool Dens, const bool Pot );
+                                    const bool Psi, const bool Dens, const bool Pot, const bool FaFluid );
 void  CUAPI_GhostBlock_Free();
 #endif
 #ifdef GRAVITY

@@ -71,4 +71,41 @@ real ELBDM_UnwrapPhase( const real Phase_Ref, const real Phase_Wrapped )
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_MatchPhase
+// Description :  Add the multiple of 2*PI to the phase restricted from the wave level to match the phase on the fluid level
+//
+// Note        :  1. Match the phase at the previous step
+//                2. The phase can change by more than PI in a step in fast flows and deep potentials
+//                   --> match the phase evolved by the fluid scheme instead if both solutions agree with each other
+//                3. The phase at the previous step can be invalid on patches created after that step
+//
+// Parameter   :  Phase_Old : Phase at the previous step
+//                Phase_New : Phase evolved by the fluid scheme
+//                Phase     : Phase to be matched
+//
+// Return      :  Matched phase
+//-------------------------------------------------------------------------------------------------------
+real ELBDM_MatchPhase( const real Phase_Old, const real Phase_New, const real Phase )
+{
+
+   const bool OldValid = ( FABS( Phase_Old ) < (real)1.0e30 );
+   const bool NewValid = ( FABS( Phase_New ) < (real)1.0e30 );
+
+   if ( OldValid  &&  NewValid  &&  FABS( Phase_New - Phase_Old ) > (real)2.0 )
+   {
+      const real Phase_Evolved = ELBDM_UnwrapPhase( Phase_New, Phase );
+
+      if ( FABS( Phase_Evolved - Phase_New ) < (real)0.5 )     return Phase_Evolved;
+   }
+
+   if ( OldValid )   return ELBDM_UnwrapPhase( Phase_Old, Phase );
+   if ( NewValid )   return ELBDM_UnwrapPhase( Phase_New, Phase );
+
+   return Phase;
+
+} // FUNCTION : ELBDM_MatchPhase
+
+
+
 #endif // #if ( MODEL == ELBDM )
