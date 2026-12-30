@@ -516,6 +516,11 @@ void CUAPI_Asyn_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_
                                     TimeNew, TimeOld, MinEint );
 
 #        elif ( MODEL == ELBDM )
+//       the potential array is not initialized without gravity
+#        ifndef QUARTIC_SELF_INTERACTION
+         if ( SelfGravity  ||  ExtPot )
+#        endif
+         {
 #        if ( ELBDM_SCHEME == ELBDM_HYBRID )
          if ( UseWaveFlag )
 #        endif
@@ -530,6 +535,7 @@ void CUAPI_Asyn_PoissonGravitySolver( const real h_Rho_Array    [][RHO_NXT][RHO_
                                     d_Pot_Array_P_Out  + UsedPatch[s],
                                     ELBDM_EtaDt, dh, ELBDM_Lambda );
 #        endif
+         } // if ( SelfGravity  ||  ExtPot )
 
 #        else
 #        error : ERROR : unsupported MODEL !!
