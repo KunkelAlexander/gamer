@@ -32,6 +32,8 @@ real (*ELBDM_KickCorr_Block)[ CUBE(PS1) ] = NULL;
 // potential returned by ELBDM_KickCorr_GetPot(): 0 = pot[], 1 = Phi, 2 = Psi
 int ELBDM_KickCorr_Mode = 0;
 
+const std::vector<int> *ELBDM_PotSync_GetPatchList( const int lv );
+
 // Psi of the real patches stored before changing the patch indices
 struct Store_t
 {
@@ -92,7 +94,7 @@ const real* ELBDM_KickCorr_GetPot( const int lv, const int Sg, const int PID, re
 //-------------------------------------------------------------------------------------------------------
 typedef real (*Field_t)[PS1][PS1][PS1];
 
-struct Pool_t { Field_t Ptr; long Size; bool Used; };
+struct Pool_t { Field_t Ptr; long Size; int Used; };    // Used: number of references
 
 static std::vector<Pool_t> Pool;
 
@@ -113,7 +115,7 @@ static Field_t Pool_New( const int NPatch )
 
       if ( Best < 0  ||  Pool.size() < 8 )
       {
-         const Pool_t New = { NULL, 0, false };
+         const Pool_t New = { NULL, 0, 0 };
          Best = Pool.size();
          Pool.push_back( New );
       }
@@ -123,11 +125,26 @@ static Field_t Pool_New( const int NPatch )
       Pool[Best].Ptr  = new real [ Pool[Best].Size ][PS1][PS1][PS1];
    }
 
-   Pool[Best].Used = true;
+   Pool[Best].Used = 1;
 
    return Pool[Best].Ptr;
 
 } // FUNCTION : Pool_New
+
+
+
+// use the same array twice --> must invoke Pool_Delete() for each of them
+static Field_t Pool_Share( Field_t Ptr )
+{
+
+   for (size_t t=0; t<Pool.size(); t++)
+      if ( Pool[t].Ptr == Ptr )  {  Pool[t].Used ++;  return Ptr;  }
+
+   Aux_Error( ERROR_INFO, "cannot find the target array !!\n" );
+
+   return NULL;
+
+} // FUNCTION : Pool_Share
 
 
 
@@ -137,7 +154,7 @@ static void Pool_Delete( Field_t Ptr )
    if ( Ptr == NULL )   return;
 
    for (size_t t=0; t<Pool.size(); t++)
-      if ( Pool[t].Ptr == Ptr )  {  Pool[t].Used = false;  return;  }
+      if ( Pool[t].Ptr == Ptr )  {  Pool[t].Used --;  return;  }
 
    delete [] Ptr;
 
@@ -977,6 +994,47 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    }
 
 
+// OPT__POT_SYNC_LV: reuse Psi of the previous potential in the middle of a step on the coarse levels
+// --> share the same array and only update the required patches (see ELBDM_PotSync_GetPatchList())
+   const bool Reuse = ( ELBDM_KickCorr_ReusePsi  &&  SgOld == 1-Sg  &&  Table[lv][SgOld] != NULL  &&  !BufferIsPhi[lv][SgOld] );
+
+   if ( Reuse )
+   {
+      const std::vector<int> *List = ELBDM_PotSync_GetPatchList( lv );
+      const int NList = ( List == NULL ) ? amr->num[lv] : (int)List->size();
+
+      Free( lv, Sg );
+
+      Table [lv][Sg] = Pool_Share( Table[lv][SgOld] );
+      PhiTab[lv][Sg] = Pool_New( amr->num[lv] );
+
+#     pragma omp parallel for schedule( static )
+      for (int n=0; n<NList; n++)
+      {
+         const int PID = ( List == NULL ) ? n : (*List)[n];
+
+         if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
+
+         real       *Pot = amr->patch[Sg][lv][PID]->pot[0][0];
+         real       *Phi = PhiTab[lv][Sg][PID][0][0];
+         const real *Psi = Table [lv][Sg][PID][0][0];
+
+         for (int t=0; t<CUBE(PS1); t++)
+         {
+            Phi[t]  = Pot[t];
+            Pot[t] -= (real)C*Psi[t];
+         }
+      }
+
+      BufferIsPhi[lv][Sg] = false;
+      Coeff      [lv][Sg] = C;
+
+      Pool_Delete( OldPsi );
+
+      return;
+   }
+
+
 // 2. store it in PhiTab[]
    Free    ( lv, Sg );
    Allocate( lv, Sg );
@@ -1030,32 +1088,6 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    }
    else
       Pool_Delete( OldPsi );
-
-
-// OPT__POT_SYNC_LV: reuse Psi of the previous potential
-   if ( ELBDM_KickCorr_ReusePsi  &&  SgOld == 1-Sg  &&  Table[lv][SgOld] != NULL  &&  !BufferIsPhi[lv][SgOld] )
-   {
-#     pragma omp parallel for schedule( static )
-      for (int PID=0; PID<amr->num[lv]; PID++)
-      {
-         if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
-
-         real *Pot = amr->patch[Sg][lv][PID]->pot[0][0];
-         real *Psi = Table[lv][Sg][PID][0][0];
-         const real *Old = Table[lv][SgOld][PID][0][0];
-
-         for (int t=0; t<CUBE(PS1); t++)
-         {
-            Psi[t]  = Old[t];
-            Pot[t] -= (real)C*Old[t];
-         }
-      }
-
-      BufferIsPhi[lv][Sg] = false;
-      Coeff      [lv][Sg] = C;
-
-      return;
-   }
 
 
 // 3. Psi

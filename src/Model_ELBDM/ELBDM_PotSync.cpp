@@ -31,6 +31,8 @@
 //                       --> previous potential + change of the parent-level potential
 //    Far patches      : all other patches
 //                       --> do nothing until the end of the step, at which the Poisson equation is solved in all patches
+//                       --> no snapshot; the parent level only requires their density averaged over 2^3 cells (see FarDens[])
+//                       --> move the potential between the two sandglasses by swapping the pointers
 extern int ELBDM_KickCorr_Mode;                    // potential returned by ELBDM_KickCorr_GetPot(): 0/1 --> with/without the correction
 
 typedef real (*Fluid_t)[PS1][PS1][PS1];
@@ -77,6 +79,11 @@ static std::vector<char> UseHermite[NLEVEL];   // whether accurate density of ea
 static std::vector<char> UsePsi    [NLEVEL];   // whether the wave function is required by the ghost zones of the finer level
 static std::vector<int>  EstPID    [NLEVEL];   // estimated patches
 static std::vector<int>  FarPID    [NLEVEL];   // far patches
+static std::vector<int>  FarIdx    [NLEVEL];   // index in FarPID[] of each real patch (-1 --> not a far patch)
+static std::vector<real> FarDens   [NLEVEL];   // density of the far patches at T0 and T1 averaged over 2^3 cells
+static std::vector<char> BufLabel  [NLEVEL];   // labels of all patches for the potential (0 --> not required in the middle of a step)
+static std::vector<int>  MidPID    [NLEVEL];   // patches (including buffer patches) to be updated in the middle of a step
+static double            NowWeight [NLEVEL];   // target time normalized to 0/1 at the beginning/end of the step
 static std::vector<int>  FaPotIdx  [NLEVEL];   // parent-level potential at T0 for updating the far patches
 static std::vector<real> FaPotT0   [NLEVEL];
 static bool              Skipped   [NLEVEL] = { false };
@@ -107,6 +114,21 @@ bool ELBDM_PotSync_IsCoarse( const int lv )
    return ( OPT__SELF_GRAVITY  &&  lv < OPT__POT_SYNC_LV  &&  lv < TOP_LEVEL  &&  NPatchTotal[lv+1] > 0 );
 
 } // FUNCTION : ELBDM_PotSync_IsCoarse
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_PotSync_GetPatchList
+// Description :  Return the patches (including buffer patches) for which the potential must be updated in the middle of a coarse step
+//
+// Return      :  List of patch indices; NULL --> all patches
+//-------------------------------------------------------------------------------------------------------
+const std::vector<int> *ELBDM_PotSync_GetPatchList( const int lv )
+{
+
+   return ( Active[lv]  &&  !MidPID[lv].empty() ) ? &MidPID[lv] : NULL;
+
+} // FUNCTION : ELBDM_PotSync_GetPatchList
 
 
 
@@ -686,6 +708,8 @@ static void SetList( const int lv )
    ActivePID0[lv].clear();
    EstPID    [lv].clear();
    FarPID    [lv].clear();
+   MidPID    [lv].clear();
+   FarIdx    [lv].assign( NReal, -1 );
    IsActive  [lv].assign( NReal, !Skip );
    UseHermite[lv].assign( NReal, !OPT__POT_SYNC_SKIP );
    Skipped   [lv] = false;
@@ -738,6 +762,8 @@ static void SetList( const int lv )
 
    SendLabel( lv, Label, Request, true );
 
+   BufLabel[lv] = Label[1];
+
 
 // 4. estimated and far patches
    if ( !Skip )   return;
@@ -747,8 +773,20 @@ static void SetList( const int lv )
       if ( IsActive[lv][PID] )   continue;
 
       if ( Sib[PID]  ||  Request[PID] )   EstPID[lv].push_back( PID );
-      else                                FarPID[lv].push_back( PID );
+      else
+      {
+         FarIdx[lv][PID] = FarPID[lv].size();
+         FarPID[lv].push_back( PID );
+      }
    }
+
+// the potential in the entire buffer patches is exchanged if KickBuffer() is false
+   const bool AllBuf = !KickBuffer();
+
+   for (int PID=0; PID<NAll; PID++)
+      if (  ( PID < NReal ) ? ( FarIdx[lv][PID] < 0 ) : ( AllBuf || BufLabel[lv][PID] )  )   MidPID[lv].push_back( PID );
+
+   if ( MidPID[lv].empty() )  MidPID[lv].push_back( 0 );    // an empty list indicates all patches
 
 
 // 5. backup the parent-level potential required for updating the far patches later
@@ -901,12 +939,24 @@ static void FillInactive( const int lv, const int PotSg )
    for (int t=0; t<NTot; t++)
    {
       const int PID = ( t < NEst ) ? EstPID[lv][t] : FarPID[lv][t-NEst];
+
+//    far patches: the potential does not change, including the correction term
+//    --> just swap the pointers; the old sandglass is not required anymore
+      if ( t >= NEst )
+      {
+         real (*Tmp)[PS1][PS1]           = amr->patch[  PotSg][lv][PID]->pot;
+         amr->patch[  PotSg][lv][PID]->pot = amr->patch[1-PotSg][lv][PID]->pot;
+         amr->patch[1-PotSg][lv][PID]->pot = Tmp;
+
+         continue;
+      }
+
       real *Pot = amr->patch[PotSg][lv][PID]->pot[0][0];
       real  Work[ CUBE(PS1) ];
 
       memcpy( Pot, ELBDM_KickCorr_GetPot( lv, 1-PotSg, PID, Work ), CUBE(PS1)*sizeof(real) );
 
-      if ( t < NEst )   AddParentChange( lv, PID, FaPotSg, false, Pot );
+      AddParentChange( lv, PID, FaPotSg, false, Pot );
    }
 
    ELBDM_KickCorr_Mode = ModeBk;
@@ -1137,6 +1187,10 @@ static void Interpolate( const int lv, const double Weight )
    const int  Sg      = SgX[lv];
    const int  NMax    = PS1;
 
+// far patches do not have a snapshot
+   const int  NReal   = amr->NPatchComma[lv][1];
+   const int  NList   = ( Weight == 1.0 ) ? amr->num[lv] : NReal;
+
 // see ELBDM_HermiteInTime()
    const double h     = Weight;
    const double Kin   = 0.5*ELBDM_ETA*Dt[lv]/SQR( ELBDM_ETA*amr->dh[lv] );
@@ -1159,9 +1213,9 @@ static void Interpolate( const int lv, const double Weight )
       }
 
 #     pragma omp for schedule( runtime )
-      for (int PID=0; PID<( ( Weight == 1.0 ) ? amr->num[lv] : amr->NPatchComma[lv][1] ); PID++)
+      for (int PID=0; PID<NList; PID++)
       {
-         if ( State_X[lv][PID] == NULL )  continue;
+         if ( State_X[lv][PID] == NULL  ||  ( PID < NReal && FarIdx[lv][PID] >= 0 ) )  continue;
 
          Fluid_t S = amr->patch[  Sg][lv][PID]->fluid;
          Fluid_t A = amr->patch[1-Sg][lv][PID]->fluid;
@@ -1245,6 +1299,23 @@ static void Interpolate( const int lv, const double Weight )
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  AverageDensity
+// Description :  Average the density of a patch over 2^3 cells
+//-------------------------------------------------------------------------------------------------------
+static void AverageDensity( const real (*D)[PS1][PS1], real *Out )
+{
+
+   for (int k=0, t=0; k<PS1; k+=2)
+   for (int j=0;      j<PS1; j+=2)
+   for (int i=0;      i<PS1; i+=2, t++)
+      Out[t] = (real)0.125*( D[k  ][j  ][i] + D[k  ][j  ][i+1] + D[k  ][j+1][i] + D[k  ][j+1][i+1]
+                           + D[k+1][j  ][i] + D[k+1][j  ][i+1] + D[k+1][j+1][i] + D[k+1][j+1][i+1] );
+
+} // FUNCTION : AverageDensity
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  RestrictDensity
 // Description :  Replace the density of a coarse level by that of the finer level in the refined regions
 //
@@ -1258,6 +1329,11 @@ static void RestrictDensity( const int FaLv )
    const int FaSg     = SgX[FaLv];
    const int PS1_half = PS1/2;
 
+// far patches: interpolate the averaged density in time
+   const bool UseFar  = ( Active[SonLv]  &&  !FarPID[SonLv].empty() );
+   const real WNew    = (real)NowWeight[SonLv];
+   const real WOld    = (real)( 1.0 - NowWeight[SonLv] );
+
 #  pragma omp parallel for schedule( runtime )
    for (int SonPID=0; SonPID<amr->NPatchComma[SonLv][1]; SonPID++)
    {
@@ -1268,8 +1344,22 @@ static void RestrictDensity( const int FaLv )
       const int Disp_j  = TABLE_02( LocalID, 'y', 0, PS1_half );
       const int Disp_k  = TABLE_02( LocalID, 'z', 0, PS1_half );
 
-      const real (*Son)[PS1][PS1] = amr->patch[SonSg][SonLv][SonPID]->fluid[DENS];
             real (*Fa )[PS1][PS1] = amr->patch[FaSg ][FaLv ][FaPID ]->fluid[DENS];
+
+      if ( UseFar  &&  FarIdx[SonLv][SonPID] >= 0 )
+      {
+         const real *O = &FarDens[SonLv][ (size_t)FarIdx[SonLv][SonPID]*2*CUBE(PS1/2) ];
+         const real *N = O + CUBE(PS1/2);
+
+         for (int k=0, t=0; k<PS1_half; k++)
+         for (int j=0;      j<PS1_half; j++)
+         for (int i=0;      i<PS1_half; i++, t++)
+            Fa[Disp_k+k][Disp_j+j][Disp_i+i] = WOld*O[t] + WNew*N[t];
+
+         continue;
+      }
+
+      const real (*Son)[PS1][PS1] = amr->patch[SonSg][SonLv][SonPID]->fluid[DENS];
 
       for (int k=0; k<PS1_half; k++)   {  const int K = Disp_k + k;  const int kk = 2*k;
       for (int j=0; j<PS1_half; j++)   {  const int J = Disp_j + j;  const int jj = 2*j;
@@ -1318,6 +1408,10 @@ void ELBDM_PotSync_Begin( const int lv, const double TimeOld, const double TimeN
    SgX    [lv] = Sg;
    State_X[lv].assign( NPatch, NULL );
 
+   SetList( lv );
+
+   FarDens[lv].resize( FarPID[lv].size()*2*CUBE(PS1/2) );
+
 #  pragma omp parallel for schedule( runtime )
    for (int PID=0; PID<NPatch; PID++)
    {
@@ -1325,6 +1419,19 @@ void ELBDM_PotSync_Begin( const int lv, const double TimeOld, const double TimeN
       Fluid_t O = amr->patch[1-Sg][lv][PID]->fluid;
 
       if ( X == NULL  ||  O == NULL )  continue;
+
+//    far patches: only the averaged density is required in the middle of the step --> the snapshot simply points to X
+      if ( PID < amr->NPatchComma[lv][1]  &&  FarIdx[lv][PID] >= 0 )
+      {
+         real *Ave = &FarDens[lv][ (size_t)FarIdx[lv][PID]*2*CUBE(PS1/2) ];
+
+         AverageDensity( O[DENS], Ave );
+         AverageDensity( X[DENS], Ave+CUBE(PS1/2) );
+
+         State_X[lv][PID] = X;
+
+         continue;
+      }
 
       Fluid_t S = new real [NCOMP_TOTAL][PS1][PS1][PS1];
 
@@ -1342,8 +1449,6 @@ void ELBDM_PotSync_Begin( const int lv, const double TimeOld, const double TimeN
 // finer levels should only access the snapshot
    amr->FluSgTime[lv][  Sg] = TimeOld;
    amr->FluSgTime[lv][1-Sg] = -1.0;
-
-   SetList( lv );
 
    if ( !KickBuf )
       Buf_GetBufferData( lv, 1-Sg, NULL_INT, NULL_INT, DATA_GENERAL, _TOTAL, _NONE, Flu_ParaBuf, USELB_YES );
@@ -1395,6 +1500,8 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
 
       Final [lv] = Mis_CompareRealValue( Time_t, T1[lv], NULL, false );
       Weight[lv] = ( Final[lv] ) ? 1.0 : Mis_dTime2dt( T0[lv], Time_t-T0[lv] )/Dt[lv];
+
+      NowWeight[lv] = Weight[lv];
 
       TIMING_FUNC(   Interpolate( lv, Weight[lv] ),
                      Timer_Gra_Advance[lv],   TIMER_ON   );
@@ -1509,14 +1616,14 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
       {
          if ( State_X[lv][PID] == NULL )  continue;
 
-         if ( Final[lv] )
+         if ( Final[lv]  &&  amr->patch[Sg][lv][PID]->fluid != State_X[lv][PID] )
          {
             delete [] amr->patch[Sg][lv][PID]->fluid;
             amr->patch[Sg][lv][PID]->fluid = State_X[lv][PID];
          }
 
 //       wave function is only required by the ghost zones of the finer level
-         if ( !Final[lv]  &&  PID < amr->NPatchComma[lv][1]  &&  !UsePsi[lv][PID] )   continue;
+         if ( !Final[lv]  &&  ( ( PID < amr->NPatchComma[lv][1] ) ? !UsePsi[lv][PID] : ( Partial && BufLabel[lv][PID] != 2 ) )  )   continue;
 
          if (  amr->patch[PotSg][lv][PID]->pot != NULL  &&  ( PID < amr->NPatchComma[lv][1] || KickBuf )  )
             KickPatch( lv, amr->patch[Sg][lv][PID]->fluid, amr->patch[PotSg][lv][PID]->pot[0][0], ( Weight[lv]-0.5 )*Dt[lv] );
