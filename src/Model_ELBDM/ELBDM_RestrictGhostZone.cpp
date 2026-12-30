@@ -150,8 +150,10 @@ void ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFl
 
 
 // interpolate each ghost block only once
+// --> for all OPT__GHOST_BLOCK > 0 to get the same results: the density next to coarse-fine boundaries is the square of the interpolated
+//     wave function, which is more accurate than interpolating the density with INT_CQUAD (OPT__GHOST_BLOCK = 0)
 #  if ( defined GRAVITY  &&  RG_NGHOST <= PS1 )
-   bool UseBlock = ( OPT__GHOST_BLOCK >= 3  &&  ELBDM_GhostBlock_Enabled( SonLv ) );
+   bool UseBlock = ( OPT__GHOST_BLOCK  &&  ELBDM_GhostBlock_Enabled( SonLv ) );
 
    if ( UseBlock )
    {
