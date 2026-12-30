@@ -1668,10 +1668,12 @@ static bool LoadPsi( const int lv, const double PrepTime, const int PotSg, const
    const int MaxGap = ( SkipStale[lv] ) ? 0 : 4;    // the patches in between are out of date on CPU
    const std::vector<char> *Unused = ( !Dens  &&  SkipCoveredPatch( lv ) ) ? &GetHostPatch( lv ).Unused : NULL;
 
-   if ( Kick )
+// density: must send the refined patches even if their wave function is up to date since they store the conservative density of the
+// finer level instead of the square of the wave function (see ELBDM_RestrictGhostZone())
+   if ( Kick  ||  Dens )
    for (int PID=0; PID<NReal; PID++)
    {
-      if ( !W.Dirty[PID]  &&  !Dirty[PID] )  continue;
+      if (  !Dirty[PID]  &&  !( Kick && W.Dirty[PID] )  )   continue;
 
 //    refined patches that are neither evolved nor adjacent to any evolved patch
       if ( Unused != NULL  &&  (*Unused)[PID] )    continue;
@@ -3210,6 +3212,19 @@ static void KeepOldCoarse( const int lv, const double Time, const int FluSg )
       if (  SendBlock( GB_DEVDENS, List, 0, 2, 1, [&]( const int n, real *Data )
                        {  memcpy( Data, amr->patch[FluSg][lv][ SL.RealPID[n] ]->fluid[DENS], BlockSize );  }  )  )
       SL.DensTime[0] = Time;
+
+//    potential: only required if the coarse patches have changed after the previous step on this level. Otherwise it is already there
+//    --> the potential on this level will be overwritten before the finer level uses it for the first time
+      const int CrsPotSg[2] = { GB_Dev.CrsPotSg[0], GB_Dev.CrsPotSg[1] };
+      int Loc[2];
+
+      GB_Dev.CrsPotSg[0] = GB_Dev.CrsPotSg[1] = amr->PotSg[lv];
+
+      for (int Mode=1; Mode<=2; Mode++)
+         if (  FindPot( lv, Mode, ELBDM_KickCorr_GetRealEpoch( lv, amr->PotSg[lv], Mode ) ) >= 0  )   LoadCoarse( SonLv, Mode, Loc );
+
+      GB_Dev.CrsPotSg[0] = CrsPotSg[0];
+      GB_Dev.CrsPotSg[1] = CrsPotSg[1];
    }
 
    CUAPI_GhostBlock_SetLevel( lv );
