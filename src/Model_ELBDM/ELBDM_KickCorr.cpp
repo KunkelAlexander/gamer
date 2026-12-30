@@ -43,7 +43,7 @@ real (*ELBDM_KickCorr_Result)[PS1][PS1][PS1] = NULL;
 
 const std::vector<int> *ELBDM_PotSync_GetPatchList( const int lv );
 const std::vector<int> *ELBDM_PotSync_GetEstimated( const int lv );
-void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List );
+void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List, const char *HostNeed=NULL );
 
 // Psi of the real patches stored before changing the patch indices
 struct Store_t
@@ -453,7 +453,7 @@ bool ELBDM_KickCorr_EnsurePhi( const int lv, const int Sg )
 //
 // Parameter   :  List : Patches in which Phi is still correct
 //-------------------------------------------------------------------------------------------------------
-void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List )
+void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List, const char *HostNeed )
 {
 
    if ( PhiTab[lv][Sg] == NULL )    return;
@@ -467,6 +467,7 @@ void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int
    for (int PID=0; PID<amr->num[lv]; PID++)
    {
       if ( Correct[PID]  ||  amr->patch[Sg][lv][PID]->pot == NULL )  continue;
+      if ( HostNeed != NULL  &&  PID < amr->NPatchComma[lv][1]  &&  !HostNeed[PID] )  continue;
 
       const real *Pot = amr->patch[Sg][lv][PID]->pot[0][0];
       const real *Psi = Table [lv][Sg][PID][0][0];
@@ -476,6 +477,8 @@ void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int
    }
 
    std::vector<int> Changed;
+   if ( HostNeed != NULL )    HostLost[0][lv][Sg] = true;
+   else
    for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)   if ( !Correct[PID] )  Changed.push_back( PID );
 
    Epoch[0][lv][Sg] = ++ EpochNow;
@@ -591,10 +594,14 @@ void ELBDM_KickCorr_SetTimeStep( const int lv, const double dt )
    const real dC = (real)( Coeff[lv][Sg] - CNew );
 
 // pot[] is computed on GPU if it is not stored on CPU
-   if (  !ELBDM_GhostBlock_HostStale( lv )  )
+   const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 1 );
+   const int   NReal    = amr->NPatchComma[lv][1];
+
 #  pragma omp parallel for schedule( static )
    for (int PID=0; PID<amr->num[lv]; PID++)
    {
+      if ( HostNeed != NULL  &&  PID < NReal  &&  !HostNeed[PID] )   continue;
+
       if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
 
       real       *Pot = amr->patch[Sg][lv][PID]->pot[0][0];
@@ -1290,6 +1297,7 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       RealEpoch[0][lv][Sg] = EpochNow;
       RealEpoch[1][lv][Sg] = RealEpoch[1][lv][SgOld];
       HostLost [1][lv][Sg] = HostLost [1][lv][SgOld];
+      HostLost [0][lv][Sg] = ( HostLost[0][lv][SgOld]  ||  ELBDM_GhostBlock_SkipHost( lv ) );
 
       ELBDM_GhostBlock_RecordPot( lv, 1, EpochNow, ( List == NULL ) ? NULL : ELBDM_PotSync_GetEstimated( lv ) );
 
@@ -1321,7 +1329,8 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    if ( OldValid  &&  HasOld  &&  OldTime < PsiTime[lv][SgOld] )
    {
       const real W         = (real)(  ( TimeNew - PsiTime[lv][SgOld] ) / ( PsiTime[lv][SgOld] - OldTime )  );
-      const bool SkipHost  = ELBDM_GhostBlock_SkipHost( lv );
+      const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 0 );   // NULL --> all patches must be stored on CPU
+      const bool SkipHost  = ( HostNeed != NULL );
       const bool InputLost = ( OldLost  ||  HostLost[1][lv][SgOld] );
 
 //    also extrapolate on GPU so that Psi does not have to be sent in the next step
@@ -1336,9 +1345,13 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       HostLost[1][lv][Sg]  = ( SkipHost  &&  OnGPU );
 
 #     pragma omp parallel for schedule( static )
-      for (int PID=( (HostLost[1][lv][Sg])?NReal:0 ); PID<amr->num[lv]; PID++)
+      for (int PID=0; PID<amr->num[lv]; PID++)
       {
          if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
+
+         const bool Need = ( PID >= NReal  ||  !SkipHost  ||  HostNeed[PID] );
+
+         if ( !Need  &&  HostLost[1][lv][Sg] )  continue;
 
          real       *Pot  = amr->patch[Sg][lv][PID]->pot[0][0];
          const real *Phi  = PhiTab[lv][Sg  ][PID][0][0];
@@ -1346,10 +1359,11 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
          const real *Psi1 = Table[lv][SgOld][PID][0][0];
          const real *Psi0 = OldPsi[PID][0][0];
 
-         if ( PID >= NReal  ||  !InputLost )
+//       SkipHost: the required patches are always stored on CPU
+         if ( PID >= NReal  ||  !InputLost  ||  ( SkipHost && Need ) )
          for (int t=0; t<CUBE(PS1); t++)  Psi[t] = Psi1[t] + W*( Psi1[t] - Psi0[t] );
 
-         if ( PID >= NReal  ||  !SkipHost )
+         if ( Need )
          for (int t=0; t<CUBE(PS1); t++)  Pot[t] = Phi[t] - (real)C*Psi[t];
       }
 
@@ -1463,10 +1477,13 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 
 
 // 4. corrected potential
-   if (  !ELBDM_GhostBlock_SkipHost( lv )  )
+   const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 0 );
+
 #  pragma omp parallel for schedule( static )
    for (int PID=0; PID<NReal; PID++)
    {
+      if ( HostNeed != NULL  &&  !HostNeed[PID] )  continue;
+
       real *Pot = amr->patch[Sg][lv][PID]->pot[0][0];
       real *Tab = Table[lv][Sg][PID][0][0];
       const real *P = PhiTab[lv][Sg][PID][0][0];

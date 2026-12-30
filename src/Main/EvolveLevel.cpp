@@ -792,7 +792,7 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
       amr->NUpdateLv[lv] ++;
 
 #     if ( MODEL == ELBDM  &&  defined GRAVITY )
-      ELBDM_GhostBlock_EndStep( lv );
+      ELBDM_GhostBlock_EndStep( lv, false );
 #     endif
 
       if ( AdvanceCounter[lv] >= __LONG_MAX__ )    Aux_Message( stderr, "WARNING : AdvanceCounter overflow !!\n" );

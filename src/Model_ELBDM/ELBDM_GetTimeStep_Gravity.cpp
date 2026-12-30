@@ -35,7 +35,7 @@ double ELBDM_GetTimeStep_Gravity( const int lv )
    double dt;
 
 // get the maximum potential
-   MaxPot = ( ELBDM_GhostBlock_HostStale( lv ) ) ? ELBDM_GhostBlock_MaxPot( lv ) : GetMaxPot( lv );
+   MaxPot = GetMaxPot( lv );
 
 // get the time-step
    dt = DT__GRAVITY*2.0*M_PI/(ELBDM_ETA*MaxPot);
@@ -71,11 +71,24 @@ real GetMaxPot( const int lv )
    const int NEdge = 4;
 
 
+// patches whose potential is only stored on GPU
+   const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 1 );
+   const real *MaxGPU   = ( HostNeed != NULL ) ? ELBDM_GhostBlock_MaxPot( lv ) : NULL;
+
+
 // get the maximum potential in this rank
 #  pragma omp parallel for private( PotG, PotS, Pot, x0, y0, z0, x, y, z, SibPID, Skip ) \
                            reduction( max:MaxPot ) reduction( ||:AnyCell ) schedule( runtime )
    for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
    {
+//    not refined
+      if ( HostNeed != NULL  &&  !HostNeed[PID] )
+      {
+         MaxPot  = MAX( MaxPot, MaxGPU[PID] );
+         AnyCell = true;
+         continue;
+      }
+
 //    if OPT__FIXUP_RESTRICT is enabled, skip all non-leaf patches not adjacent to any coarse-fine boundaries
 //    because their data is not used for providing ghost boundaries and they are later overwritten by the refined patches
 //    we still need to update their mass density for the Poisson solver but their phase is irrelevant

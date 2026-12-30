@@ -33,7 +33,7 @@
 //                       --> do nothing until the end of the step, at which the Poisson equation is solved in all patches
 //                       --> no snapshot; the parent level only requires their density averaged over 2^3 cells (see FarDens[])
 //                       --> move the potential between the two sandglasses by swapping the pointers
-void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List );
+void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List, const char *HostNeed=NULL );
 
 extern int ELBDM_KickCorr_Mode;                    // potential returned by ELBDM_KickCorr_GetPot(): 0/1 --> with/without the correction
 
@@ -250,10 +250,13 @@ bool ELBDM_GravityKick( const int lv, const double dt, const int SaveSg_Flu )
    const int PotSg = amr->PotSg[lv];
 
 // GPU will apply the kick at the beginning of the next step
-   if (  !ELBDM_GhostBlock_SkipHost( lv )  )
+   const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 0 );
+
 #  pragma omp parallel for schedule( static )
    for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
    {
+      if ( HostNeed != NULL  &&  !HostNeed[PID] )  continue;
+
       if ( SaveSg_Flu != FluSg )
          memcpy( amr->patch[SaveSg_Flu][lv][PID]->fluid, amr->patch[FluSg][lv][PID]->fluid, NCOMP_TOTAL*CUBE(PS1)*sizeof(real) );
 
@@ -964,8 +967,34 @@ static void UpdateFar( const int lv, const bool Partial )
 
    if ( OPT__ELBDM_KICK_CORR )   ELBDM_KickCorr_Mode = 1;
 
+// with GPU --> CPU only updates the patches that are always stored on CPU
+   const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 2 );
+
+   if ( HostNeed != NULL )
+   {
+      const int FaLv = lv - 1;
+      static std::vector<real> Delta;
+
+      Delta.resize( FaPotT0[lv].size() );
+
+#     pragma omp parallel for schedule( static )
+      for (int FaPID=0; FaPID<amr->num[FaLv]; FaPID++)
+      {
+         if ( FaPotIdx[lv][FaPID] < 0 )   continue;
+
+         const size_t Offset = (size_t)FaPotIdx[lv][FaPID]*CUBE(PS1);
+         real Work[ CUBE(PS1) ];
+         const real *Pot = ELBDM_KickCorr_GetPot( FaLv, FaPotSgOld, FaPID, Work );
+
+         for (int t=0; t<CUBE(PS1); t++)  Delta[ Offset+t ] = Pot[t] - FaPotT0[lv][ Offset+t ];
+      }
+
+      ELBDM_GhostBlock_UpdateFar( lv, FarPID[lv], FaPotIdx[lv], Delta.size()/CUBE(PS1), Delta.data() );
+   }
+
 #  pragma omp parallel for schedule( runtime )
    for (int t=0; t<(int)FarPID[lv].size(); t++)
+      if ( HostNeed == NULL  ||  HostNeed[ FarPID[lv][t] ] )
       AddParentChange( lv, FarPID[lv][t], FaPotSgOld, true, amr->patch[PotSg][lv][ FarPID[lv][t] ]->pot[0][0] );
 
    ELBDM_KickCorr_Mode = ModeBk;
@@ -992,7 +1021,7 @@ static void UpdateFar( const int lv, const bool Partial )
 #  endif
       Buf_GetBufferData( lv, NULL_INT, NULL_INT, PotSg, POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES );
 
-   ELBDM_KickCorr_UpdatePhi( lv, PotSg, MidPID[lv] );
+   ELBDM_KickCorr_UpdatePhi( lv, PotSg, MidPID[lv], HostNeed );
 
 } // FUNCTION : UpdateFar
 
@@ -1311,6 +1340,27 @@ static void RestrictDensity( const int FaLv )
    const int FaSg     = SgX[FaLv];
    const int PS1_half = PS1/2;
 
+// patches only stored on GPU --> compute the averaged density by GPU
+   const char *HostNeed = ( Active[SonLv] ) ? NULL : ELBDM_GhostBlock_HostNeed( SonLv, 0 );
+   const real *GPUDens  = NULL;
+   std::vector<int> GPUPID, GPUIdx;
+
+   if ( HostNeed != NULL )
+   {
+      GPUIdx.assign( amr->NPatchComma[SonLv][1], -1 );
+
+      for (int PID=0; PID<amr->NPatchComma[SonLv][1]; PID++)
+      {
+         if ( HostNeed[PID] )    continue;
+
+         GPUIdx[PID] = GPUPID.size();
+         GPUPID.push_back( PID );
+      }
+
+      if (  !GPUPID.empty()  &&  ( GPUDens = ELBDM_GhostBlock_AverageDensity( SonLv, GPUPID, false ) ) == NULL  )
+         Aux_Error( ERROR_INFO, "density on GPU has been lost (lv %d) !!\n", SonLv );
+   }
+
 // far patches: interpolate the averaged density in time
    const bool UseFar  = ( Active[SonLv]  &&  !FarPID[SonLv].empty() );
    const real WNew    = (real)NowWeight[SonLv];
@@ -1337,6 +1387,18 @@ static void RestrictDensity( const int FaLv )
          for (int j=0;      j<PS1_half; j++)
          for (int i=0;      i<PS1_half; i++, t++)
             Fa[Disp_k+k][Disp_j+j][Disp_i+i] = WOld*O[t] + WNew*N[t];
+
+         continue;
+      }
+
+      if ( HostNeed != NULL  &&  !HostNeed[SonPID] )
+      {
+         const real *D = GPUDens + ( (size_t)GPUIdx[SonPID]*2 + 1 )*CUBE(PS1/2);
+
+         for (int k=0, t=0; k<PS1_half; k++)
+         for (int j=0;      j<PS1_half; j++)
+         for (int i=0;      i<PS1_half; i++, t++)
+            Fa[Disp_k+k][Disp_j+j][Disp_i+i] = D[t];
 
          continue;
       }
@@ -1394,6 +1456,20 @@ void ELBDM_PotSync_Begin( const int lv, const double TimeOld, const double TimeN
 
    FarDens[lv].resize( FarPID[lv].size()*2*CUBE(PS1/2) );
 
+// far patches only stored on GPU
+   if ( ELBDM_GhostBlock_SkipHost( lv )  &&  !ELBDM_GhostBlock_PrepareFar( lv ) )  ELBDM_GhostBlock_CancelSkip( lv, -1 );
+
+   const bool FarOnGPU = ( ELBDM_GhostBlock_HostNeed( lv, 2 ) != NULL  &&  !FarPID[lv].empty() );
+
+   if ( FarOnGPU )
+   {
+      const real *Ave = ELBDM_GhostBlock_AverageDensity( lv, FarPID[lv], true );
+
+      if ( Ave == NULL )   Aux_Error( ERROR_INFO, "density on GPU has been lost (lv %d) !!\n", lv );
+
+      memcpy( FarDens[lv].data(), Ave, FarDens[lv].size()*sizeof(real) );
+   }
+
 #  pragma omp parallel for schedule( runtime )
    for (int PID=0; PID<NPatch; PID++)
    {
@@ -1407,8 +1483,11 @@ void ELBDM_PotSync_Begin( const int lv, const double TimeOld, const double TimeN
       {
          real *Ave = &FarDens[lv][ (size_t)FarIdx[lv][PID]*2*CUBE(PS1/2) ];
 
-         AverageDensity( O[DENS], Ave );
-         AverageDensity( X[DENS], Ave+CUBE(PS1/2) );
+         if ( !FarOnGPU )
+         {
+            AverageDensity( O[DENS], Ave );
+            AverageDensity( X[DENS], Ave+CUBE(PS1/2) );
+         }
 
          State_X[lv][PID] = X;
 
@@ -1593,6 +1672,8 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
 
 //    5. phase
 //    --> A has been kicked by 0.5*dt, while the wave function at the target time requires Weight*dt
+      const char *HostNeed = ( Final[lv] ) ? ELBDM_GhostBlock_HostNeed( lv, 0 ) : NULL;
+
 #     pragma omp parallel for schedule( runtime )
       for (int PID=0; PID<amr->num[lv]; PID++)
       {
@@ -1603,6 +1684,9 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
             delete [] amr->patch[Sg][lv][PID]->fluid;
             amr->patch[Sg][lv][PID]->fluid = State_X[lv][PID];
          }
+
+//       GPU will apply the kick at the beginning of the next step
+         if ( HostNeed != NULL  &&  PID < amr->NPatchComma[lv][1]  &&  !HostNeed[PID] )   continue;
 
 //       wave function is only required by the ghost zones of the finer level
          if ( !Final[lv]  &&  ( ( PID < amr->NPatchComma[lv][1] ) ? !UsePsi[lv][PID] : ( Partial && BufLabel[lv][PID] != 2 ) )  )   continue;
@@ -1619,6 +1703,8 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
       if ( Final[lv] )
       {
          ELBDM_GhostBlock_RecordKick( lv, Time_t, ( Weight[lv]-0.5 )*Dt[lv], PotSg );
+
+         ELBDM_GhostBlock_EndStep( lv, true );
 
          Active [lv] = false;
          State_X[lv].clear();

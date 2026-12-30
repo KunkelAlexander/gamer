@@ -93,13 +93,8 @@ real GetMaxVelocity( const int lv, const bool ExcludeWaveCells )
 #     pragma omp for reduction( max:MaxV ) schedule( runtime )
       for (int PID0=0; PID0<amr->NPatchComma[lv][1]; PID0+=NPG*8)
       {
-//       prepare phase with NGhost ghost zone on each side (any interpolation scheme can be used)
-         Prepare_PatchData( lv, Time[lv], &Flu_Array[0][0][0][0][0], NULL, NGhost, NPG, &PID0, _PHAS, _NONE,
-                            INT_CQUAD, INT_NONE, UNIT_PATCHGROUP, NSIDE_06, IntPhase_No, OPT__BC_FLU, BC_POT_NONE,
-                            MinDens_No, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
-
 //       find the cells to be skipped
-         bool Skip[PS2][PS2][PS2];
+         bool Skip[PS2][PS2][PS2], SkipAll=true;
 
          for (int LocalID=0; LocalID<8; LocalID++)
          {
@@ -111,8 +106,22 @@ real GetMaxVelocity( const int lv, const bool ExcludeWaveCells )
             for (int kk=0, t=0; kk<PS1; kk++)
             for (int jj=0;      jj<PS1; jj++)
             for (int ii=0;      ii<PS1; ii++, t++)
-               Skip[Disp_k+kk][Disp_j+jj][Disp_i+ii] = ( Mask != NULL  &&  Mask[t] );
+            {
+               const bool Skip_t = ( Mask != NULL  &&  Mask[t] );
+
+               Skip[Disp_k+kk][Disp_j+jj][Disp_i+ii] = Skip_t;
+
+               if ( !Skip_t )    SkipAll = false;
+            }
          }
+
+//       do not prepare any data if the entire patch group is skipped
+         if ( SkipAll )   continue;
+
+//       prepare phase with NGhost ghost zone on each side (any interpolation scheme can be used)
+         Prepare_PatchData( lv, Time[lv], &Flu_Array[0][0][0][0][0], NULL, NGhost, NPG, &PID0, _PHAS, _NONE,
+                            INT_CQUAD, INT_NONE, UNIT_PATCHGROUP, NSIDE_06, IntPhase_No, OPT__BC_FLU, BC_POT_NONE,
+                            MinDens_No, MinPres_No, MinTemp_No, MinEntr_No, DE_Consistency_No );
 
 //       evaluate dS_dt
          for (int k=NGhost; k<Size_Flu-NGhost; k++)    {  km = k - 1;    kp = k + 1;   K = k - NGhost;

@@ -934,7 +934,14 @@
 #  define GB_RESTRICT     27       // results of the restriction
 #  define GB_BAD          28       // ghost blocks with unphysical results
 #  define GB_MAXPOT       29       // maximum potential in each patch
-#  define GB_NARRAY       30
+#  define GB_AVERAGE      30       // density averaged over 2^3 cells
+#  define GB_LIST         31       // list of patches for various purposes
+#  define GB_DELTA        32       // change of the parent-level potential
+#  define GB_SLOTPID      33       // patch indices of the coarse patches on the parent level
+#  define GB_DEVDENS      34       // density of these patches at the old and new times
+#  define GB_STAGE        35       // data and indices of individual blocks changed by CPU
+#  define GB_STAGEIDX     36
+#  define GB_NARRAY       37
 #  define GB_NPG_BATCH    512      // number of patch groups updated by each launch of the Poisson solver
 #endif
 

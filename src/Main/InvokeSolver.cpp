@@ -225,6 +225,11 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
       NTotal       = amr->NPatchComma[lv][1] / 8;
       PID0_List    = new int [NTotal];
 
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+//    exclude the patch groups that do not have to be evolved
+      if ( TSolver == FLUID_SOLVER )   NTotal = ELBDM_GhostBlock_GetFluidList( lv, PID0_List );
+      else
+#     endif
       for (int t=0; t<NTotal; t++)  PID0_List[t] = 8*t;
       }
    } // if ( OverlapMPI ) ... else ...
@@ -250,6 +255,9 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
 
 //-------------------------------------------------------------------------------------------------------------
    Abl_PID0_Cur = PID0_List;
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   if ( TSolver == FLUID_SOLVER )   ELBDM_GhostBlock_SetOutput( lv, NPG[ArrayID], PID0_List );
+#  endif
    TIMING_SYNC(   Solver( TSolver, lv, TimeNew, TimeOld, NPG[ArrayID], ArrayID, dt, Poi_Coeff ),
                   Timer_Sol[lv][TSolver]  );
 //-------------------------------------------------------------------------------------------------------------
@@ -282,6 +290,9 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
 
 //-------------------------------------------------------------------------------------------------------------
       Abl_PID0_Cur = PID0_List+Disp;
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+      if ( TSolver == FLUID_SOLVER )   ELBDM_GhostBlock_SetOutput( lv, NPG[ArrayID], PID0_List+Disp );
+#     endif
       TIMING_SYNC(   Solver( TSolver, lv, TimeNew, TimeOld, NPG[ArrayID], ArrayID, dt, Poi_Coeff ),
                      Timer_Sol[lv][TSolver]  );
 //-------------------------------------------------------------------------------------------------------------

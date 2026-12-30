@@ -124,9 +124,9 @@ void Flu_Close( const int lv, const int SaveSg_Flu, const int SaveSg_Mag,
 #  endif
 
 
-// all data will only be used by GPU before the end of the next step
+// patches whose data will only be used by GPU before the end of the next step
 #  if ( MODEL == ELBDM  &&  defined GRAVITY )
-   if ( ELBDM_GhostBlock_SkipHost( lv ) )    return;
+   const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 0 );
 #  endif
 
 
@@ -140,6 +140,10 @@ void Flu_Close( const int lv, const int SaveSg_Flu, const int SaveSg_Mag,
    for (int TID=0; TID<NPG; TID++)
    {
       const int PID0 = PID0_List[TID];
+
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+      if ( HostNeed != NULL  &&  !HostNeed[PID0] )    continue;
+#     endif
 
       for (int LocalID=0; LocalID<8; LocalID++)
       {

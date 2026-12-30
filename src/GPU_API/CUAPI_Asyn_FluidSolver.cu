@@ -155,7 +155,8 @@ static real *d_PreKick_Pot = NULL;
 int  *GhostBlock_FluPending = NULL;
 real  GhostBlock_FluEta     = 0.0;
 bool  GhostBlock_StoreDens  = false;   // store the density computed by the wave solver for the Poisson solver
-bool  GhostBlock_SkipOut    = false;   // do not send the results of the wave solver back to CPU (see ELBDM_GhostBlock_BeginStep())
+int   GhostBlock_NPsiOut    = -1;      // number of patch groups whose wave function/fluxes are sent back to CPU
+int   GhostBlock_NFluxOut   = -1;      // --> < 0: all patch groups; see ELBDM_GhostBlock_SetOutput()
 bool  GhostBlock_StorePsi   = false;   // also store the wave function for the next step
 
 #if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
@@ -813,10 +814,11 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
    {
       if ( NPatch_per_Stream[s] == 0 )    continue;
 
-#     if ( MODEL == ELBDM  &&  defined GRAVITY )
-      if ( GhostBlock_SkipOut ) {}
-      else
-#     endif
+//    number of patch groups in this stream required by CPU
+      const int NOut      = ( GhostBlock_NPsiOut  < 0 ) ? NPatch_per_Stream[s] : MAX( 0, MIN( GhostBlock_NPsiOut  - UsedPatch[s], NPatch_per_Stream[s] ) );
+      const int NOut_Flux = ( GhostBlock_NFluxOut < 0 ) ? NPatch_per_Stream[s] : MAX( 0, MIN( GhostBlock_NFluxOut - UsedPatch[s], NPatch_per_Stream[s] ) );
+
+      if ( NOut > 0 ) {
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID  &&  !defined(GAMER_DEBUG) )
       if ( UseWaveFlag ) {
 #     endif
@@ -824,11 +826,11 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
 //    only copy the wave function --> the density is computed in Flu_Close()
       CUDA_CHECK_ERROR(  cudaMemcpy2DAsync( h_Flu_Array_Out  [ UsedPatch[s] ][REAL], sizeof(real)*FLU_NOUT*CUBE(PS2),
                                             d_Flu_Array_F_Out[ UsedPatch[s] ][REAL], sizeof(real)*FLU_NOUT*CUBE(PS2),
-                                            sizeof(real)*2*CUBE(PS2), NPatch_per_Stream[s],
+                                            sizeof(real)*2*CUBE(PS2), NOut,
                                             cudaMemcpyDeviceToHost, Stream[s] )  );
 #     else
       CUDA_CHECK_ERROR(  cudaMemcpyAsync( h_Flu_Array_Out + UsedPatch[s], d_Flu_Array_F_Out + UsedPatch[s],
-                         Flu_MemSize_Out[s], cudaMemcpyDeviceToHost, Stream[s] )  );
+                         Flu_MemSize_Out[s]/NPatch_per_Stream[s]*NOut, cudaMemcpyDeviceToHost, Stream[s] )  );
 #     endif
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID  &&  !defined(GAMER_DEBUG) )
       } else {
@@ -839,9 +841,11 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
       }
 #     endif
 
-      if ( StoreFlux )
+      } // if ( NOut > 0 )
+
+      if ( StoreFlux  &&  NOut_Flux > 0 )
       CUDA_CHECK_ERROR(  cudaMemcpyAsync( h_Flux_Array    + UsedPatch[s], d_Flux_Array      + UsedPatch[s],
-                         Flux_MemSize[s],    cudaMemcpyDeviceToHost, Stream[s] )  );
+                         Flux_MemSize[s]/NPatch_per_Stream[s]*NOut_Flux, cudaMemcpyDeviceToHost, Stream[s] )  );
 
 #     ifdef MHD
       CUDA_CHECK_ERROR(  cudaMemcpyAsync( h_Mag_Array_Out + UsedPatch[s], d_Mag_Array_F_Out + UsedPatch[s],

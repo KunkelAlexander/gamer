@@ -21,6 +21,19 @@ __global__ void CUFLU_ELBDM_GhostBlock_CombinePot( real g_CrsPot[][2][ CUBE(PS1)
 __global__ void CUFLU_ELBDM_GhostBlock_LoadBlock( real g_Blk[][3][ CUBE(PS1) ], const real g_WavePsi[][2][ CUBE(PS1) ],
                                                   const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int NReal,
                                                   const real EtaDt, const real COld, const real CNew, const bool Dens );
+__global__ void CUFLU_ELBDM_GhostBlock_Gather( real g_Out[][ CUBE(PS1) ], const real g_In[][ CUBE(PS1) ], const int g_List[],
+                                               const int Offset_Out, const int Stride_Out, const int Offset_In, const int Stride_In,
+                                               const int NField );
+__global__ void CUFLU_ELBDM_GhostBlock_GatherPsi( real g_Out[][2][2][ CUBE(PS1) ], const real g_Psi[][2][ CUBE(PS1) ],
+                                                  const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int g_List[],
+                                                  const int Loc, const real EtaDt, const real C );
+__global__ void CUFLU_ELBDM_GhostBlock_GatherDens( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const int g_List[] );
+__global__ void CUFLU_ELBDM_GhostBlock_CombineDens( real g_Out[][ CUBE(PS1) ], const real g_In[][2][ CUBE(PS1) ], const real WO, const real WN );
+__global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[][ CUBE(PS1) ], const real g_In[][ CUBE(PS1) ], const int g_List[],
+                                                const int Offset, const int Stride, const int NField );
+__global__ void CUFLU_ELBDM_GhostBlock_Average( real g_Out[][2][ CUBE(PS1/2) ], const real g_Blk[][3][ CUBE(PS1) ],
+                                                const real g_Dens[][ CUBE(PS1) ], const int g_List[] );
+__global__ void CUFLU_ELBDM_GhostBlock_UpdateFar( real g_Phi[][ CUBE(PS1) ], const real g_Delta[][ CUBE(PS1) ], const int g_List[][10] );
 __global__ void CUFLU_ELBDM_GhostBlock_Extrapolate( real g_New[][ CUBE(PS1) ], const real g_1[][ CUBE(PS1) ], const real g_0[][ CUBE(PS1) ],
                                                     const real Weight );
 __global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ],
@@ -66,7 +79,7 @@ struct GB_Array_t
 };
 
 // arrays that only depend on the distribution of patches are stored separately for each level (OPT__GHOST_BLOCK = 3)
-#define GB_NLVARRAY  15
+#define GB_NLVARRAY  18
 
 static GB_Array_t GB_Memory[ GB_NARRAY + GB_NLVARRAY*NLEVEL ] = { };
 static int        GB_Level = -1;     // -1 --> do not distinguish between different levels
@@ -84,6 +97,9 @@ static GB_Array_t &GB_Select( const int ID )
       case GB_BLKLIST : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 4 ];
       case GB_WAVEDENS: return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 5 ];
       case GB_WAVEPSI : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 10 ];
+      case GB_CRSPSI  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 15 ];
+      case GB_SLOTPID : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 16 ];
+      case GB_DEVDENS : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 17 ];
       case GB_LVPHI    :
       case GB_LVCORR   :
       case GB_LVCORR +1:
@@ -104,6 +120,10 @@ void CUAPI_GhostBlock_SetLevel( const int lv )  {  GB_Level = lv;  }
 static int *h_GB_Group[2][2] = { { NULL, NULL }, { NULL, NULL } };   // [0/1: fluid/Poisson solver][ArrayID]
 int        *d_GB_Group[2]    = { NULL, NULL };
 
+
+
+
+bool GhostBlock_KeepCache = false;   // some of the data are only stored on GPU
 
 
 
@@ -184,10 +204,11 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Hos
    A.Size = 0;
 
 // t = 2: free all arrays that only avoid transferring the same data again
+//          --> not allowed if some of the data are not stored on CPU (see ELBDM_GhostBlock_BeginStep())
    const bool IsCache = ( ID == GB_WAVEDENS  ||  ID == GB_WAVEPSI  ||  ( ID >= GB_CRSPHI && ID < GB_CRSCORR+2 )  ||
                           ( ID >= GB_LVPHI && ID < GB_LVCORR+3 ) );
 
-   for (int t=0; t<( (IsCache)?2:3 ); t++)
+   for (int t=0; t<( (IsCache || GhostBlock_KeepCache)?2:3 ); t++)
    {
       const size_t Size = ( t == 0 ) ? NByte + NByte/4 : NByte;
 
@@ -424,6 +445,160 @@ void CUAPI_GhostBlock_MaxPot( const int ID_Corr, const real Coeff, const int NPa
    CUAPI_Synchronize();
 
 } // FUNCTION : CUAPI_GhostBlock_MaxPot
+
+
+
+// device array of a specific level
+static void *GB_DeviceLv( const int ID, const int lv )
+{
+
+   const int Level_Backup = GB_Level;
+
+   GB_Level = lv;
+   void *d  = GB_Select( ID ).d;
+   GB_Level = Level_Backup;
+
+   return d;
+
+} // FUNCTION : GB_DeviceLv
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_Gather / GatherPsi / GatherDens / CombineDens / Scatter
+// Description :  Launch the corresponding kernels in CUFLU_ELBDM_GhostBlock.cu
+//
+// Note        :  1. "lv" is the level of the coarse patches in GatherPsi() and GatherDens(); the target arrays belong to lv+1
+//                2. Indices of the coarse patches: GB_SLOTPID on the target level; GB_STAGEIDX for Scatter()
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_Gather( const int N, const int ID_Out, const int lv_Out, const int Offset_Out, const int Stride_Out,
+                              const int ID_In, const int lv_In, const int Offset_In, const int Stride_In, const int NField )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_Gather <<< N, 256, 0, Stream[0] >>>
+      ( (real (*)[ CUBE(PS1) ])GB_DeviceLv( ID_Out,     lv_Out ),
+        (real (*)[ CUBE(PS1) ])GB_DeviceLv( ID_In,      lv_In  ),
+        (int   *              )GB_DeviceLv( GB_SLOTPID, lv_Out ), Offset_Out, Stride_Out, Offset_In, Stride_In, NField );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_Gather
+
+
+
+void CUAPI_GhostBlock_GatherPsi( const int N, const int lv, const int Loc, const int ID_Corr, const real EtaDt, const real C )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_GatherPsi <<< N, 256, 0, Stream[0] >>>
+      ( (real (*)[2][2][ CUBE(PS1) ])GB_DeviceLv( GB_CRSPSI,  lv+1 ),
+        (real (*)   [2][ CUBE(PS1) ])GB_DeviceLv( GB_WAVEPSI, lv   ),
+        (real (*)      [ CUBE(PS1) ])GB_DeviceLv( GB_LVPHI,   lv   ),
+        (real (*)      [ CUBE(PS1) ])GB_DeviceLv( ID_Corr,    lv   ),
+        (int   *                    )GB_DeviceLv( GB_SLOTPID, lv+1 ), Loc, EtaDt, C );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_GatherPsi
+
+
+
+void CUAPI_GhostBlock_GatherDens( const int N, const int lv )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_GatherDens <<< N, 256, 0, Stream[0] >>>
+      ( (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_DEVDENS, lv+1 ),
+        (real (*)[3][ CUBE(PS1) ])GB_DeviceLv( GB_BLK,     lv   ),
+        (int   *                 )GB_DeviceLv( GB_SLOTPID, lv+1 ) );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_GatherDens
+
+
+
+void CUAPI_GhostBlock_CombineDens( const int N, const real WO, const real WN )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_CombineDens <<< N, 256, 0, Stream[0] >>>
+      ( (real (*)   [ CUBE(PS1) ])GB_Select( GB_CRSDENS ).d,
+        (real (*)[2][ CUBE(PS1) ])GB_Select( GB_DEVDENS ).d, WO, WN );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_CombineDens
+
+
+
+void CUAPI_GhostBlock_Scatter( const int N, const int ID_Out, const int Offset, const int Stride, const int NField )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_Scatter <<< N, 256, 0, Stream[0] >>>
+      ( (real (*)[ CUBE(PS1) ])GB_Select( ID_Out      ).d,
+        (real (*)[ CUBE(PS1) ])GB_Select( GB_STAGE    ).d,
+        (int   *              )GB_Select( GB_STAGEIDX ).d, Offset, Stride, NField );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_Scatter
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_Average / CUAPI_GhostBlock_UpdateFar / CUAPI_GhostBlock_ReceiveRange
+// Description :  Launch the corresponding kernels in CUFLU_ELBDM_GhostBlock.cu for the patches in the device array GB_LIST /
+//                Copy a part of an array to CPU without waiting for the results
+//
+// Note        :  CUAPI_GhostBlock_Average() waits for the results, which are stored in the host array GB_AVERAGE
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_Average( const int N, const bool Old )
+{
+
+   if ( N > 0 )
+   {
+      CUFLU_ELBDM_GhostBlock_Average <<< N, CUBE(PS1/2), 0, Stream[0] >>>
+         ( (real (*)[2][ CUBE(PS1/2) ])GB_Select( GB_AVERAGE ).d,
+           ( Old ) ? (real (*)[3][ CUBE(PS1) ])GB_Select( GB_BLK ).d : NULL,
+           (real (*)[ CUBE(PS1) ])GB_Select( GB_WAVEDENS ).d,
+           (int   *              )GB_Select( GB_LIST     ).d );
+
+      CUDA_CHECK_ERROR(  cudaGetLastError()  );
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_AVERAGE ).h, GB_Select( GB_AVERAGE ).d, (size_t)N*2*CUBE(PS1/2)*sizeof(real),
+                                          cudaMemcpyDeviceToHost, Stream[0] )  );
+   }
+
+   CUAPI_Synchronize();
+
+} // FUNCTION : CUAPI_GhostBlock_Average
+
+
+
+void CUAPI_GhostBlock_UpdateFar( const int N )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_UpdateFar <<< N, 128, 0, Stream[0] >>>
+      ( (real (*)[ CUBE(PS1) ])GB_Select( GB_LVPHI ).d,
+        (real (*)[ CUBE(PS1) ])GB_Select( GB_DELTA ).d,
+        (int  (*)[10]         )GB_Select( GB_LIST  ).d );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_UpdateFar
+
+
+
+void CUAPI_GhostBlock_ReceiveRange( const int ID, const size_t Offset, const size_t NByte, void *Target )
+{
+
+   if ( NByte > 0 )
+   CUDA_CHECK_ERROR(  cudaMemcpyAsync( Target, (char*)GB_Select( ID ).d + Offset, NByte, cudaMemcpyDeviceToHost, Stream[0] )  );
+
+} // FUNCTION : CUAPI_GhostBlock_ReceiveRange
 
 
 

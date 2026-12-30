@@ -797,6 +797,210 @@ __global__ void CUFLU_ELBDM_GhostBlock_StorePot( real g_Pot[][ CUBE(PS1) ], cons
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_Gather / GatherPsi / GatherDens / CombineDens / Scatter
+// Description :  Copy the data of the coarse patches (parent level) required by a level from the arrays of the parent level
+//
+// Note        :  1. Gather()      : general copy of "NField" continuous blocks; blocks are counted in units of PS1^3
+//                2. GatherPsi()   : wave function including the kick exp( -i*EtaDt*( Phi - C*Corr ) )
+//                3. GatherDens()  : density = square of the wave function
+//                4. CombineDens() : linear interpolation in time
+//                5. Scatter()     : copy individual blocks to the target indices
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_Gather( real g_Out[][ CUBE(PS1) ], const real g_In[][ CUBE(PS1) ], const int g_List[],
+                                               const int Offset_Out, const int Stride_Out, const int Offset_In, const int Stride_In,
+                                               const int NField )
+{
+
+   const long Out = (long)blockIdx.x*Stride_Out + Offset_Out;
+   const long In  = (long)g_List[ blockIdx.x ]*Stride_In + Offset_In;
+
+   for (int v=0; v<NField; v++)
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Out[Out+v][t] = g_In[In+v][t];
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_Gather
+
+
+
+__global__ void CUFLU_ELBDM_GhostBlock_GatherPsi( real g_Out[][2][2][ CUBE(PS1) ], const real g_Psi[][2][ CUBE(PS1) ],
+                                                  const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int g_List[],
+                                                  const int Loc, const real EtaDt, const real C )
+{
+
+   const int B = blockIdx.x;
+   const int P = g_List[B];
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const real Re = g_Psi[P][0][t];
+      const real Im = g_Psi[P][1][t];
+
+      if ( EtaDt == (real)0.0 )
+      {
+         g_Out[B][Loc][0][t] = Re;
+         g_Out[B][Loc][1][t] = Im;
+      }
+
+      else
+      {
+         const real Phase = EtaDt*( g_Phi[P][t] - C*g_Corr[P][t] );
+         const real Cos   = COS( Phase );
+         const real Sin   = SIN( Phase );
+
+         g_Out[B][Loc][0][t] = Cos*Re + Sin*Im;
+         g_Out[B][Loc][1][t] = Cos*Im - Sin*Re;
+      }
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_GatherPsi
+
+
+
+__global__ void CUFLU_ELBDM_GhostBlock_GatherDens( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const int g_List[] )
+{
+
+   const int B = blockIdx.x;
+   const int P = g_List[B];
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Out[B][0][t] = SQR( g_Blk[P][0][t] ) + SQR( g_Blk[P][1][t] );
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_GatherDens
+
+
+
+__global__ void CUFLU_ELBDM_GhostBlock_CombineDens( real g_Out[][ CUBE(PS1) ], const real g_In[][2][ CUBE(PS1) ], const real WO, const real WN )
+{
+
+   const int B = blockIdx.x;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+      g_Out[B][t] = ( WO == (real)0.0 ) ? g_In[B][1][t] : ( WN == (real)0.0 ) ? g_In[B][0][t] : WN*g_In[B][1][t] + WO*g_In[B][0][t];
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_CombineDens
+
+
+
+__global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[][ CUBE(PS1) ], const real g_In[][ CUBE(PS1) ], const int g_List[],
+                                                const int Offset, const int Stride, const int NField )
+{
+
+   const long Out = (long)g_List[ blockIdx.x ]*Stride + Offset;
+   const long In  = (long)blockIdx.x*NField;
+
+   for (int v=0; v<NField; v++)
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Out[Out+v][t] = g_In[In+v][t];
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_Scatter
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_Average
+// Description :  Average the density over 2^3 cells: same as AverageDensity() in ELBDM_PotSync.cpp
+//
+// Parameter   :  g_Out  : [0/1] --> density at the beginning/end of the step
+//                g_Blk  : Wave function at the beginning of the step (NULL --> only compute the density at the end of the step)
+//                g_Dens : Density at the end of the step
+//                g_List : Target patches
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_Average( real g_Out[][2][ CUBE(PS1/2) ], const real g_Blk[][3][ CUBE(PS1) ],
+                                                const real g_Dens[][ CUBE(PS1) ], const int g_List[] )
+{
+
+   const int B   = blockIdx.x;
+   const int PID = g_List[B];
+   const int H   = PS1/2;
+
+   for (int t=threadIdx.x; t<CUBE(H); t+=blockDim.x)
+   {
+      const int i = 2*( t%H ), j = 2*( t/H%H ), k = 2*( t/SQR(H) );
+
+      real Old = (real)0.0, New = (real)0.0;
+
+      for (int c=0; c<8; c++)
+      {
+         const int n = ( ( k + (c>>2) )*PS1 + j + ((c>>1)&1) )*PS1 + i + (c&1);
+
+         New += g_Dens[PID][n];
+
+         if ( g_Blk != NULL )    Old += SQR( g_Blk[PID][0][n] ) + SQR( g_Blk[PID][1][n] );
+      }
+
+      g_Out[B][0][t] = (real)0.125*Old;
+      g_Out[B][1][t] = (real)0.125*New;
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_Average
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_UpdateFar
+// Description :  Add the change of the parent-level potential: same as AddParentChange() in ELBDM_PotSync.cpp
+//
+// Parameter   :  g_Phi   : Potential of all patches
+//                g_Delta : Change of the parent-level potential
+//                g_List  : [0/1/2-9] --> target patch/its octant in the father patch/indices in g_Delta of the nearest parent patches
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_UpdateFar( real g_Phi[][ CUBE(PS1) ], const real g_Delta[][ CUBE(PS1) ], const int g_List[][10] )
+{
+
+   const int  C         = PS1/2 + 2;
+   const int *List      = g_List[ blockIdx.x ];
+   const int  PID       = List[0];
+   const real Wgt[2][3] = { { (real)+5.0/(real)32.0, (real)+30.0/(real)32.0, (real)-3.0/(real)32.0 },
+                            { (real)-3.0/(real)32.0, (real)+30.0/(real)32.0, (real)+5.0/(real)32.0 } };
+
+   __shared__ real s_Crs[ (PS1/2+2)*(PS1/2+2)*(PS1/2+2) ];
+   __shared__ real s_Z  [ PS1*(PS1/2+2)*(PS1/2+2) ];
+   __shared__ real s_Y  [ PS1*PS1*(PS1/2+2) ];
+
+   for (int t=threadIdx.x; t<CUBE(C); t+=blockDim.x)
+   {
+      const int m[3] = { t%C, t/C%C, t/SQR(C) };
+      int c[3], n = 0;
+
+      for (int d=0; d<3; d++)
+      {
+         c[d] = ( (List[1]>>d)&1 )*(PS1/2) + m[d] - 1 + PS1;
+
+         if ( c[d]/PS1 != 1 )    n |= (1<<d);
+      }
+
+      s_Crs[t] = g_Delta[ List[2+n] ][ ( (c[2]%PS1)*PS1 + c[1]%PS1 )*PS1 + c[0]%PS1 ];
+   }
+
+   __syncthreads();
+
+   for (int t=threadIdx.x; t<PS1*SQR(C); t+=blockDim.x)
+   {
+      const int ji = t%SQR(C), k = t/SQR(C), kk = k/2;
+
+      s_Z[t] = Wgt[k%2][0]*s_Crs[ kk*SQR(C) + ji ] + Wgt[k%2][1]*s_Crs[ (kk+1)*SQR(C) + ji ] + Wgt[k%2][2]*s_Crs[ (kk+2)*SQR(C) + ji ];
+   }
+
+   __syncthreads();
+
+   for (int t=threadIdx.x; t<SQR(PS1)*C; t+=blockDim.x)
+   {
+      const int i = t%C, j = t/C%PS1, k = t/(C*PS1), jj = j/2;
+
+      s_Y[t] = Wgt[j%2][0]*s_Z[ ( k*C + jj )*C + i ] + Wgt[j%2][1]*s_Z[ ( k*C + jj+1 )*C + i ] + Wgt[j%2][2]*s_Z[ ( k*C + jj+2 )*C + i ];
+   }
+
+   __syncthreads();
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const int i = t%PS1, kj = t/PS1, ii = i/2;
+
+      g_Phi[PID][t] += Wgt[i%2][0]*s_Y[ kj*C + ii ] + Wgt[i%2][1]*s_Y[ kj*C + ii+1 ] + Wgt[i%2][2]*s_Y[ kj*C + ii+2 ];
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_UpdateFar
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_Extrapolate
 // Description :  Extrapolate the correction of the kick in time: same as in ELBDM_KickCorr_Solve()
 //-------------------------------------------------------------------------------------------------------
