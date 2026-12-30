@@ -1,4 +1,59 @@
 #include "GAMER.h"
+#include <vector>
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  GetTempList
+// Description :  Return the patches with any temporary flux (or electric field) array
+//
+// Note        :  1. Only a small fraction of patches are adjacent to the coarse-fine boundaries
+//                2. ELBDM: only search for these patches again after any patches have changed
+//-------------------------------------------------------------------------------------------------------
+static const std::vector<int> &GetTempList( const int lv )
+{
+
+   static std::vector<int> List[NLEVEL];
+
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   static int Version[NLEVEL];
+   static bool Init = false;
+
+   if ( !Init )
+   {
+      for (int l=0; l<NLEVEL; l++)  Version[l] = -1;
+
+      Init = true;
+   }
+
+   if ( Version[lv] == ELBDM_GhostBlock_GridVersion() )  return List[lv];
+
+   Version[lv] = ELBDM_GhostBlock_GridVersion();
+#  endif
+
+   const int NPatch = amr->NPatchComma[lv][27];
+   std::vector<char> Flag( NPatch, 0 );
+
+#  pragma omp parallel for schedule( static )
+   for (int PID=0; PID<NPatch; PID++)
+   {
+      for (int s=0; s<6; s++)
+         if ( amr->patch[0][lv][PID]->flux_tmp[s] != NULL )       Flag[PID] = 1;
+
+#     ifdef MHD
+      for (int s=0; s<18; s++)
+         if ( amr->patch[0][lv][PID]->electric_tmp[s] != NULL )   Flag[PID] = 1;
+#     endif
+   }
+
+   List[lv].clear();
+
+   for (int PID=0; PID<NPatch; PID++)  if ( Flag[PID] )  List[lv].push_back( PID );
+
+   return List[lv];
+
+} // FUNCTION : GetTempList
 
 
 
@@ -35,9 +90,13 @@ void Flu_SwapFixUpTempArray( const int lv )
 
 
 // swap pointers
-#  pragma omp parallel for schedule( runtime )
-   for (int PID=0; PID<amr->NPatchComma[lv][27]; PID++)
+   const std::vector<int> &List = GetTempList( lv );
+
+#  pragma omp parallel for schedule( static )
+   for (int t=0; t<(int)List.size(); t++)
    {
+      const int PID = List[t];
+
       if ( OPT__FIXUP_FLUX )
       for (int s=0; s<6; s++)
       {
@@ -59,7 +118,7 @@ void Flu_SwapFixUpTempArray( const int lv )
          }
       }
 #     endif
-   } // for (int PID=0; PID<amr->NPatchComma[lv][27]; PID++)
+   } // for (int t=0; t<(int)List.size(); t++)
 
 } // FUNCTION : Flu_SwapFixUpTempArray
 
@@ -93,9 +152,13 @@ void Flu_InitFixUpTempArray( const int lv )
 
 
 // copy data
-#  pragma omp parallel for schedule( runtime )
-   for (int PID=0; PID<amr->NPatchComma[lv][27]; PID++)
+   const std::vector<int> &List = GetTempList( lv );
+
+#  pragma omp parallel for schedule( static )
+   for (int t=0; t<(int)List.size(); t++)
    {
+      const int PID = List[t];
+
       if ( OPT__FIXUP_FLUX )
       for (int s=0; s<6; s++)
       {
@@ -114,6 +177,6 @@ void Flu_InitFixUpTempArray( const int lv )
          }
       }
 #     endif
-   } // for (int PID=0; PID<amr->NPatchComma[lv][27]; PID++)
+   } // for (int t=0; t<(int)List.size(); t++)
 
 } // FUNCTION : Flu_InitFixUpTempArray

@@ -514,11 +514,13 @@ int  ELBDM_GhostBlock_GetFluidList( const int lv, int *PID0_List );
 void ELBDM_GhostBlock_SetOutput( const int lv, const int NPG, const int *PID0_List );
 const real *ELBDM_GhostBlock_AverageDensity( const int lv, const std::vector<int> &List, const bool Old );
 bool ELBDM_GhostBlock_PrepareFar( const int lv );
-void ELBDM_GhostBlock_UpdateFar( const int lv, const std::vector<int> &Far, const std::vector<int> &FaIdx, const int NFa, const real *Delta,
-                                 const bool Check );
+void ELBDM_GhostBlock_UpdateFar( const int lv, const std::vector<int> &Far, const std::vector<int> &FaIdx, const int NFa, const real *Delta );
 bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector<char> &Type );
 void ELBDM_GhostBlock_MidUpdate( const int lv, const double Weight, const double Time );
+bool ELBDM_GhostBlock_MidParent( const int lv );
+void ELBDM_GhostBlock_MidAddParent( const int lv, const std::vector<int> &List, const bool Far );
 int  ELBDM_GhostBlock_MidState( const int lv );
+bool ELBDM_GhostBlock_DevSlot( const int lv );
 void ELBDM_GhostBlock_MidEnd( const int lv );
 const real *ELBDM_GhostBlock_MidAverage( const int lv, const std::vector<int> &List );
 const real *ELBDM_GhostBlock_GetSlotPsi( const int lv, const double Time, int &NSlot, const int *&PID, const int *&RealPID );
@@ -536,6 +538,7 @@ bool ELBDM_GhostBlock_OnGPU( const int lv, const double PrepTime );
 bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, const double TimeOld );
 bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double TimeOld, const int SaveSg_Pot, const double Const );
 void ELBDM_GhostBlock_GridChanged();
+int  ELBDM_GhostBlock_GridVersion();
 const int *ELBDM_GhostBlock_GetTable( const int lv, const int PID0, int &NPatch, real (*&Psi)[2][ CUBE(PS1) ] );
 #endif
 bool Poi_KickBufferPatch( const int lv, const int SaveSg_Flu, const int SaveSg_Pot, const double dt );
@@ -848,10 +851,12 @@ void  CUAPI_GhostBlock_CombineDens( const int N, const real WO, const real WN );
 void  CUAPI_GhostBlock_MidStore( const int N, const int lv, const real EtaDt );
 void  CUAPI_GhostBlock_MidWave( const int N, const int lv, const int Offset, const real H[2], const real DK[2], const real Weight,
                                 const bool Psi, const int ID_Corr, const real EtaDt, const real C );
-void  CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset );
+void  CUAPI_GhostBlock_MidFluid( const int N, const int lv, const int Offset, const real Weight,
+                                 const bool Psi, const int ID_Corr, const real EtaDt, const real C );
+void  CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset, const int ID_Out, const int ID_Son );
 void  CUAPI_GhostBlock_AverageDens( const int N );
 void  CUAPI_GhostBlock_Scatter( const int N, const int ID_Out, const int Offset, const int Stride, const int NField );
-void  CUAPI_GhostBlock_UpdateFar( const int N );
+void  CUAPI_GhostBlock_UpdateFar( const int N, const int ID_New, const int ID_Old );
 void  CUAPI_GhostBlock_StorePsi( const int NReal );
 void  CUAPI_GhostBlock_StorePot( const int ID, const int NPG );
 void  CUAPI_GhostBlock_Restrict( const int NPG, const int NPatch, const bool UseDens, const bool FaWave );

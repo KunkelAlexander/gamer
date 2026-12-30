@@ -289,6 +289,10 @@ void LB_AllocateFluxArray( const int FaLv )
    delete [] SendBuf_LBIdx;
    delete [] RecvBuf_LBIdx;
 
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_GhostBlock_GridChanged();
+#  endif
+
 } // LB_AllocateFluxArray
 
 

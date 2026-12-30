@@ -1060,6 +1060,47 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_MidFluid
+// Description :  Same as CUFLU_ELBDM_GhostBlock_MidWave() but for the fluid levels: linear interpolation of the density and phase
+//
+// Note        :  g_Old/g_New[][0/1] = density/phase
+//
+// Parameter   :  g_Dens   : Psi == false --> density of the target patches
+//                           Psi == true  --> density at the target time, which includes the finer level (NULL --> not available)
+//                Psi      : Store the density and the phase including a kick in g_Crs[] at both times
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_MidFluid( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][ CUBE(PS1) ],
+                                                 const real g_Old[][2][ CUBE(PS1) ], const real g_New[][2][ CUBE(PS1) ],
+                                                 const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int g_List[][8],
+                                                 const real Weight, const bool Psi, const real EtaDt, const real C )
+{
+
+   const int  B   = blockIdx.x;
+   const int  PID = g_List[B][0];
+   const real WO  = (real)1.0 - Weight;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const real Dens = WO*g_Old[PID][0][t] + Weight*g_New[PID][0][t];
+
+      if ( !Psi )    g_Dens[PID][t] = Dens;
+      else
+      {
+         const real Phase = WO*g_Old[PID][1][t] + Weight*g_New[PID][1][t] - EtaDt*( g_Phi[PID][t] - C*g_Corr[PID][t] );
+
+         for (int m=0; m<2; m++)
+         {
+            g_Crs[B][m][0][t] = ( g_Dens == NULL ) ? Dens : g_Dens[PID][t];
+            g_Crs[B][m][1][t] = Phase;
+         }
+      }
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_MidFluid
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_MidRestrict
 // Description :  Replace the density of the refined patches by the average density of the finer level
 //
@@ -1133,10 +1174,12 @@ __global__ void CUFLU_ELBDM_GhostBlock_Average( real g_Out[][2][ CUBE(PS1/2) ], 
 // Description :  Add the change of the parent-level potential: same as AddParentChange() in ELBDM_PotSync.cpp
 //
 // Parameter   :  g_Phi   : Potential of all patches
-//                g_Delta : Change of the parent-level potential
-//                g_List  : [0/1/2-9] --> target patch/its octant in the father patch/indices in g_Delta of the nearest parent patches
+//                g_New   : Parent-level potential at the new time
+//                g_Old   : Parent-level potential at the old time (NULL --> g_New stores the change of the potential)
+//                g_List  : [0/1/2-9] --> target patch/its octant in the father patch/indices in g_New of the nearest parent patches
 //-------------------------------------------------------------------------------------------------------
-__global__ void CUFLU_ELBDM_GhostBlock_UpdateFar( real g_Phi[][ CUBE(PS1) ], const real g_Delta[][ CUBE(PS1) ], const int g_List[][10] )
+__global__ void CUFLU_ELBDM_GhostBlock_UpdateFar( real g_Phi[][ CUBE(PS1) ], const real g_New[][ CUBE(PS1) ], const real g_Old[][ CUBE(PS1) ],
+                                                  const int g_List[][10] )
 {
 
    const int  C         = PS1/2 + 2;
@@ -1161,7 +1204,9 @@ __global__ void CUFLU_ELBDM_GhostBlock_UpdateFar( real g_Phi[][ CUBE(PS1) ], con
          if ( c[d]/PS1 != 1 )    n |= (1<<d);
       }
 
-      s_Crs[t] = g_Delta[ List[2+n] ][ ( (c[2]%PS1)*PS1 + c[1]%PS1 )*PS1 + c[0]%PS1 ];
+      const int Cell = ( (c[2]%PS1)*PS1 + c[1]%PS1 )*PS1 + c[0]%PS1;
+
+      s_Crs[t] = g_New[ List[2+n] ][Cell] - ( ( g_Old == NULL ) ? (real)0.0 : g_Old[ List[2+n] ][Cell] );
    }
 
    __syncthreads();

@@ -37,10 +37,15 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real
                                                 const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int g_List[][8],
                                                 const real H0, const real H1, const real DK0, const real DK1, const real Weight,
                                                 const real EtaDt, const real C );
+__global__ void CUFLU_ELBDM_GhostBlock_MidFluid( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][ CUBE(PS1) ],
+                                                 const real g_Old[][2][ CUBE(PS1) ], const real g_New[][2][ CUBE(PS1) ],
+                                                 const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int g_List[][8],
+                                                 const real Weight, const bool Psi, const real EtaDt, const real C );
 __global__ void CUFLU_ELBDM_GhostBlock_MidRestrict( real g_Dens[][ CUBE(PS1) ], const real g_Son[][ CUBE(PS1) ], const int g_List[][9] );
 __global__ void CUFLU_ELBDM_GhostBlock_Average( real g_Out[][2][ CUBE(PS1/2) ], const real g_Blk[][3][ CUBE(PS1) ],
                                                 const real g_Dens[][ CUBE(PS1) ], const int g_List[] );
-__global__ void CUFLU_ELBDM_GhostBlock_UpdateFar( real g_Phi[][ CUBE(PS1) ], const real g_Delta[][ CUBE(PS1) ], const int g_List[][10] );
+__global__ void CUFLU_ELBDM_GhostBlock_UpdateFar( real g_Phi[][ CUBE(PS1) ], const real g_New[][ CUBE(PS1) ], const real g_Old[][ CUBE(PS1) ],
+                                                  const int g_List[][10] );
 __global__ void CUFLU_ELBDM_GhostBlock_Extrapolate( real g_New[][ CUBE(PS1) ], const real g_1[][ CUBE(PS1) ], const real g_0[][ CUBE(PS1) ],
                                                     const real Weight );
 __global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ],
@@ -86,7 +91,7 @@ struct GB_Array_t
 };
 
 // arrays that only depend on the distribution of patches are stored separately for each level (OPT__GHOST_BLOCK = 3)
-#define GB_NLVARRAY  21
+#define GB_NLVARRAY  23
 
 static GB_Array_t GB_Memory[ GB_NARRAY + GB_NLVARRAY*NLEVEL ] = { };
 static int        GB_Level = -1;     // -1 --> do not distinguish between different levels
@@ -106,6 +111,8 @@ static GB_Array_t &GB_Select( const int ID )
       case GB_WAVEPSI : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 10 ];
       case GB_MIDPSI  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 18 ];
       case GB_MIDLIST : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 19 ];
+      case GB_MIDDENS : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 21 ];
+      case GB_FARPHI  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 22 ];
       case GB_BUFPID  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 20 ];
       case GB_CRSPSI  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 15 ];
       case GB_SLOTPID : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 16 ];
@@ -578,13 +585,34 @@ void CUAPI_GhostBlock_MidWave( const int N, const int lv, const int Offset, cons
 
 
 
-void CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset )
+// Weight == 0: the density in the refined patches is taken from the beginning of the step
+void CUAPI_GhostBlock_MidFluid( const int N, const int lv, const int Offset, const real Weight,
+                                const bool Psi, const int ID_Corr, const real EtaDt, const real C )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_MidFluid <<< N, 256, 0, Stream[0] >>>
+      ( ( Psi  &&  Weight == (real)0.0 ) ? NULL : (real (*)[ CUBE(PS1) ])GB_DeviceLv( GB_MIDDENS, lv ),
+        ( Psi ) ? (real (*)[2][2][ CUBE(PS1) ])GB_DeviceLv( GB_CRSPSI, lv+1 ) : NULL,
+        (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_MIDPSI,  lv ),
+        (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_WAVEPSI, lv ),
+        (real (*)   [ CUBE(PS1) ])GB_DeviceLv( GB_LVPHI,   lv ),
+        (real (*)   [ CUBE(PS1) ])GB_DeviceLv( ID_Corr,    lv ),
+        (int  (*)[8])( (int*)GB_DeviceLv( GB_MIDLIST, lv ) + Offset ), Weight, Psi, EtaDt, C );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_MidFluid
+
+
+
+void CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset, const int ID_Out, const int ID_Son )
 {
 
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_MidRestrict <<< N, 256, 0, Stream[0] >>>
-      ( (real (*)[ CUBE(PS1) ])GB_DeviceLv( GB_DENS,     lv   ),
-        (real (*)[ CUBE(PS1) ])GB_DeviceLv( GB_WAVEDENS, lv+1 ),
+      ( (real (*)[ CUBE(PS1) ])GB_DeviceLv( ID_Out, lv   ),
+        (real (*)[ CUBE(PS1) ])GB_DeviceLv( ID_Son, lv+1 ),
         (int  (*)[9])( (int*)GB_DeviceLv( GB_MIDLIST, lv ) + Offset ) );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
@@ -659,13 +687,14 @@ void CUAPI_GhostBlock_Average( const int N, const bool Old )
 
 
 
-void CUAPI_GhostBlock_UpdateFar( const int N )
+void CUAPI_GhostBlock_UpdateFar( const int N, const int ID_New, const int ID_Old )
 {
 
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_UpdateFar <<< N, 128, 0, Stream[0] >>>
       ( (real (*)[ CUBE(PS1) ])GB_Select( GB_LVPHI ).d,
-        (real (*)[ CUBE(PS1) ])GB_Select( GB_DELTA ).d,
+        (real (*)[ CUBE(PS1) ])GB_Select( ID_New   ).d,
+        ( ID_Old < 0 ) ? NULL : (real (*)[ CUBE(PS1) ])GB_Select( ID_Old ).d,
         (int  (*)[10]         )GB_Select( GB_LIST  ).d );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
