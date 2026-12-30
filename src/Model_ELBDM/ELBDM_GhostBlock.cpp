@@ -2477,6 +2477,7 @@ static void CheckBlock( const int lv, const double PrepTime, const int FluSg, co
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 //-------------------------------------------------------------------------------------------------------
 // Function    :  PrepareSlot
 // Description :  Allocate the arrays storing the data of the parent level collected by GPU
@@ -2513,9 +2514,11 @@ static bool PrepareSlot( const int lv )
    return Success;
 
 } // FUNCTION : PrepareSlot
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 //-------------------------------------------------------------------------------------------------------
 // Function    :  SendMidList
 // Description :  Send the lists of patches to be interpolated in time
@@ -2603,6 +2606,7 @@ static bool SendMidList( const int lv )
    return true;
 
 } // FUNCTION : SendMidList
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
 
 
@@ -2638,6 +2642,7 @@ static bool SendMidList( const int lv )
 bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector<char> &Type )
 {
 
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
    GhostBlockMid_t       &M         = Mid[lv];
    const GhostBlockPsi_t &W         = GB_Psi[lv];
    const int              NReal     = amr->NPatchComma[lv][1];
@@ -2744,6 +2749,9 @@ bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector
    M.Time   = ( Wave ) ? GB_Dev.Time : amr->FluSgTime[lv][ 1-amr->FluSg[lv] ];
 
    return true;
+#  else
+   return false;
+#  endif
 
 } // FUNCTION : ELBDM_GhostBlock_MidBegin
 
@@ -2752,6 +2760,7 @@ bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector
 void ELBDM_GhostBlock_MidUpdate( const int lv, const double Weight, const double Time )
 {
 
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
    GhostBlockMid_t &M = Mid[lv];
    const int SonLv    = lv + 1;
    const int NSon     = amr->NPatchComma[SonLv][1];
@@ -2778,15 +2787,21 @@ void ELBDM_GhostBlock_MidUpdate( const int lv, const double Weight, const double
       Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", SonLv );
 
    CUAPI_GhostBlock_SetLevel( lv );
+#  endif
 
 } // FUNCTION : ELBDM_GhostBlock_MidUpdate
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 int ELBDM_GhostBlock_MidState( const int lv )  {  return Mid[lv].State;  }
+#else
+int ELBDM_GhostBlock_MidState( const int lv )  {  return 0;  }
+#endif
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 // nearest parent patches of the target patches --> see CUFLU_ELBDM_GhostBlock_UpdateFar()
 static void SetFarList( const int lv, const std::vector<int> &Far, const std::vector<int> &FaIdx )
 {
@@ -2818,10 +2833,15 @@ static void SetFarList( const int lv, const std::vector<int> &Far, const std::ve
    }
 
 } // FUNCTION : SetFarList
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 bool ELBDM_GhostBlock_DevSlot( const int lv )  {  return UseDevSlot( lv );  }
+#else
+bool ELBDM_GhostBlock_DevSlot( const int lv )  {  return false;  }
+#endif
 
 
 
@@ -2887,14 +2907,23 @@ bool ELBDM_GhostBlock_FluidInput( const int lv )
 
 
 // whether the parent level is also updated by GPU in the middle of its step
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 bool ELBDM_GhostBlock_MidParent( const int lv )  {  return ( lv > 0  &&  Mid[lv-1].State == 1 );  }
+#else
+bool ELBDM_GhostBlock_MidParent( const int lv )  {  return false;  }
+#endif
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 void ELBDM_GhostBlock_MidEnd( const int lv )  {  if ( Mid[lv].State == 1 )   Mid[lv].State = 2;  }
+#else
+void ELBDM_GhostBlock_MidEnd( const int lv )  {  }
+#endif
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 // weights of the interpolation in time --> see ELBDM_HermiteInTime()
 static void MidWeight( const int lv, real H[2], real DK[2] )
 {
@@ -2908,9 +2937,11 @@ static void MidWeight( const int lv, real H[2], real DK[2] )
    DK[1] = (real)( -h*h*( 1.0 - h )*Kin );
 
 } // FUNCTION : MidWeight
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 //-------------------------------------------------------------------------------------------------------
 // Function    :  MidDens / MidPsi
 // Description :  Compute the density/wave function required by the Poisson solver/finer level at the target time
@@ -2968,9 +2999,11 @@ static void MidDens( const int lv, const bool Far )
    CUAPI_GhostBlock_MidRestrict( M.NCov, lv, 8*( M.NPsi + M.NDens + M.NFar ), GB_DENS, GB_WAVEDENS );
 
 } // FUNCTION : MidDens
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 static bool MidPsi( const int lv, const double Time )
 {
 
@@ -3006,6 +3039,7 @@ static bool MidPsi( const int lv, const double Time )
    return Success;
 
 } // FUNCTION : MidPsi
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
 
 
@@ -3018,6 +3052,7 @@ static bool MidPsi( const int lv, const double Time )
 const real *ELBDM_GhostBlock_MidAverage( const int lv, const std::vector<int> &List )
 {
 
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
    const int N = List.size();
 
    MidDens( lv, false );
@@ -3031,6 +3066,9 @@ const real *ELBDM_GhostBlock_MidAverage( const int lv, const std::vector<int> &L
    CUAPI_GhostBlock_AverageDens( N );
 
    return (const real *)CUAPI_GhostBlock_Host( GB_AVERAGE );
+#  else
+   return NULL;
+#  endif
 
 } // FUNCTION : ELBDM_GhostBlock_MidAverage
 
@@ -3052,6 +3090,7 @@ const real *ELBDM_GhostBlock_MidAverage( const int lv, const std::vector<int> &L
 const real *ELBDM_GhostBlock_GetSlotPsi( const int lv, const double Time, int &NSlot, const int *&PID, const int *&RealPID )
 {
 
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
    if ( !PrepareSlot( lv ) )  return NULL;
 
    CUAPI_GhostBlock_SetLevel( lv );
@@ -3068,11 +3107,15 @@ const real *ELBDM_GhostBlock_GetSlotPsi( const int lv, const double Time, int &N
    CUAPI_Synchronize();
 
    return (const real *)CUAPI_GhostBlock_Host( GB_CRSPSI );
+#  else
+   return NULL;
+#  endif
 
 } // FUNCTION : ELBDM_GhostBlock_GetSlotPsi
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 //-------------------------------------------------------------------------------------------------------
 // Function    :  GatherPsi / KeepOldCoarse / KeepNewDens
 // Description :  Collect the wave function and density of the parent level required by a level from the arrays on GPU
@@ -3125,9 +3168,11 @@ static bool GatherPsi( const int lv, const int Loc, const double Time )
    return true;
 
 } // FUNCTION : GatherPsi
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 static void KeepOldCoarse( const int lv, const double Time, const int FluSg )
 {
 
@@ -3170,9 +3215,11 @@ static void KeepOldCoarse( const int lv, const double Time, const int FluSg )
    CUAPI_GhostBlock_SetLevel( lv );
 
 } // FUNCTION : KeepOldCoarse
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 static void KeepNewDens( const int lv, const double Time )
 {
 
@@ -3193,6 +3240,7 @@ static void KeepNewDens( const int lv, const double Time )
    SL.DensTime[1] = Time;
 
 } // FUNCTION : KeepNewDens
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
 
 
@@ -3890,9 +3938,13 @@ bool ELBDM_GhostBlock_HostStale( const int lv )  {  return SkipStale[lv];  }
 const char *ELBDM_GhostBlock_HostNeed( const int lv, const int Step )
 {
 
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
    const bool Skip = (  ( Step != 1  &&  SkipNow[lv] )  ||  ( Step != 0  &&  SkipStale[lv] )  );
 
    return ( Skip  &&  amr->NPatchComma[lv][1] > 0 ) ? &GetHostPatch( lv ).Need[0] : NULL;
+#  else
+   return NULL;
+#  endif
 
 } // FUNCTION : ELBDM_GhostBlock_HostNeed
 
@@ -3915,6 +3967,7 @@ const char *ELBDM_GhostBlock_HostNeed( const int lv, const int Step )
 int ELBDM_GhostBlock_GetFluidList( const int lv, int *PID0_List )
 {
 
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
    const int  NPG         = amr->NPatchComma[lv][1]/8;
    const bool SkipCovered = SkipCoveredPatch( lv );
 
@@ -3936,6 +3989,13 @@ int ELBDM_GhostBlock_GetFluidList( const int lv, int *PID0_List )
    }
 
    return N;
+#  else
+   const int NPG = amr->NPatchComma[lv][1]/8;
+
+   for (int t=0; t<NPG; t++)  PID0_List[t] = 8*t;
+
+   return NPG;
+#  endif
 
 } // FUNCTION : ELBDM_GhostBlock_GetFluidList
 
@@ -3998,7 +4058,11 @@ void ELBDM_GhostBlock_SetOutput( const int lv, const int NPG, const int *PID0_Li
 bool ELBDM_GhostBlock_HasFlux( const int lv, const int PID0 )
 {
 
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
    return ( HostPatch[lv].Version != GridVersion  ||  HostPatch[lv].N != amr->NPatchComma[lv][1]  ||  HostPatch[lv].Plane[PID0/8] != 0 );
+#  else
+   return true;
+#  endif
 
 } // FUNCTION : ELBDM_GhostBlock_HasFlux
 
@@ -4734,6 +4798,7 @@ static void FindRequired( const int lv, std::vector<char> &Required, std::vector
 
 
 
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 //-------------------------------------------------------------------------------------------------------
 // Function    :  SendCoarseDens
 // Description :  Compute the density in the ghost blocks next to a fluid level with GPU
@@ -4769,6 +4834,7 @@ static bool SendCoarseDens( const int lv, const double Time_t, const bool FluidL
    return true;
 
 } // FUNCTION : SendCoarseDens
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
 
 
