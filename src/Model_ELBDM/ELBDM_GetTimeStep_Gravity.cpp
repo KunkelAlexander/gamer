@@ -71,9 +71,15 @@ real GetMaxPot( const int lv )
    const int NEdge = 4;
 
 
-// patches whose potential is only stored on GPU
-   const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 1 );
-   const real *MaxGPU   = ( HostNeed != NULL ) ? ELBDM_GhostBlock_MaxPot( lv ) : NULL;
+// use the potential stored on GPU if possible
+#  ifndef QUARTIC_SELF_INTERACTION
+   const real *MaxGPU = ( ELBDM_POT_OFFSET == 0.0 ) ? ELBDM_GhostBlock_MaxPot( lv ) : NULL;
+#  else
+   const real *MaxGPU = NULL;
+#  endif
+
+   if ( MaxGPU == NULL  &&  ELBDM_GhostBlock_HostNeed( lv, 1 ) != NULL )
+      Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d) !!\n", lv );
 
 
 // get the maximum potential in this rank
@@ -81,11 +87,10 @@ real GetMaxPot( const int lv )
                            reduction( max:MaxPot ) reduction( ||:AnyCell ) schedule( runtime )
    for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
    {
-//    not refined
-      if ( HostNeed != NULL  &&  !HostNeed[PID] )
+      if ( MaxGPU != NULL )
       {
          MaxPot  = MAX( MaxPot, MaxGPU[PID] );
-         AnyCell = true;
+         AnyCell = ( AnyCell  ||  MaxGPU[PID] > (real)0.0 );
          continue;
       }
 

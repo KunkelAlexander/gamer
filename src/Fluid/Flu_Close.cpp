@@ -282,6 +282,11 @@ void StoreFlux( const int lv, const real h_Flux_Array[][9][NFLUX_TOTAL][ SQR(PS2
    {
       const int PID0 = PID0_List[TID];
 
+//    nothing to do for the patch groups not adjacent to the coarse-fine boundaries
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+      if (  !ELBDM_GhostBlock_HasFlux( lv, PID0 )  )   continue;
+#     endif
+
       for (int LocalID=0; LocalID<8; LocalID++)
       {
          const int PID = PID0 + LocalID;
@@ -375,6 +380,12 @@ void CorrectFlux( const int SonLv, const real h_Flux_Array[][9][NFLUX_TOTAL][ SQ
       for (int TID=0; TID<NPG; TID++)
       {
          const int PID0  = PID0_List[TID];
+
+//       nothing to do for the patch groups not adjacent to the coarse-fine boundaries
+#        if ( MODEL == ELBDM  &&  defined GRAVITY )
+         if (  !ELBDM_GhostBlock_HasFlux( SonLv, PID0 )  )   continue;
+#        endif
+
          const int FaPID = amr->patch[0][SonLv][PID0]->father;
 
 #        ifdef GAMER_DEBUG

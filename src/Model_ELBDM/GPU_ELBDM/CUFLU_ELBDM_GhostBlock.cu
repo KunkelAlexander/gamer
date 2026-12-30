@@ -1372,12 +1372,114 @@ __global__ void CUFLU_ELBDM_GhostBlock_WaveError( float g_Out[][28], const real 
 
 
 
+// monotonic slope --> same as Int_CQuadratic()
+__device__ static __forceinline__
+real GB_Slope( const real L, const real C, const real R, const real MonoCoeff )
+{
+
+   real Slope  = (real)0.125*( R - L );
+   real LSlope = (real)0.25 *( C - L );
+   real RSlope = (real)0.25 *( R - C );
+
+   if (  !( LSlope*RSlope > (real)0.0 )  )   return (real)0.0;
+
+   const real Sign = ( LSlope < (real)0.0 ) ? (real)-1.0 : (real)1.0;
+
+   Slope  *= Sign;
+   LSlope *= Sign;
+   RSlope *= Sign;
+
+   if ( LSlope < RSlope )  LSlope *= MonoCoeff;
+   else                    RSlope *= MonoCoeff;
+
+   Slope = FMIN( LSlope, Slope );
+   Slope = FMIN( RSlope, Slope );
+
+   return Sign*Slope;
+
+} // FUNCTION : GB_Slope
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_InterpolateDens
+// Description :  Interpolate the density of the ghost blocks --> same as Int_CQuadratic() (INT_CQUAD)
+//
+// Parameter   :  g_Dens    : Density of all blocks
+//                g_Crs     : Density of the coarse patches
+//                g_Nbr     : Indices of the coarse patches around each center
+//                g_CF      : Center and octant of each ghost block
+//                Block0    : Index of the first ghost block in g_Dens[]
+//                MonoCoeff : See Int_CQuadratic()
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_InterpolateDens( real g_Dens[][ CUBE(PS1) ], const real g_Crs[][ CUBE(PS1) ], const int g_Nbr[][27],
+                                                        const int g_CF[][2], const int Block0, const real MonoCoeff )
+{
+
+   const int C  = PS1/2 + 2;
+   const int B  = blockIdx.x;
+   const int *Nbr = g_Nbr[ g_CF[B][0] ];
+   const int Oct  = g_CF[B][1];
+
+   __shared__ real s_C[ (PS1/2+2)*(PS1/2+2)*(PS1/2+2) ];
+   __shared__ real s_X[ PS1*(PS1/2+2)*(PS1/2+2) ];
+   __shared__ real s_Y[ PS1*PS1*(PS1/2+2) ];
+
+   for (int t=threadIdx.x; t<CUBE(C); t+=blockDim.x)
+   {
+      int Slot, Cell;
+
+      GB_CoarseIdx( t%C+GB_CRS_GHOST-1, t/C%C+GB_CRS_GHOST-1, t/SQR(C)+GB_CRS_GHOST-1, Oct, Nbr, Slot, Cell );
+
+      s_C[t] = g_Crs[Slot][Cell];
+   }
+
+   __syncthreads();
+
+   for (int t=threadIdx.x; t<SQR(C)*PS1/2; t+=blockDim.x)
+   {
+      const int  i = t%(PS1/2), kj = t/(PS1/2);
+      const real *P    = s_C + kj*C + i+1;
+      const real Slope = GB_Slope( P[-1], P[0], P[1], MonoCoeff );
+
+      s_X[ kj*PS1 + 2*i   ] = P[0] - Slope;
+      s_X[ kj*PS1 + 2*i+1 ] = P[0] + Slope;
+   }
+
+   __syncthreads();
+
+   for (int t=threadIdx.x; t<C*(PS1/2)*PS1; t+=blockDim.x)
+   {
+      const int  i = t%PS1, j = t/PS1%(PS1/2), k = t/(PS1*PS1/2);
+      const real *P    = s_X + ( k*C + j+1 )*PS1 + i;
+      const real Slope = GB_Slope( P[-PS1], P[0], P[PS1], MonoCoeff );
+
+      s_Y[ ( k*PS1 + 2*j   )*PS1 + i ] = P[0] - Slope;
+      s_Y[ ( k*PS1 + 2*j+1 )*PS1 + i ] = P[0] + Slope;
+   }
+
+   __syncthreads();
+
+   for (int t=threadIdx.x; t<SQR(PS1)*PS1/2; t+=blockDim.x)
+   {
+      const int  ji = t%SQR(PS1), k = t/SQR(PS1);
+      const real *P    = s_Y + (k+1)*SQR(PS1) + ji;
+      const real Slope = GB_Slope( P[-SQR(PS1)], P[0], P[SQR(PS1)], MonoCoeff );
+
+      g_Dens[Block0+B][ (2*k  )*SQR(PS1) + ji ] = P[0] - Slope;
+      g_Dens[Block0+B][ (2*k+1)*SQR(PS1) + ji ] = P[0] + Slope;
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_InterpolateDens
+
+
+
 //-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_MaxPot
 // Description :  Maximum absolute value of the potential including the correction of the kick in each patch
 //-------------------------------------------------------------------------------------------------------
 __global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ],
-                                               const real Coeff )
+                                               const int g_Mask[], const real Coeff )
 {
 
    __shared__ real s_Max[ SQR(PS1) ];
@@ -1387,6 +1489,10 @@ __global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][
 
    for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
    {
+      const int Oct = t%PS1/4 + 2*( t/PS1%PS1/4 ) + 4*( t/SQR(PS1)/4 );
+
+      if (  !( g_Mask[B] & (1<<Oct) )  )  continue;
+
       const real Pot = FABS( g_Phi[B][t] - Coeff*g_Corr[B][t] );
       if ( Pot > Max )  Max = Pot;
    }

@@ -52,7 +52,9 @@ struct GB_Tap_t {  double W[9];  };
 __global__ void CUFLU_ELBDM_GhostBlock_WaveError( float g_Out[][28], const real g_Blk[][3][ CUBE(PS1) ], const int g_Table[][64],
                                                   const int g_LocalPos[], const GB_Tap_t Tap, const int NTap, const int Buffer );
 __global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ],
-                                               const real Coeff );
+                                               const int g_Mask[], const real Coeff );
+__global__ void CUFLU_ELBDM_GhostBlock_InterpolateDens( real g_Dens[][ CUBE(PS1) ], const real g_Crs[][ CUBE(PS1) ], const int g_Nbr[][27],
+                                                        const int g_CF[][2], const int Block0, const real MonoCoeff );
 __global__ void CUFLU_ELBDM_GhostBlock_StorePot( real g_Pot[][ CUBE(PS1) ], const real g_NewPot[][ CUBE(PS1) ], const int g_Group[] );
 __global__ void CUFLU_ELBDM_GhostBlock_Restrict( real g_Out[][3][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ],
                                                  const int g_Table[][64], const int NPatch, const bool UseDens, const bool FaWave );
@@ -94,7 +96,7 @@ struct GB_Array_t
 };
 
 // arrays that only depend on the distribution of patches are stored separately for each level (OPT__GHOST_BLOCK = 3)
-#define GB_NLVARRAY  23
+#define GB_NLVARRAY  24
 
 static GB_Array_t GB_Memory[ GB_NARRAY + GB_NLVARRAY*NLEVEL ] = { };
 static int        GB_Level = -1;     // -1 --> do not distinguish between different levels
@@ -116,6 +118,7 @@ static GB_Array_t &GB_Select( const int ID )
       case GB_MIDLIST : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 19 ];
       case GB_MIDDENS : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 21 ];
       case GB_FARPHI  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 22 ];
+      case GB_MAXMASK : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 23 ];
       case GB_BUFPID  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 20 ];
       case GB_CRSPSI  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 15 ];
       case GB_SLOTPID : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 16 ];
@@ -471,6 +474,22 @@ void CUAPI_GhostBlock_WaveError( const int NPG, const int NTap, const double Tap
 
 
 
+void CUAPI_GhostBlock_InterpolateDens( const int NCF, const int Block0, const real MonoCoeff )
+{
+
+   if ( NCF > 0 )
+   CUFLU_ELBDM_GhostBlock_InterpolateDens <<< NCF, 128, 0, Stream[0] >>>
+      ( (real (*)[ CUBE(PS1) ])GB_Select( GB_DENS    ).d,
+        (real (*)[ CUBE(PS1) ])GB_Select( GB_CRSDENS ).d,
+        (int  (*)[27]         )GB_Select( GB_NBR     ).d,
+        (int  (*)[2]          )GB_Select( GB_CF      ).d, Block0, MonoCoeff );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_InterpolateDens
+
+
+
 void CUAPI_GhostBlock_MaxPot( const int ID_Corr, const real Coeff, const int NPatch )
 {
 
@@ -479,7 +498,8 @@ void CUAPI_GhostBlock_MaxPot( const int ID_Corr, const real Coeff, const int NPa
       CUFLU_ELBDM_GhostBlock_MaxPot <<< NPatch, SQR(PS1), 0, Stream[0] >>>
          ( (real  *              )GB_Select( GB_MAXPOT ).d,
            (real (*)[ CUBE(PS1) ])GB_Select( GB_LVPHI  ).d,
-           (real (*)[ CUBE(PS1) ])GB_Select( ID_Corr   ).d, Coeff );
+           (real (*)[ CUBE(PS1) ])GB_Select( ID_Corr   ).d,
+           (int   *              )GB_Select( GB_MAXMASK).d, Coeff );
 
       CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_MAXPOT ).h, GB_Select( GB_MAXPOT ).d, NPatch*sizeof(real),
                                           cudaMemcpyDeviceToHost, Stream[0] )  );

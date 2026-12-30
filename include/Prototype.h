@@ -534,6 +534,7 @@ void ELBDM_GhostBlock_KeepPsi( const int lv, const long Version0, const long Ver
 bool ELBDM_GhostBlock_Extrapolate( const int lv, const long Version1, const long Version0, const real Weight, const long VersionNew, real *Host );
 bool ELBDM_GhostBlock_Download( const int lv, const int Mode, const long Version, real *Host );
 const real *ELBDM_GhostBlock_MaxPot( const int lv );
+bool ELBDM_GhostBlock_HasFlux( const int lv, const int PID0 );
 void ELBDM_GhostBlock_RecordPot( const int lv, const int Mode, const long Version, const std::vector<int> *Estimated=NULL );
 bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool UsePot );
 bool ELBDM_GhostBlock_OnGPU( const int lv, const double PrepTime );
@@ -844,6 +845,7 @@ void  CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real 
                                   const int ID_Corr );
 void  CUAPI_GhostBlock_Extrapolate( const int ID_New, const int ID_1, const int ID_0, const real Weight, const int NPatch );
 void  CUAPI_GhostBlock_WaveError( const int NPG, const int NTap, const double Tap[], const int Buffer );
+void  CUAPI_GhostBlock_InterpolateDens( const int NCF, const int Block0, const real MonoCoeff );
 void  CUAPI_GhostBlock_MaxPot( const int ID_Corr, const real Coeff, const int NPatch );
 void  CUAPI_GhostBlock_ReceiveRange( const int ID, const size_t Offset, const size_t NByte, void *Target );
 void  CUAPI_GhostBlock_Average( const int N, const bool Old );

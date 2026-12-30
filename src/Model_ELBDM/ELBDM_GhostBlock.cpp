@@ -3931,6 +3931,16 @@ void ELBDM_GhostBlock_SetOutput( const int lv, const int NPG, const int *PID0_Li
 
 
 
+// whether any flux of a patch group is required at the coarse-fine boundaries
+bool ELBDM_GhostBlock_HasFlux( const int lv, const int PID0 )
+{
+
+   return ( HostPatch[lv].Version != GridVersion  ||  HostPatch[lv].N != amr->NPatchComma[lv][1]  ||  HostPatch[lv].Plane[PID0/8] != 0 );
+
+} // FUNCTION : ELBDM_GhostBlock_HasFlux
+
+
+
 // store the fluxes sent back from GPU in the array used by Flu_Close()
 void ELBDM_GhostBlock_UnpackFlux( const int ArrayID, real h_Flux_Array[][9][NFLUX_TOTAL][ SQR(PS2) ] )
 {
@@ -4304,13 +4314,69 @@ const real *ELBDM_GhostBlock_MaxPot( const int lv )
 #  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
    const int NReal = amr->NPatchComma[lv][1];
    const int PotSg = amr->PotSg[lv];
+
+   if ( OPT__GHOST_BLOCK < 3  ||  lv == 0  ||  NReal == 0  ||  PS1 != 8 )  return NULL;
+
    const int Slot0 = FindPot( lv, 1, ELBDM_KickCorr_GetRealEpoch( lv, PotSg, 1 ) );
    const int Slot  = FindPot( lv, 2, ELBDM_KickCorr_GetRealEpoch( lv, PotSg, 2 ) );
 
-   if ( Slot0 < 0  ||  Slot < 0  ||  !CUAPI_GhostBlock_Allocate( GB_MAXPOT, NReal*sizeof(real) ) )
-      Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d) !!\n", lv );
+   if ( Slot0 < 0  ||  Slot < 0  ||  !GB_Pot[lv].Extra[Slot0].empty()  ||  !GB_Pot[lv].Extra[Slot].empty() )   return NULL;
 
    CUAPI_GhostBlock_SetLevel( lv );
+
+   if (  !CUAPI_GhostBlock_Allocate( GB_MAXPOT,  NReal*sizeof(real) )  ||
+         !CUAPI_GhostBlock_Allocate( GB_MAXMASK, NReal*sizeof(int)  )  )  return NULL;
+
+// cells to be considered in units of 4^3 cells --> same criterion as GetMaxPot()
+   static int  Version[NLEVEL];
+   static bool Init = false;
+
+   if ( !Init )
+   {
+      for (int l=0; l<NLEVEL; l++)  Version[l] = -1;
+
+      Init = true;
+   }
+
+   if ( Version[lv] != GridVersion )
+   {
+      CUAPI_Synchronize();
+
+      int *h_Mask = (int *)CUAPI_GhostBlock_Host( GB_MAXMASK );
+
+#     pragma omp parallel for schedule( static )
+      for (int PID=0; PID<NReal; PID++)
+      {
+         int Mask = 0;
+
+         if ( !OPT__FIXUP_RESTRICT  ||  amr->patch[0][lv][PID]->son == -1 )   Mask = 255;
+         else
+         for (int s=0; s<26; s++)
+         {
+            const int SibPID = amr->patch[0][lv][PID]->sibling[s];
+
+            if ( SibPID < 0  ||  amr->patch[0][lv][SibPID]->son != -1 )    continue;
+
+            if ( !OPT__DT_GRAVITY_LEAF )
+            {
+               Mask = 255;
+               break;
+            }
+
+            for (int k=TABLE_01( s, 'z', 0, 0, 1 ); k<=TABLE_01( s, 'z', 0, 1, 1 ); k++)
+            for (int j=TABLE_01( s, 'y', 0, 0, 1 ); j<=TABLE_01( s, 'y', 0, 1, 1 ); j++)
+            for (int i=TABLE_01( s, 'x', 0, 0, 1 ); i<=TABLE_01( s, 'x', 0, 1, 1 ); i++)
+               Mask |= 1<<( i + 2*j + 4*k );
+         }
+
+         h_Mask[PID] = Mask;
+      }
+
+      CUAPI_GhostBlock_Send( GB_MAXMASK, 0, NReal*sizeof(int) );
+
+      Version[lv] = GridVersion;
+   }
+
    CUAPI_GhostBlock_MaxPot( GB_LVPHI+Slot, (real)ELBDM_KickCorr_GetCoeff( lv, PotSg ), NReal );
 
    return (const real *)CUAPI_GhostBlock_Host( GB_MAXPOT );
@@ -4606,6 +4672,44 @@ static void FindRequired( const int lv, std::vector<char> &Required, std::vector
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  SendCoarseDens
+// Description :  Compute the density in the ghost blocks next to a fluid level with GPU
+//
+// Note        :  1. Same as PrepareDensity()
+//                2. INT_CQUAD and synchronized levels only
+//
+// Return      :  true/false: success/must use CPU
+//-------------------------------------------------------------------------------------------------------
+static bool SendCoarseDens( const int lv, const double Time_t, const bool FluidLv )
+{
+
+   const GhostBlock_t     &GB = GhostBlock[lv];
+   const GhostBlockSlot_t &SL = GB_Slot   [lv];
+   const int    FaLv          = lv - 1;
+   const int    FluSg         = amr->FluSg[FaLv];
+   const size_t BlockSize     = CUBE(PS1)*sizeof(real);
+
+   if ( ( ( FluidLv ) ? OPT__RHO_INT_SCHEME : OPT__FLU_INT_SCHEME ) != INT_CQUAD  ||  OPT__GHOST_BLOCK < 3  ||
+        !Mis_CompareRealValue( Time_t, amr->FluSgTime[FaLv][FluSg], NULL, false )  ||  Mid[FaLv].State == 1  ||
+        !CUAPI_GhostBlock_Allocate( GB_CRSDENS, SL.NSlot*BlockSize )  )    return false;
+
+   real (*h_CrsDens)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSDENS );
+
+   PackAndSend( GB_CRSDENS, BlockSize, 0, SL.NSlotPsi, [&]( const int n )
+   {
+      if ( amr->patch[FluSg][FaLv][ SL.PID[n] ]->fluid != NULL )
+         memcpy( h_CrsDens[n], amr->patch[FluSg][FaLv][ SL.PID[n] ]->fluid[DENS], BlockSize );
+   } );
+
+   CUAPI_GhostBlock_InterpolateDens( GB.NCF, GB.NPatch, (real)INT_MONO_COEFF );
+
+   return true;
+
+} // FUNCTION : SendCoarseDens
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_GhostBlock_SendDensityToGPU
 // Description :  Send the updated density to GPU for the matrix Poisson solver (POT_STENCIL_ORDER = 6)
 //
@@ -4685,10 +4789,12 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
       Range.push_back( std::make_pair( 0, GB.NPatch+GB.NCF ) );
    }
 
-   if ( DensOnly  &&  !Correct )    PrepareDensity( lv, TimeNew, FluidLv, h_Dens + GB.NPatch );
+   const bool DensGPU = ( DensOnly  &&  !Correct  &&  SendCoarseDens( lv, TimeNew, FluidLv ) );
+
+   if ( DensOnly  &&  !Correct  &&  !DensGPU )     PrepareDensity( lv, TimeNew, FluidLv, h_Dens + GB.NPatch );
 
 // --> density of the ghost blocks next to a wave level will be computed by GPU
-   const int NBlockSend = ( OnGPU && !Correct ) ? GB.NPatch : GB.NPatch+GB.NCF;
+   const int NBlockSend = ( ( OnGPU || DensGPU ) && !Correct ) ? GB.NPatch : GB.NPatch+GB.NCF;
 
 // density computed by the wave solver is on GPU already except for the refined patches (see ELBDM_CoveredDensity() and
 // ELBDM_PotSync_Solve()) and buffer patches
