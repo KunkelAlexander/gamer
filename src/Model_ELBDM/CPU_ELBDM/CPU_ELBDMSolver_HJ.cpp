@@ -64,6 +64,37 @@ static uint get1D2(uint k, uint j, uint i, int XYZ) {
 # define UNWRAP( ref, wrap )   (  round(((ref) - (wrap)) * _TWOPI) )
 # define EQUALISE( ref, wrap ) (  (wrap) + UNWRAP(ref, wrap) * TWOPI  )
 
+// typical phase difference between adjacent cells, given three/four successive differences with at most one 2*PI jump
+// --> 2*PI jumps must be removed with respect to this value instead of zero. Otherwise the velocity of flows with less than two cells
+//     per wavelength, which the fluid scheme can resolve, would be changed by 2*PI per cell as well
+// --> return zero if the differences do not agree with each other except for one of them (e.g., due to destructive interference)
+# define PHASE_STEP_TOLERANCE  (  real(1.0)  )
+
+GPU_DEVICE static real PhaseStep3( const real a, const real b, const real c )
+{
+   const real Lo  = MIN( a, b );
+   const real Hi  = MAX( a, b );
+   const real Mid = MAX( Lo, MIN( Hi, c ) );
+   const real Min = MIN( Lo, c );
+   const real Max = MAX( Hi, c );
+
+   return ( MIN( Max-Mid, Mid-Min ) < PHASE_STEP_TOLERANCE ) ? Mid : real(0.0);
+}
+
+GPU_DEVICE static real PhaseStep4( const real a, const real b, const real c, const real d )
+{
+   const real Lo1 = MIN( a, b ), Hi1 = MAX( a, b );
+   const real Lo2 = MIN( c, d ), Hi2 = MAX( c, d );
+   const real X   = MAX( Lo1, Lo2 );
+   const real Y   = MIN( Hi1, Hi2 );
+   const real M0  = MIN( Lo1, Lo2 );   // sorted: M0 <= M1 <= M2 <= M3
+   const real M1  = MIN( X, Y );
+   const real M2  = MAX( X, Y );
+   const real M3  = MAX( Hi1, Hi2 );
+
+   return ( MIN( M2-M0, M3-M1 ) < PHASE_STEP_TOLERANCE ) ? real(0.5)*( M1 + M2 ) : real(0.0);
+}
+
 // First-order forward and backward gradient
 # define GRADF1(In, t) ( In[t + 1] - In[t    ] )
 # define GRADB1(In, t) ( In[t    ] - In[t - 1] )
@@ -484,8 +515,13 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
 //                remove the 2*PI jumps between cells close to cells with wave counterpart, where the phase may have branch cuts
 //                due to vortices
 //                --> otherwise the jumps mimic huge velocities, which also affect the nearby cells without wave counterpart
+//                --> compare with the nearby cells since the phase can change by more than PI per cell in fast flows
                   if (  !IsCompletelyRefined  &&  ( ( s_Wave[sj][si-1] | s_Wave[sj][si] ) & 2 )  )
-                     Ph_m1 = EQUALISE( Ph, Ph_m1 );
+                  {
+                     const real Step = PhaseStep3( Ph_m1 - s_Phas[sj][si-2], Ph - Ph_m1, s_Phas[sj][si+1] - Ph );
+
+                     Ph_m1 = EQUALISE( Ph - Step, Ph_m1 );
+                  }
 
                   const real v = _dh*( Ph - Ph_m1 );
 
@@ -536,10 +572,12 @@ void CUFLU_Advance(  real g_Fluid_In [][FLU_NIN  ][ CUBE(HYB_NXT) ],
 
                      if ( s_Wave[sj][si] & 2 )
                      {
-                        Ph_m1 = EQUALISE( Ph,    Ph_m1 );
-                        Ph_m2 = EQUALISE( Ph_m1, Ph_m2 );
-                        Ph_p1 = EQUALISE( Ph,    Ph_p1 );
-                        Ph_p2 = EQUALISE( Ph_p1, Ph_p2 );
+                        const real Step = PhaseStep4( Ph_m1 - Ph_m2, Ph - Ph_m1, Ph_p1 - Ph, Ph_p2 - Ph_p1 );
+
+                        Ph_m1 = EQUALISE( Ph    - Step, Ph_m1 );
+                        Ph_m2 = EQUALISE( Ph_m1 - Step, Ph_m2 );
+                        Ph_p1 = EQUALISE( Ph    + Step, Ph_p1 );
+                        Ph_p2 = EQUALISE( Ph_p1 + Step, Ph_p2 );
                      }
 
 //                   third-order upwind-biased gradients
