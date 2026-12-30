@@ -1006,7 +1006,7 @@ static void UpdateFar( const int lv, const bool Partial )
       return;
    }
 
-   if ( HostNeed != NULL )
+   if ( HostNeed != NULL  &&  !FarPID[lv].empty() )
    {
       static std::vector<real> Delta;
       const int FaLv = lv - 1;
