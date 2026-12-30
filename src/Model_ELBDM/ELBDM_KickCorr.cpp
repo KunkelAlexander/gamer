@@ -16,6 +16,9 @@ static bool    BufferIsPhi[NLEVEL][2];                         // buffer patches
 static double  PsiTime[NLEVEL][2];                             // physical time of Psi
 static long    Epoch[2][NLEVEL][2];                            // version of Phi/Psi; 0 --> unknown (see ELBDM_KickCorr_GetEpoch())
 static long    RealEpoch[2][NLEVEL][2];                        // same as Epoch[] but only for the real patches
+static bool    HostLost[2][NLEVEL][2];                         // Phi/Psi in the real patches are only stored on GPU
+static long    HistEpoch[NLEVEL];                              // same as RealEpoch[] and HostLost[] for Hist[]
+static bool    HistLost [NLEVEL];
 static long    EpochNow = 0;
 static bool    Solved[NLEVEL][2];                              // Psi was solved instead of being interpolated or extrapolated
 
@@ -235,6 +238,8 @@ static void Free( const int lv, const int Sg )
    Epoch   [1][lv][Sg] = 0;
    RealEpoch[0][lv][Sg] = 0;
    RealEpoch[1][lv][Sg] = 0;
+   HostLost [0][lv][Sg] = false;
+   HostLost [1][lv][Sg] = false;
    Coeff      [lv][Sg] = 0.0;
    BufferIsPhi[lv][Sg] = false;
    Solved     [lv][Sg] = false;
@@ -326,6 +331,7 @@ static void ExchangeTable( const int lv, const int Sg )
    const int NPatch = amr->num[lv];
    real (**Backup)[PS1][PS1] = new ( real (*[ MAX( NPatch, 1 ) ])[PS1][PS1] );
 
+#  pragma omp parallel for schedule( static )
    for (int PID=0; PID<NPatch; PID++)
    {
       Backup[PID] = amr->patch[Sg][lv][PID]->pot;
@@ -334,6 +340,7 @@ static void ExchangeTable( const int lv, const int Sg )
 
    Buf_GetBufferData( lv, NULL_INT, NULL_INT, Sg, POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES );
 
+#  pragma omp parallel for schedule( static )
    for (int PID=0; PID<NPatch; PID++)  amr->patch[Sg][lv][PID]->pot = Backup[PID];
 
    delete [] Backup;
@@ -393,6 +400,24 @@ long ELBDM_KickCorr_GetRealEpoch( const int lv, const int Sg, const int Mode )
    return ( Mode < 1  ||  Table[lv][Sg] == NULL ) ? 0 : RealEpoch[Mode-1][lv][Sg];
 
 } // FUNCTION : ELBDM_KickCorr_GetRealEpoch
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_KickCorr_HostValid / SetHostValid
+// Description :  Whether Phi (Mode = 1) or Psi (Mode = 2) of the real patches are stored on CPU / Label all of them as stored
+//
+// Note        :  See ELBDM_GhostBlock_BeginStep()
+//-------------------------------------------------------------------------------------------------------
+bool ELBDM_KickCorr_HostValid( const int lv, const int Sg, const int Mode )  {  return ( Mode < 1  ||  !HostLost[Mode-1][lv][Sg] );  }
+
+void ELBDM_KickCorr_SetHostValid( const int lv )
+{
+
+   for (int m=0; m<2; m++)
+   for (int Sg=0; Sg<2; Sg++)    HostLost[m][lv][Sg] = false;
+
+} // FUNCTION : ELBDM_KickCorr_SetHostValid
 
 
 
@@ -477,6 +502,7 @@ static void Redirect( const int lv, const int Sg, real (*Target)[PS1][PS1][PS1] 
 
    PotBackup.assign( amr->num[lv], NULL );
 
+#  pragma omp parallel for schedule( static )
    for (int PID=0; PID<amr->num[lv]; PID++)
    {
       PotBackup[PID] = amr->patch[Sg][lv][PID]->pot;
@@ -492,6 +518,7 @@ static void Redirect( const int lv, const int Sg, real (*Target)[PS1][PS1][PS1] 
 static void Restore( const int lv, const int Sg )
 {
 
+#  pragma omp parallel for schedule( static )
    for (int PID=0; PID<amr->num[lv]; PID++)  amr->patch[Sg][lv][PID]->pot = PotBackup[PID];
 
    ELBDM_KickCorr_Result = NULL;
@@ -563,6 +590,8 @@ void ELBDM_KickCorr_SetTimeStep( const int lv, const double dt )
 
    const real dC = (real)( Coeff[lv][Sg] - CNew );
 
+// pot[] is computed on GPU if it is not stored on CPU
+   if (  !ELBDM_GhostBlock_HostStale( lv )  )
 #  pragma omp parallel for schedule( static )
    for (int PID=0; PID<amr->num[lv]; PID++)
    {
@@ -1152,6 +1181,8 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
                            PsiTime[lv][SgOld] < TimeNew );
    real  (*OldPsi)[PS1][PS1][PS1] = NULL;
    double  OldTime                = NULL_REAL;
+   long    OldEpoch               = 0;
+   bool    OldLost                = false;
    bool    HasOld                 = false;
 
    if ( UseSkip )
@@ -1161,6 +1192,8 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       {
          OldPsi        = Table  [lv][Sg];
          OldTime       = PsiTime[lv][Sg];
+         OldEpoch      = RealEpoch[1][lv][Sg];
+         OldLost       = HostLost [1][lv][Sg];
          HasOld        = true;
          Table[lv][Sg] = NULL;
       }
@@ -1168,7 +1201,9 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       else if ( HistValid[lv] )
       {
          OldPsi       = Hist    [lv];
-         OldTime      = HistTime[lv];
+         OldTime      = HistTime [lv];
+         OldEpoch     = HistEpoch[lv];
+         OldLost      = HistLost [lv];
          HasOld       = true;
          Hist    [lv] = NULL;
       }
@@ -1254,6 +1289,7 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       Epoch   [1][lv][Sg] = Epoch[1][lv][SgOld];
       RealEpoch[0][lv][Sg] = EpochNow;
       RealEpoch[1][lv][Sg] = RealEpoch[1][lv][SgOld];
+      HostLost [1][lv][Sg] = HostLost [1][lv][SgOld];
 
       ELBDM_GhostBlock_RecordPot( lv, 1, EpochNow, ( List == NULL ) ? NULL : ELBDM_PotSync_GetEstimated( lv ) );
 
@@ -1277,16 +1313,30 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    BufferIsPhi[lv][Sg]  = true;
    Epoch    [0][lv][Sg] = ++ EpochNow;
    RealEpoch[0][lv][Sg] = EpochNow;
+   HostLost [0][lv][Sg] = ELBDM_GhostBlock_SkipHost( lv );
 
    ELBDM_GhostBlock_RecordPot( lv, 1, EpochNow );
 
 
    if ( OldValid  &&  HasOld  &&  OldTime < PsiTime[lv][SgOld] )
    {
-      const real W = (real)(  ( TimeNew - PsiTime[lv][SgOld] ) / ( PsiTime[lv][SgOld] - OldTime )  );
+      const real W         = (real)(  ( TimeNew - PsiTime[lv][SgOld] ) / ( PsiTime[lv][SgOld] - OldTime )  );
+      const bool SkipHost  = ELBDM_GhostBlock_SkipHost( lv );
+      const bool InputLost = ( OldLost  ||  HostLost[1][lv][SgOld] );
+
+//    also extrapolate on GPU so that Psi does not have to be sent in the next step
+      RealEpoch[1][lv][Sg] = ++ EpochNow;
+
+      const bool OnGPU     = ELBDM_GhostBlock_Extrapolate( lv, RealEpoch[1][lv][SgOld], OldEpoch, W, RealEpoch[1][lv][Sg],
+                                                           ( InputLost && !SkipHost ) ? Table[lv][Sg][0][0][0] : NULL );
+
+      if ( InputLost  &&  !OnGPU )
+         Aux_Error( ERROR_INFO, "correction of the kick on GPU has been lost (lv %d) !!\n", lv );
+
+      HostLost[1][lv][Sg]  = ( SkipHost  &&  OnGPU );
 
 #     pragma omp parallel for schedule( static )
-      for (int PID=0; PID<amr->num[lv]; PID++)
+      for (int PID=( (HostLost[1][lv][Sg])?NReal:0 ); PID<amr->num[lv]; PID++)
       {
          if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
 
@@ -1296,19 +1346,20 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
          const real *Psi1 = Table[lv][SgOld][PID][0][0];
          const real *Psi0 = OldPsi[PID][0][0];
 
-         for (int t=0; t<CUBE(PS1); t++)
-         {
-            Psi[t] = Psi1[t] + W*( Psi1[t] - Psi0[t] );
-            Pot[t] = Phi[t] - (real)C*Psi[t];
-         }
+         if ( PID >= NReal  ||  !InputLost )
+         for (int t=0; t<CUBE(PS1); t++)  Psi[t] = Psi1[t] + W*( Psi1[t] - Psi0[t] );
+
+         if ( PID >= NReal  ||  !SkipHost )
+         for (int t=0; t<CUBE(PS1); t++)  Pot[t] = Phi[t] - (real)C*Psi[t];
       }
+
+      ELBDM_GhostBlock_KeepPsi( lv, RealEpoch[1][lv][Sg], RealEpoch[1][lv][SgOld] );
 
       Pool_Delete( OldPsi );
 
       BufferIsPhi[lv][Sg] = false;
       Coeff      [lv][Sg] = C;
       Epoch   [1][lv][Sg] = ++ EpochNow;
-      RealEpoch[1][lv][Sg] = EpochNow;
       ELBDM_KickCorr_BufferReady = true;
 
       return;
@@ -1319,6 +1370,8 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    {
       Hist     [lv] = OldPsi;
       HistTime [lv] = OldTime;
+      HistEpoch[lv] = OldEpoch;
+      HistLost [lv] = OldLost;
       HistValid[lv] = true;
    }
    else
@@ -1399,6 +1452,7 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       Redirect( lv, Sg, Table[lv][Sg] );
 
       ELBDM_GhostBlock_RecordPot( lv, 2, 0 );
+      ELBDM_GhostBlock_KeepPsi( lv, RealEpoch[1][lv][SgOld], ( HistValid[lv] ) ? HistEpoch[lv] : 0 );
 
       ELBDM_KickCorr_Mode = 2;
       Poi_MatrixSolver( lv, TimeNew, Sg, Poi_Coeff );
@@ -1409,6 +1463,7 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 
 
 // 4. corrected potential
+   if (  !ELBDM_GhostBlock_SkipHost( lv )  )
 #  pragma omp parallel for schedule( static )
    for (int PID=0; PID<NReal; PID++)
    {
@@ -1427,8 +1482,10 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    Solved [lv][Sg] = true;
 
    RealEpoch[1][lv][Sg] = ++ EpochNow;
+   HostLost [1][lv][Sg] = ELBDM_GhostBlock_SkipHost( lv );
 
    ELBDM_GhostBlock_RecordPot( lv, 2, EpochNow );
+   ELBDM_GhostBlock_KeepPsi( lv, RealEpoch[1][lv][Sg], ( HistValid[lv] ) ? HistEpoch[lv] : RealEpoch[1][lv][SgOld] );
 
    delete [] Grad2_Lv0;
 

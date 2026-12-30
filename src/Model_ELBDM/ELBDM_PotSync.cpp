@@ -249,6 +249,8 @@ bool ELBDM_GravityKick( const int lv, const double dt, const int SaveSg_Flu )
    const int FluSg = amr->FluSg[lv];
    const int PotSg = amr->PotSg[lv];
 
+// GPU will apply the kick at the beginning of the next step
+   if (  !ELBDM_GhostBlock_SkipHost( lv )  )
 #  pragma omp parallel for schedule( static )
    for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
    {
@@ -633,8 +635,10 @@ static void SetList( const int lv )
 // 1. fathers of the finer patches and their siblings
 //    --> 1: parent-level potential required by the matrix Poisson solver on lv+1
 //        2: also required by the ghost zones of lv+1 at the coarse-fine boundaries
-   std::vector<char> Need( NAll, 0 );
+   std::vector<char> Need( NAll, 0 ), Need2( NAll, 0 );
 
+// different threads may only write the same values to the same array
+#  pragma omp parallel for schedule( static )
    for (int PID0=0; PID0<amr->NPatchComma[SonLv][1]; PID0+=8)
    {
       char Label = 1;
@@ -643,16 +647,21 @@ static void SetList( const int lv )
       for (int s=0; s<26; s++)
          if ( amr->patch[0][SonLv][PID]->sibling[s] == -1 )    Label = 2;
 
-      const int FaPID = amr->patch[0][SonLv][PID0]->father;
+      const int FaPID          = amr->patch[0][SonLv][PID0]->father;
+      std::vector<char> &NeedL = ( Label == 2 ) ? Need2 : Need;
 
-      Need[FaPID] = MAX( Need[FaPID], Label );
-
-      for (int s=0; s<26; s++)
+      for (int s=0; s<27; s++)
       {
-         const int SibPID = amr->patch[0][lv][FaPID]->sibling[s];
-         if ( SibPID >= 0 )   Need[SibPID] = MAX( Need[SibPID], Label );
+         const int SibPID = ( s == 26 ) ? FaPID : amr->patch[0][lv][FaPID]->sibling[s];
+
+         if ( SibPID >= 0 )
+#        pragma omp atomic write
+         NeedL[SibPID] = 1;
       }
    }
+
+#  pragma omp parallel for schedule( static )
+   for (int PID=0; PID<NAll; PID++)    if ( Need2[PID] )    Need[PID] = 2;
 
 
 // 2. active patches
@@ -675,6 +684,7 @@ static void SetList( const int lv )
 
    UsePsi[lv].assign( NReal, false );
 
+#  pragma omp parallel for schedule( static )
    for (int PID=0; PID<NReal; PID++)
    {
       if ( Need[PID]  ||  Request[PID] )              UseHermite[lv][PID] = true;
@@ -699,6 +709,7 @@ static void SetList( const int lv )
    std::vector<char> Sib( NAll, 0 );
 
    if ( lv > 0 )
+#  pragma omp parallel for schedule( static )
    for (int PID=0; PID<NReal; PID++)
    {
       if ( !IsActive[lv][PID] )  continue;
@@ -706,7 +717,10 @@ static void SetList( const int lv )
       for (int s=0; s<26; s++)
       {
          const int SibPID = amr->patch[0][lv][PID]->sibling[s];
-         if ( SibPID >= 0 )   Sib[SibPID] = 1;
+
+         if ( SibPID >= 0 )
+#        pragma omp atomic write
+         Sib[SibPID] = 1;
       }
    }
 
@@ -755,19 +769,28 @@ static void SetList( const int lv )
 
    FaPotIdx[lv].assign( amr->num[FaLv], -1 );
 
-   for (size_t t=0; t<FarPID[lv].size(); t++)
+// different threads only write the same value
+#  pragma omp parallel for schedule( static )
+   for (int t=0; t<(int)FarPID[lv].size(); t++)
    {
       const int PID   = FarPID[lv][t];
+
+//    all patches in the same patch group share the same father
+      if ( t > 0  &&  FarPID[lv][t-1]/8 == PID/8 )    continue;
+
       const int FaPID = amr->patch[0][lv][ PID - PID%8 ]->father;
 
-      if ( FaPotIdx[lv][FaPID] < 0 )   FaPotIdx[lv][FaPID] = NFa ++;
-
-      for (int s=0; s<26; s++)
+      for (int s=0; s<27; s++)
       {
-         const int SibPID = amr->patch[0][FaLv][FaPID]->sibling[s];
-         if ( SibPID >= 0  &&  FaPotIdx[lv][SibPID] < 0 )   FaPotIdx[lv][SibPID] = NFa ++;
+         const int SibPID = ( s == 26 ) ? FaPID : amr->patch[0][FaLv][FaPID]->sibling[s];
+
+         if ( SibPID >= 0 )
+#        pragma omp atomic write
+         FaPotIdx[lv][SibPID] = 0;
       }
    }
+
+   for (size_t t=0; t<FaPotIdx[lv].size(); t++)    if ( FaPotIdx[lv][t] == 0 )   FaPotIdx[lv][t] = NFa ++;
 
    FaPotT0[lv].resize( (size_t)NFa*CUBE(PS1) );
 

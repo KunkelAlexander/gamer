@@ -797,6 +797,56 @@ __global__ void CUFLU_ELBDM_GhostBlock_StorePot( real g_Pot[][ CUBE(PS1) ], cons
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_Extrapolate
+// Description :  Extrapolate the correction of the kick in time: same as in ELBDM_KickCorr_Solve()
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_Extrapolate( real g_New[][ CUBE(PS1) ], const real g_1[][ CUBE(PS1) ], const real g_0[][ CUBE(PS1) ],
+                                                    const real Weight )
+{
+
+   const int B = blockIdx.x;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_New[B][t] = g_1[B][t] + Weight*( g_1[B][t] - g_0[B][t] );
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_Extrapolate
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_MaxPot
+// Description :  Maximum absolute value of the potential including the correction of the kick in each patch
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ],
+                                               const real Coeff )
+{
+
+   __shared__ real s_Max[ SQR(PS1) ];
+
+   const int B = blockIdx.x;
+   real Max = (real)0.0;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const real Pot = FABS( g_Phi[B][t] - Coeff*g_Corr[B][t] );
+      if ( Pot > Max )  Max = Pot;
+   }
+
+   s_Max[ threadIdx.x ] = Max;
+
+   __syncthreads();
+
+   if ( threadIdx.x == 0 )
+   {
+      for (int t=1; t<blockDim.x; t++)    if ( s_Max[t] > Max )   Max = s_Max[t];
+
+      g_Max[B] = Max;
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_MaxPot
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_CombinePot
 // Description :  Potential of the coarse patches at the old and new times including the correction of the kick
 //

@@ -35,7 +35,7 @@ double ELBDM_GetTimeStep_Gravity( const int lv )
    double dt;
 
 // get the maximum potential
-   MaxPot = GetMaxPot( lv );
+   MaxPot = ( ELBDM_GhostBlock_HostStale( lv ) ) ? ELBDM_GhostBlock_MaxPot( lv ) : GetMaxPot( lv );
 
 // get the time-step
    dt = DT__GRAVITY*2.0*M_PI/(ELBDM_ETA*MaxPot);

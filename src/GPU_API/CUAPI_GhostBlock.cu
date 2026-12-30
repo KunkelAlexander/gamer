@@ -21,6 +21,10 @@ __global__ void CUFLU_ELBDM_GhostBlock_CombinePot( real g_CrsPot[][2][ CUBE(PS1)
 __global__ void CUFLU_ELBDM_GhostBlock_LoadBlock( real g_Blk[][3][ CUBE(PS1) ], const real g_WavePsi[][2][ CUBE(PS1) ],
                                                   const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int NReal,
                                                   const real EtaDt, const real COld, const real CNew, const bool Dens );
+__global__ void CUFLU_ELBDM_GhostBlock_Extrapolate( real g_New[][ CUBE(PS1) ], const real g_1[][ CUBE(PS1) ], const real g_0[][ CUBE(PS1) ],
+                                                    const real Weight );
+__global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ],
+                                               const real Coeff );
 __global__ void CUFLU_ELBDM_GhostBlock_StorePot( real g_Pot[][ CUBE(PS1) ], const real g_NewPot[][ CUBE(PS1) ], const int g_Group[] );
 __global__ void CUFLU_ELBDM_GhostBlock_Restrict( real g_Out[][3][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ],
                                                  const int g_Table[][64], const int NPatch, const bool UseDens, const bool FaWave );
@@ -62,7 +66,7 @@ struct GB_Array_t
 };
 
 // arrays that only depend on the distribution of patches are stored separately for each level (OPT__GHOST_BLOCK = 3)
-#define GB_NLVARRAY  13
+#define GB_NLVARRAY  15
 
 static GB_Array_t GB_Memory[ GB_NARRAY + GB_NLVARRAY*NLEVEL ] = { };
 static int        GB_Level = -1;     // -1 --> do not distinguish between different levels
@@ -80,8 +84,10 @@ static GB_Array_t &GB_Select( const int ID )
       case GB_BLKLIST : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 4 ];
       case GB_WAVEDENS: return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 5 ];
       case GB_WAVEPSI : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 10 ];
-      case GB_LVPHI   : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 11 ];
-      case GB_LVCORR  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 12 ];
+      case GB_LVPHI    :
+      case GB_LVCORR   :
+      case GB_LVCORR +1:
+      case GB_LVCORR +2: return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 11 + ID-GB_LVPHI ];
       case GB_CRSPHI   :
       case GB_CRSPHI +1:
       case GB_CRSCORR  :
@@ -113,15 +119,16 @@ static void FreeCache()
 {
 
    const int Level_Backup = GB_Level;
-   const int IDList[7]    = { GB_WAVEDENS, GB_WAVEPSI, GB_CRSPHI, GB_CRSPHI+1, GB_CRSCORR, GB_CRSCORR+1, GB_LVPHI };
+   const int IDList[10]   = { GB_WAVEDENS, GB_WAVEPSI, GB_CRSPHI, GB_CRSPHI+1, GB_CRSCORR, GB_CRSCORR+1, GB_LVPHI, GB_LVCORR,
+                              GB_LVCORR+1, GB_LVCORR+2 };
 
    for (int lv=0; lv<NLEVEL; lv++)
    {
       GB_Level = lv;
 
-      for (int t=0; t<8; t++)
+      for (int t=0; t<10; t++)
       {
-         GB_Array_t &A = GB_Select( ( t == 7 ) ? GB_LVCORR : IDList[t] );
+         GB_Array_t &A = GB_Select( IDList[t] );
 
          if ( A.d != NULL )   CUDA_CHECK_ERROR(  cudaFree( A.d )  );
 
@@ -178,7 +185,7 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Hos
 
 // t = 2: free all arrays that only avoid transferring the same data again
    const bool IsCache = ( ID == GB_WAVEDENS  ||  ID == GB_WAVEPSI  ||  ( ID >= GB_CRSPHI && ID < GB_CRSCORR+2 )  ||
-                          ID == GB_LVPHI  ||  ID == GB_LVCORR );
+                          ( ID >= GB_LVPHI && ID < GB_LVCORR+3 ) );
 
    for (int t=0; t<( (IsCache)?2:3 ); t++)
    {
@@ -342,7 +349,8 @@ void CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset,
 // Function    :  CUAPI_GhostBlock_LoadBlock
 // Description :  Launch CUFLU_ELBDM_GhostBlock_LoadBlock() for all patches
 //-------------------------------------------------------------------------------------------------------
-void CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew, const bool Dens )
+void CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew, const bool Dens,
+                                 const int ID_Corr )
 {
 
    if ( NPatch > 0 )
@@ -350,7 +358,7 @@ void CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real E
       ( (real (*)[3][ CUBE(PS1) ])GB_Select( GB_BLK     ).d,
         (real (*)[2][ CUBE(PS1) ])GB_Select( GB_WAVEPSI ).d,
         (real (*)   [ CUBE(PS1) ])GB_Select( GB_LVPHI  ).d,
-        (real (*)   [ CUBE(PS1) ])GB_Select( GB_LVCORR ).d,
+        (real (*)   [ CUBE(PS1) ])GB_Select( ID_Corr   ).d,
         NReal, EtaDt, COld, CNew, Dens );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
@@ -373,6 +381,49 @@ void CUAPI_GhostBlock_StorePsi( const int NReal )
                                          cudaMemcpyDeviceToDevice, Stream[0] )  );
 
 } // FUNCTION : CUAPI_GhostBlock_StorePsi
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_Extrapolate / CUAPI_GhostBlock_MaxPot
+// Description :  Launch the corresponding kernels in CUFLU_ELBDM_GhostBlock.cu
+//
+// Note        :  CUAPI_GhostBlock_MaxPot() waits for the results, which are stored in the host array GB_MAXPOT
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_Extrapolate( const int ID_New, const int ID_1, const int ID_0, const real Weight, const int NPatch )
+{
+
+   if ( NPatch > 0 )
+   CUFLU_ELBDM_GhostBlock_Extrapolate <<< NPatch, 256, 0, Stream[0] >>>
+      ( (real (*)[ CUBE(PS1) ])GB_Select( ID_New ).d,
+        (real (*)[ CUBE(PS1) ])GB_Select( ID_1   ).d,
+        (real (*)[ CUBE(PS1) ])GB_Select( ID_0   ).d, Weight );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_Extrapolate
+
+
+
+void CUAPI_GhostBlock_MaxPot( const int ID_Corr, const real Coeff, const int NPatch )
+{
+
+   if ( NPatch > 0 )
+   {
+      CUFLU_ELBDM_GhostBlock_MaxPot <<< NPatch, SQR(PS1), 0, Stream[0] >>>
+         ( (real  *              )GB_Select( GB_MAXPOT ).d,
+           (real (*)[ CUBE(PS1) ])GB_Select( GB_LVPHI  ).d,
+           (real (*)[ CUBE(PS1) ])GB_Select( ID_Corr   ).d, Coeff );
+
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_MAXPOT ).h, GB_Select( GB_MAXPOT ).d, NPatch*sizeof(real),
+                                          cudaMemcpyDeviceToHost, Stream[0] )  );
+   }
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+   CUAPI_Synchronize();
+
+} // FUNCTION : CUAPI_GhostBlock_MaxPot
 
 
 
@@ -570,8 +621,9 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
 //                Const    : (Coefficient in front of the RHS in the Poisson eq.)*dh^2
 //                KickCorr : Solve the correction of OPT__ELBDM_KICK_CORR, with GB_KICKSRC as the source term
 //                Result   : Host array to store the results; NULL --> GB_NEWPOT
+//                Download : Copy the results to the host and wait for them. Otherwise only store them in the device array GB_NEWPOT
 //-------------------------------------------------------------------------------------------------------
-void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr, real *Result )
+void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr, real *Result, const bool Download )
 {
 
 #  if ( RHO_NXT == 16 )
@@ -598,13 +650,13 @@ void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickC
          ( d_Rho, d_NewPot+8*Disp, Const );
    }
 
-   if ( NPG > 0 )
+   if ( NPG > 0  &&  Download )
    CUDA_CHECK_ERROR(  cudaMemcpyAsync( ( Result == NULL ) ? GB_Select( GB_NEWPOT ).h : Result, d_NewPot, (size_t)8*NPG*CUBE(PS1)*sizeof(real),
                                        cudaMemcpyDeviceToHost, Stream[0] )  );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
-   CUAPI_Synchronize();
+   if ( Download )   CUAPI_Synchronize();
 #  endif // #if ( RHO_NXT == 16 )
 
 } // FUNCTION : CUAPI_GhostBlock_Poisson

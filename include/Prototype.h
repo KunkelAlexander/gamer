@@ -506,6 +506,15 @@ void ELBDM_GhostBlock_RecordKick( const int lv, const double Time_t, const doubl
 bool ELBDM_GhostBlock_Restrict( const int lv, const double PrepTime, const bool UseDens, const bool FaWave, const real *&Result );
 void ELBDM_GhostBlock_UpdatePot( const int lv, const int Mode, const long OldVersion, const long NewVersion, const std::vector<int> &Changed );
 void ELBDM_GhostBlock_ResetPsi( const int lv );
+void ELBDM_GhostBlock_BeginStep( const int lv, const double TimeNew );
+void ELBDM_GhostBlock_EndStep( const int lv );
+bool ELBDM_GhostBlock_SkipHost( const int lv );
+bool ELBDM_GhostBlock_HostStale( const int lv );
+void ELBDM_GhostBlock_CancelSkip( const int lv, const int PotSgNew );
+void ELBDM_GhostBlock_KeepPsi( const int lv, const long Version0, const long Version1 );
+bool ELBDM_GhostBlock_Extrapolate( const int lv, const long Version1, const long Version0, const real Weight, const long VersionNew, real *Host );
+bool ELBDM_GhostBlock_Download( const int lv, const int Mode, const long Version, real *Host );
+real ELBDM_GhostBlock_MaxPot( const int lv );
 void ELBDM_GhostBlock_RecordPot( const int lv, const int Mode, const long Version, const std::vector<int> *Estimated=NULL );
 bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool UsePot );
 bool ELBDM_GhostBlock_OnGPU( const int lv, const double PrepTime );
@@ -804,13 +813,16 @@ void CUAPI_Synchronize();
 #if ( MODEL == ELBDM )
 bool  CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Host=true );
 void  CUAPI_GhostBlock_SetLevel( const int lv );
-void  CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr, real *Result );
+void  CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr, real *Result, const bool Download );
 void *CUAPI_GhostBlock_HostMalloc( const size_t NByte );
 bool  CUAPI_GhostBlock_HostFree( void *Ptr );
 int   CUAPI_GhostBlock_CacheVersion();
 int   CUAPI_GhostBlock_AllocVersion();
 void  CUAPI_GhostBlock_CombinePot( const int NSlot, const int Loc[2], const int LocC[2], const real C0, const real C1 );
-void  CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew, const bool Dens );
+void  CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew, const bool Dens,
+                                  const int ID_Corr );
+void  CUAPI_GhostBlock_Extrapolate( const int ID_New, const int ID_1, const int ID_0, const real Weight, const int NPatch );
+void  CUAPI_GhostBlock_MaxPot( const int ID_Corr, const real Coeff, const int NPatch );
 void  CUAPI_GhostBlock_StorePsi( const int NReal );
 void  CUAPI_GhostBlock_StorePot( const int ID, const int NPG );
 void  CUAPI_GhostBlock_Restrict( const int NPG, const int NPatch, const bool UseDens, const bool FaWave );

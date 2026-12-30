@@ -124,6 +124,12 @@ void Flu_Close( const int lv, const int SaveSg_Flu, const int SaveSg_Mag,
 #  endif
 
 
+// all data will only be used by GPU before the end of the next step
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   if ( ELBDM_GhostBlock_SkipHost( lv ) )    return;
+#  endif
+
+
 // copy the updated data from output arrays to the corresponding patch pointers
 // --> for ELBDM, passive scalars are excluded for now and thus FLU_NOUT == NCOMP_FLUID in Macro.h
 #  if ( FLU_NOUT != NCOMP_TOTAL  &&  MODEL != ELBDM )

@@ -159,6 +159,9 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
       const bool UseKDK = OPT__ELBDM_KDK  &&  UsePot;
       const double PreKick = UseKDK ? 0.5*dt_SubStep : 0.0;
 
+//    check whether the results of this step are only required by GPU
+      ELBDM_GhostBlock_BeginStep( lv, TimeNew );
+
 //    corrected kick: the potential depends on the time-step
       if ( UseKDK )
       TIMING_FUNC(   ELBDM_KickCorr_SetTimeStep( lv, dt_SubStep ),
@@ -787,6 +790,10 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
       Time          [lv] = TimeNew;
       AdvanceCounter[lv] ++;
       amr->NUpdateLv[lv] ++;
+
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+      ELBDM_GhostBlock_EndStep( lv );
+#     endif
 
       if ( AdvanceCounter[lv] >= __LONG_MAX__ )    Aux_Message( stderr, "WARNING : AdvanceCounter overflow !!\n" );
 

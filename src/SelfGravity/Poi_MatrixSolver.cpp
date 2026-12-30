@@ -897,6 +897,9 @@ void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot,
 
       return;
    }
+
+// CPU requires the data only stored on GPU
+   if ( ELBDM_GhostBlock_SkipHost( lv ) )    ELBDM_GhostBlock_CancelSkip( lv, SaveSg_Pot );
 #  endif
 
 

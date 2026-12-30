@@ -930,10 +930,11 @@
 #  define GB_CRSCORR      20       // Psi of the coarse patches at two different times (20, 21)
 #  define GB_WAVEPSI      22       // wave function computed by the wave solver
 #  define GB_LVPHI        23       // Phi and Psi of all patches on each level
-#  define GB_LVCORR       24
-#  define GB_RESTRICT     25       // results of the restriction
-#  define GB_BAD          26       // ghost blocks with unphysical results
-#  define GB_NARRAY       27
+#  define GB_LVCORR       24       // Psi at up to three different times (24, 25, 26)
+#  define GB_RESTRICT     27       // results of the restriction
+#  define GB_BAD          28       // ghost blocks with unphysical results
+#  define GB_MAXPOT       29       // maximum potential in each patch
+#  define GB_NARRAY       30
 #  define GB_NPG_BATCH    512      // number of patch groups updated by each launch of the Poisson solver
 #endif
 

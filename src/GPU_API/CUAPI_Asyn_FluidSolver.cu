@@ -155,6 +155,7 @@ static real *d_PreKick_Pot = NULL;
 int  *GhostBlock_FluPending = NULL;
 real  GhostBlock_FluEta     = 0.0;
 bool  GhostBlock_StoreDens  = false;   // store the density computed by the wave solver for the Poisson solver
+bool  GhostBlock_SkipOut    = false;   // do not send the results of the wave solver back to CPU (see ELBDM_GhostBlock_BeginStep())
 bool  GhostBlock_StorePsi   = false;   // also store the wave function for the next step
 
 #if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
@@ -812,6 +813,10 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
    {
       if ( NPatch_per_Stream[s] == 0 )    continue;
 
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+      if ( GhostBlock_SkipOut ) {}
+      else
+#     endif
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID  &&  !defined(GAMER_DEBUG) )
       if ( UseWaveFlag ) {
 #     endif
