@@ -370,13 +370,14 @@ void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1) ], real g
 // Parameter   :  g_CrsFlu : Same as g_CrsPsi in CUFLU_ELBDM_GhostBlock_InterpolatePsi() but for density and phase
 //                g_Bad    : 1 --> the results are unphysical
 //                WO/WN    : Weights of the old/new times
+//                Wave     : true/false --> store the wave function/density and phase in g_Blk[]
 //                Others   : See CUFLU_ELBDM_GhostBlock_InterpolatePsi()
 //-------------------------------------------------------------------------------------------------------
 __global__
 void CUFLU_ELBDM_GhostBlock_InterpolateFluid( real g_Blk[][3][ CUBE(PS1) ], real g_Dens[][ CUBE(PS1) ], int g_Bad[],
                                               const real g_CrsFlu[][2][2][ CUBE(PS1) ], const int g_Nbr[][27],
                                               const int g_CF[][2], const GB_Matrix_t Matrix, const int Block0,
-                                              const real WO, const real WN )
+                                              const real WO, const real WN, const bool Wave )
 {
 
    __shared__ real s_Flu[2][ CUBE(GB_CRS_NXT) ];
@@ -426,10 +427,10 @@ void CUFLU_ELBDM_GhostBlock_InterpolateFluid( real g_Blk[][3][ CUBE(PS1) ], real
 
       if ( g_Blk != NULL )
       {
-         const real Amp = SQRT( Dens );
+         const real Amp = ( Wave ) ? SQRT( Dens ) : (real)0.0;
 
-         g_Blk[Block0+P][0][n] = Amp*COS( Phas );
-         g_Blk[Block0+P][1][n] = Amp*SIN( Phas );
+         g_Blk[Block0+P][0][n] = ( Wave ) ? Amp*COS( Phas ) : Dens;
+         g_Blk[Block0+P][1][n] = ( Wave ) ? Amp*SIN( Phas ) : Phas;
       }
 
       if ( g_Dens != NULL )   g_Dens[Block0+P][n] = Dens;
@@ -893,11 +894,67 @@ __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[][ CUBE(PS1) ], const
 
 
 
+#if ( ELBDM_SCHEME == ELBDM_HYBRID )
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_AssembleFluid / StoreFluid
+// Description :  Collect the input arrays of the fluid solver and apply the first half-kick to the phase/store its results
+//
+// Note        :  Same as CUFLU_ELBDM_GhostBlock_Assemble/StoreDensity() but for the density and phase on fluid levels
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_AssembleFluid( real g_Fluid[][FLU_NIN][ CUBE(HYB_NXT) ], const int g_Group[], const int g_Table[][64],
+                                                      const real g_Blk[][3][ CUBE(PS1) ], const real EtaPreKick, const real MinDens )
+{
+
+   const int  P     = blockIdx.x;
+   const int *Table = g_Table[ g_Group[P] ];
+   const int  Disp  = PS1 - HYB_GHOST_SIZE;
+
+   for (int n=threadIdx.x; n<CUBE(HYB_NXT); n+=blockDim.x)
+   {
+      const int  i    = n%HYB_NXT + Disp, j = n/HYB_NXT%HYB_NXT + Disp, k = n/SQR(HYB_NXT) + Disp;
+      const int  B    = Table[ ( (k/PS1)*4 + j/PS1 )*4 + i/PS1 ];
+      const int  C    = ( (k%PS1)*PS1 + j%PS1 )*PS1 + i%PS1;
+      const real Dens = g_Blk[B][0][C];
+      const real Phas = g_Blk[B][1][C];
+
+      g_Fluid[P][0][n] = ( Dens < MinDens ) ? MinDens : Dens;
+      g_Fluid[P][1][n] = ( EtaPreKick == (real)0.0 ) ? Phas : Phas - EtaPreKick*g_Blk[B][2][C];
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_AssembleFluid
+
+
+
+__global__ void CUFLU_ELBDM_GhostBlock_StoreFluid( real g_Out[][2][ CUBE(PS1) ], const real g_Fluid[][FLU_NIN][ CUBE(PS2) ],
+                                                   const int g_Group[], const int g_LocalPos[] )
+{
+
+   const int PID0 = 8*g_Group[ blockIdx.x ];
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const int i = t%PS1, j = t/PS1%PS1, k = t/SQR(PS1);
+
+      for (int LocalID=0; LocalID<8; LocalID++)
+      {
+         const int Pos = g_LocalPos[LocalID];
+         const int Idx = ( ( k + ( (Pos>>2)&1 )*PS1 )*PS2 + j + ( (Pos>>1)&1 )*PS1 )*PS2 + i + ( Pos&1 )*PS1;
+
+         for (int v=0; v<2; v++)    g_Out[ PID0 + LocalID ][v][t] = g_Fluid[ blockIdx.x ][v][Idx];
+      }
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_StoreFluid
+#endif // #if ( ELBDM_SCHEME == ELBDM_HYBRID )
+
+
+
 //-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_MidStore
 // Description :  Store the wave function at the beginning of a step after the first half-kick
 //-------------------------------------------------------------------------------------------------------
-__global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt )
+__global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt,
+                                                 const bool Fluid )
 {
 
    const int B = blockIdx.x;
@@ -907,6 +964,15 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[][2][ CUBE(PS1) ], c
       const real Re    = g_Blk[B][0][t];
       const real Im    = g_Blk[B][1][t];
       const real Phase = EtaDt*g_Blk[B][2][t];
+
+//    density and phase
+      if ( Fluid )
+      {
+         g_Out[B][0][t] = Re;
+         g_Out[B][1][t] = Im - Phase;
+         continue;
+      }
+
       const real Cos   = COS( Phase );
       const real Sin   = SIN( Phase );
 

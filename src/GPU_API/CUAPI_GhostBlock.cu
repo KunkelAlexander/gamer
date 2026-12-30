@@ -14,7 +14,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1
 __global__ void CUFLU_ELBDM_GhostBlock_InterpolateFluid( real g_Blk[][3][ CUBE(PS1) ], real g_Dens[][ CUBE(PS1) ], int g_Bad[],
                                                          const real g_CrsFlu[][2][2][ CUBE(PS1) ], const int g_Nbr[][27],
                                                          const int g_CF[][2], const GB_Matrix_t Matrix, const int Block0,
-                                                         const real WO, const real WN );
+                                                         const real WO, const real WN, const bool Wave );
 __global__ void CUFLU_ELBDM_GhostBlock_CombinePot( real g_CrsPot[][2][ CUBE(PS1) ], const real g_Phi0[][ CUBE(PS1) ],
                                                    const real g_Phi1[][ CUBE(PS1) ], const real g_Corr0[][ CUBE(PS1) ],
                                                    const real g_Corr1[][ CUBE(PS1) ], const real C0, const real C1 );
@@ -31,7 +31,8 @@ __global__ void CUFLU_ELBDM_GhostBlock_GatherDens( real g_Out[][2][ CUBE(PS1) ],
 __global__ void CUFLU_ELBDM_GhostBlock_CombineDens( real g_Out[][ CUBE(PS1) ], const real g_In[][2][ CUBE(PS1) ], const real WO, const real WN );
 __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[][ CUBE(PS1) ], const real g_In[][ CUBE(PS1) ], const int g_List[],
                                                 const int Offset, const int Stride, const int NField );
-__global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt );
+__global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt,
+                                                 const bool Fluid );
 __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][ CUBE(PS1) ],
                                                 const real g_Old[][2][ CUBE(PS1) ], const real g_New[][2][ CUBE(PS1) ],
                                                 const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int g_List[][8],
@@ -147,6 +148,7 @@ int        *d_GB_Group[2]    = { NULL, NULL };
 
 
 bool GhostBlock_KeepCache = false;   // some of the data are only stored on GPU
+bool GhostBlock_BlkWave   = true;    // GB_BLK stores the wave function/density and phase on wave/fluid levels
 
 
 
@@ -598,13 +600,13 @@ void CUAPI_GhostBlock_CombineDens( const int N, const real WO, const real WN )
 
 
 
-void CUAPI_GhostBlock_MidStore( const int N, const int lv, const real EtaDt )
+void CUAPI_GhostBlock_MidStore( const int N, const int lv, const real EtaDt, const bool Fluid )
 {
 
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_MidStore <<< N, 256, 0, Stream[0] >>>
       ( (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_MIDPSI, lv ),
-        (real (*)[3][ CUBE(PS1) ])GB_DeviceLv( GB_BLK,    lv ), EtaDt );
+        (real (*)[3][ CUBE(PS1) ])GB_DeviceLv( GB_BLK,    lv ), EtaDt, Fluid );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
@@ -896,7 +898,7 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
       memcpy( Matrix.M, GB_Select( GB_MATRIX ).h, sizeof(Matrix.M) );
 
       CUFLU_ELBDM_GhostBlock_InterpolateFluid <<< NCF, 144, 0, Stream[0] >>>
-         ( ( Psi )?d_Blk:NULL, ( Dens )?d_Dens:NULL, (int*)GB_Select( GB_BAD ).d, d_CrsPsi, d_Nbr, d_CF, Matrix, Block0, WO, WN );
+         ( ( Psi )?d_Blk:NULL, ( Dens )?d_Dens:NULL, (int*)GB_Select( GB_BAD ).d, d_CrsPsi, d_Nbr, d_CF, Matrix, Block0, WO, WN, GhostBlock_BlkWave );
 
       CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_BAD ).h, GB_Select( GB_BAD ).d, NCF*sizeof(int),
                                           cudaMemcpyDeviceToHost, Stream[0] )  );

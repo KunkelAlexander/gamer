@@ -160,6 +160,7 @@ int   GhostBlock_NPsiOut    = -1;      // number of patch groups whose wave func
 int   GhostBlock_NPlane     = -1;      // number of flux planes sent back to CPU; -1 --> all planes
 int   GhostBlock_PlaneArray = 0;       // batch (0/1)
 int   GhostBlock_NFluxOut   = -1;      // --> < 0: all patch groups; see ELBDM_GhostBlock_SetOutput()
+bool  GhostBlock_StoreFluid = false;   // same for the fluid solver
 bool  GhostBlock_StorePsi   = false;   // also store the wave function for the next step
 
 #if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
@@ -169,6 +170,12 @@ void *CUAPI_GhostBlock_Host( const int ID );
 __global__ void CUFLU_ELBDM_GhostBlock_PackFlux( real g_Out[][NFLUX_TOTAL][ SQR(PS2) ], const real g_Flux[][9][NFLUX_TOTAL][ SQR(PS2) ],
                                                  const int g_List[] );
 void  CUAPI_GhostBlock_Free();
+#if ( ELBDM_SCHEME == ELBDM_HYBRID )
+__global__ void CUFLU_ELBDM_GhostBlock_AssembleFluid( real g_Fluid[][FLU_NIN][ CUBE(HYB_NXT) ], const int g_Group[], const int g_Table[][64],
+                                                      const real g_Blk[][3][ CUBE(PS1) ], const real EtaPreKick, const real MinDens );
+__global__ void CUFLU_ELBDM_GhostBlock_StoreFluid( real g_Out[][2][ CUBE(PS1) ], const real g_Fluid[][FLU_NIN][ CUBE(PS2) ],
+                                                   const int g_Group[], const int g_LocalPos[] );
+#endif
 __global__ void CUFLU_ELBDM_GhostBlock_StoreDensity( real g_Dens[][ CUBE(PS1) ], const real g_Fluid[][FLU_NOUT][ CUBE(PS2) ],
                                                      const int g_Group[], const int g_LocalPos[], real g_Psi[][2][ CUBE(PS1) ] );
 __global__ void CUFLU_ELBDM_GhostBlock_Assemble( real g_Fluid[][FLU_NIN][ CUBE(FLU_NXT) ], const int g_Group[], const int g_Table[][64],
@@ -596,6 +603,13 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
       real (*smaller_d_Flu_Array_F_In)[FLU_NIN][CUBE(HYB_NXT)] = (real (*)[FLU_NIN][CUBE(HYB_NXT)]) d_Flu_Array_F_In;
       real (*smaller_h_Flu_Array_In  )[FLU_NIN][CUBE(HYB_NXT)] = (real (*)[FLU_NIN][CUBE(HYB_NXT)]) h_Flu_Array_In  ;
 
+#     if ( MODEL == ELBDM  &&  defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
+//    the input data will be collected on GPU
+      if ( GhostBlock_FluPending != NULL )
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( d_GB_Group[0]     + UsedPatch[s], GhostBlock_FluPending + UsedPatch[s],
+                         sizeof(int)*NPatch_per_Stream[s], cudaMemcpyHostToDevice, Stream[s] )  );
+      else
+#     endif
       CUDA_CHECK_ERROR(  cudaMemcpyAsync( smaller_d_Flu_Array_F_In + UsedPatch[s], smaller_h_Flu_Array_In + UsedPatch[s],
                          Flu_MemSize_In[s], cudaMemcpyHostToDevice, Stream[s] )  );
       }
@@ -787,6 +801,16 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
          real (*smaller_d_Flu_Array_F_Out)[FLU_NIN ][CUBE(PS2)]     = (real (*)[FLU_NIN][CUBE(PS2)]    ) d_Flu_Array_F_Out;
 #        endif
 
+#        if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
+         if ( GhostBlock_FluPending != NULL )
+            CUFLU_ELBDM_GhostBlock_AssembleFluid <<< NPatch_per_Stream[s], 256, 0, Stream[s] >>>
+               ( smaller_d_Flu_Array_F_In + UsedPatch[s],
+                 d_GB_Group[0]            + UsedPatch[s],
+                 (const int  (*)[64])            CUAPI_GhostBlock_Device( GB_TABLE ),
+                 (const real (*)[3][ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_BLK   ),
+                 GhostBlock_FluEta, MinDens );
+#        endif
+
          CUFLU_ELBDMSolver_HamiltonJacobi <<< NPatch_per_Stream[s], BlockDim_FluidSolver_HJ, 0, Stream[s] >>>
             (  smaller_d_Flu_Array_F_In  + UsedPatch[s],
                smaller_d_Flu_Array_F_Out + UsedPatch[s],
@@ -794,6 +818,16 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
                d_IsCompletelyRefined     + UsedPatch[s],
                d_HasWaveCounterpart      + UsedPatch[s],
                dt, 1.0/dh, ELBDM_Eta, StoreFlux, XYZ, MinDens );
+
+//       store the results for ELBDM_GhostBlock_MidBegin()
+#        if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1  &&  !defined GAMER_DEBUG )
+         if ( GhostBlock_FluPending != NULL  &&  GhostBlock_StoreFluid )
+            CUFLU_ELBDM_GhostBlock_StoreFluid <<< NPatch_per_Stream[s], 256, 0, Stream[s] >>>
+               ( (real (*)[2][ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_WAVEPSI ),
+                 smaller_d_Flu_Array_F_Out + UsedPatch[s],
+                 d_GB_Group[0]             + UsedPatch[s],
+                 (const int *)CUAPI_GhostBlock_Device( GB_LOCALPOS ) );
+#        endif
 
       } // if ( UseWaveFlag ) ... else ...
 #     endif // #if ( ELBDM_SCHEME == ELBDM_HYBRID )

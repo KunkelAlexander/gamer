@@ -68,6 +68,13 @@ int Flu_AdvanceDt( const int lv, const double TimeNew, const double TimeOld, con
              ELBDM_GhostBlock_PreparePsi( lv, TimeOld )  &&  PreKick != 0.0  )
          ELBDM_GhostBlock_PreparePot( lv, TimeOld );
    }
+
+// fluid levels: only if all data can be collected on GPU
+   else if (  ELBDM_GhostBlock_FluidInput( lv )  )
+   {
+      ELBDM_GhostBlock_SetTable( lv );
+      ELBDM_GhostBlock_SendToGPU( lv, TimeOld, PreKick != 0.0 );
+   }
 #  endif
 
 

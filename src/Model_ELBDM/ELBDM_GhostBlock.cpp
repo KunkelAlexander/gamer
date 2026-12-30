@@ -292,10 +292,11 @@ static void InterpolateBlock( real *In, real *Out, const int NVar, const IntSche
 //
 // Parameter   :  FaLv, PID, Oct : Coarse patch and its octant
 //                Sg, Sg_IntT    : Sandglasses to be interpolated in time (Sg_IntT = -1 --> only use Sg)
-//                Out            : Real and imaginary parts
+//                Wave           : true/false --> return the wave function/density and phase
+//                Out            : Real and imaginary parts, or density and phase
 //-------------------------------------------------------------------------------------------------------
 static void FluidBlock( const int FaLv, const int PID, const int Oct, const int Sg, const int Sg_IntT, const real Weighting,
-                        const real Weighting_IntT, real *Out )
+                        const real Weighting_IntT, const bool Wave, real *Out )
 {
 
    const int  N       = CUBE( GB_CRS_NXT );
@@ -344,6 +345,12 @@ static void FluidBlock( const int FaLv, const int PID, const int Oct, const int 
 // density and phase --> real and imaginary parts
    for (int n=0; n<CUBE(PS1); n++)
    {
+      if ( !Wave )
+      {
+         Phas[n] += Ref;
+         continue;
+      }
+
       const real Amp = SQRT( Dens[n] );
       const real Pha = Phas[n] + Ref;
 
@@ -692,7 +699,7 @@ bool ELBDM_GhostBlock_PreparePsi( const int lv, const double PrepTime )
 #        if ( ELBDM_SCHEME == ELBDM_HYBRID )
          else
          {
-            FluidBlock( FaLv, PID, Oct, Sg, ( IntTime ) ? Sg_IntT : -1, Weighting, Weighting_IntT, Out );
+            FluidBlock( FaLv, PID, Oct, Sg, ( IntTime ) ? Sg_IntT : -1, Weighting, Weighting_IntT, true, Out );
          } // if ( FaWave ) ... else ...
 #        endif // #if ( ELBDM_SCHEME == ELBDM_HYBRID )
       } // for (int t=0; t<GB.NCF; t++)
@@ -972,9 +979,10 @@ static struct GhostBlockMid_t
    double dt, Weight, Time;   // time-step, target time normalized to 0/1 at the beginning/end of the step, target physical time
    int    NPsi, NDens, NFar, NCov;   // number of patches in the lists: wave function, density, far patches, and refined patches
    double DensTime;           // physical time of GB_MIDDENS (fluid levels only)
+   bool   NewOnGPU;           // the results of the fluid solver have been stored in GB_WAVEPSI (fluid levels only)
    std::vector<char> Type;    // 0/1/2 --> far patches/Hermite/linear interpolation
 
-   GhostBlockMid_t() : State(0), Version(-1), NPsi(0), NDens(0), NFar(0), NCov(0), DensTime(NULL_REAL) {}
+   GhostBlockMid_t() : State(0), Version(-1), NPsi(0), NDens(0), NFar(0), NCov(0), DensTime(NULL_REAL), NewOnGPU(false) {}
 } Mid[NLEVEL];
 
 extern int  GhostBlock_NPsiOut;
@@ -982,6 +990,8 @@ extern int  GhostBlock_NFluxOut;
 extern int  GhostBlock_NPlane;
 extern int  GhostBlock_PlaneArray;
 extern bool GhostBlock_KeepCache;
+extern bool GhostBlock_BlkWave;
+extern bool GhostBlock_StoreFluid;
 bool ELBDM_KickCorr_HostValid( const int lv, const int Sg, const int Mode );
 void ELBDM_KickCorr_SetHostValid( const int lv );
 
@@ -2328,7 +2338,7 @@ static void FixBadBlock( const int lv, const int CrsFluSg[2], const real WO, con
       const int B = GB.NPatch + t;
 
       FluidBlock( lv-1, GB.CF_PID[t], GB.CF_Oct[t], CrsFluSg[ ( WN != (real)0.0 ) ? 1 : 0 ],
-                  ( WO != (real)0.0  &&  WN != (real)0.0 ) ? CrsFluSg[0] : -1, WN, WO, Out );
+                  ( WO != (real)0.0  &&  WN != (real)0.0 ) ? CrsFluSg[0] : -1, WN, WO, ( Dens || amr->use_wave_flag[lv] ), Out );
 
       if ( Dens )
       {
@@ -2686,7 +2696,7 @@ bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector
    CUAPI_Synchronize();
 
    if ( Wave )
-   CUAPI_GhostBlock_MidStore( NReal, lv, (real)( ELBDM_ETA*0.5*dt ) );
+   CUAPI_GhostBlock_MidStore( NReal, lv, (real)( ELBDM_ETA*0.5*dt ), false );
 
 // fluid level: density and phase are sent by CPU
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -2698,11 +2708,21 @@ bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector
       real *h_Old      = (real *)CUAPI_GhostBlock_Host( GB_MIDPSI  );
       real *h_New      = (real *)CUAPI_GhostBlock_Host( GB_WAVEPSI );
 
+//    not required if the fluid solver has adopted the data on GPU
+      const bool OldOnGPU = ( GB_Dev.Ready  &&  GB_Dev.PotReady  &&  !GB_Dev.PoiOnly  &&  GB_Dev.lv == lv );
+      const bool NewOnGPU = ( OldOnGPU  &&  M.NewOnGPU );
+
+      M.NewOnGPU = false;
+
+      if ( OldOnGPU )   CUAPI_GhostBlock_MidStore( NReal, lv, EtaDt, true );
+
+      if ( !NewOnGPU )
       PackAndSend( GB_WAVEPSI, 2*BlockSize, 0, NReal, [&]( const int PID )
       {
          memcpy( h_New + (size_t)PID*2*CUBE(PS1), amr->patch[FluSg][lv][PID]->fluid[DENS], 2*BlockSize );    // assuming PHAS = DENS + 1
       } );
 
+      if ( !OldOnGPU )
       PackAndSend( GB_MIDPSI, 2*BlockSize, 0, NReal, [&]( const int PID )
       {
          real       *Dens  = h_Old + (size_t)PID*2*CUBE(PS1);
@@ -2839,6 +2859,30 @@ void ELBDM_GhostBlock_MidAddParent( const int lv, const std::vector<int> &List, 
 #  endif
 
 } // FUNCTION : ELBDM_GhostBlock_MidAddParent
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_FluidInput
+// Description :  Whether to collect the input data of the fluid solver on GPU
+//
+// Note        :  1. Same ghost blocks as on wave levels but for the density and phase
+//                   --> The data next to the parent level are interpolated from blocks of 12^3 cells for any location
+//                       --> Slightly different from Prepare_PatchData(), for which the size depends on the location
+//                2. Environment variable GAMER_FLUID_GPU=0 disables it (for tests)
+//-------------------------------------------------------------------------------------------------------
+bool ELBDM_GhostBlock_FluidInput( const int lv )
+{
+
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK  &&  ELBDM_SCHEME == ELBDM_HYBRID  &&  FLU_GHOST_SIZE == PS1 )
+   static const bool Disabled = (  getenv( "GAMER_FLUID_GPU" ) != NULL  &&  atoi( getenv( "GAMER_FLUID_GPU" ) ) == 0  );
+
+   return (  !Disabled  &&  OPT__GHOST_BLOCK >= 3  &&  lv > 0  &&  !amr->use_wave_flag[lv]  &&  OPT__ELBDM_KDK  &&  IsEnabled( lv, true )  );
+#  else
+   return false;
+#  endif
+
+} // FUNCTION : ELBDM_GhostBlock_FluidInput
 
 
 
@@ -3258,11 +3302,20 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
 
 // ghost blocks next to a fluid level: also use GPU unless only a few patch groups are required
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
-   GB_Dev.FaFluid = (  OPT__GHOST_BLOCK >= 3  &&  !GB_Dev.FaWave  &&  amr->use_wave_flag[lv]  &&  Matrix != NULL  &&
+   GB_Dev.FaFluid = (  OPT__GHOST_BLOCK >= 3  &&  !GB_Dev.FaWave  &&  ( amr->use_wave_flag[lv] || !PoiOnly )  &&  Matrix != NULL  &&
                        ( ELBDM_GhostBlock_Subset == NULL || 4*ELBDM_GhostBlock_Subset->size() > (size_t)GB.NPG )  );
+
+// input of the fluid solver: density and phase
+   const bool Wave = amr->use_wave_flag[lv];
+
+   if ( !Wave  &&  !PoiOnly  &&  !GB_Dev.FaFluid )   return false;
 #  else
    GB_Dev.FaFluid = false;
+
+   const bool Wave = true;
 #  endif
+
+   GhostBlock_BlkWave = Wave;
 
 
 // 3. slots of the coarse patches
@@ -3355,7 +3408,7 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
       if ( B < GB.NPatch )
       {
          if ( amr->patch[FluSg][lv][B]->fluid != NULL )
-            memcpy( h_Blk[B][0], amr->patch[FluSg][lv][B]->fluid[REAL], 2*BlockSize );   // assuming IMAG = REAL + 1
+            memcpy( h_Blk[B][0], amr->patch[FluSg][lv][B]->fluid[ ( Wave ) ? REAL : DENS ], 2*BlockSize );   // assuming IMAG = REAL + 1 and PHAS = DENS + 1
 
          if ( UsePot  &&  amr->patch[PotSg][lv][B]->pot != NULL )
             memcpy( h_Blk[B][2], amr->patch[PotSg][lv][B]->pot, BlockSize );
@@ -3531,7 +3584,7 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
    GB_Dev.CrsFluSg[0] = CrsFluSg[0];
    GB_Dev.CrsFluSg[1] = CrsFluSg[1];
 
-   if ( !PoiOnly  &&  !SkipStale[lv] )  CheckBlock( lv, PrepTime, FluSg, PotSg, UsePot, Restrict, BlkRange );
+   if ( !PoiOnly  &&  !SkipStale[lv]  &&  Wave )  CheckBlock( lv, PrepTime, FluSg, PotSg, UsePot, Restrict, BlkRange );
 
 // the results of ELBDM_GhostBlock_Restrict() are not used by the Poisson solver
    if ( Restrict )   return true;
@@ -3539,7 +3592,7 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
 // store the density computed by the wave solver on GPU
    if ( !PoiOnly )
    {
-      GhostBlock_StoreDens = (  OPT__GHOST_BLOCK >= 3  &&  OPT__SELF_GRAVITY  &&
+      GhostBlock_StoreDens = (  Wave  &&  OPT__GHOST_BLOCK >= 3  &&  OPT__SELF_GRAVITY  &&
                                 CUAPI_GhostBlock_Allocate( GB_WAVEDENS, amr->NPatchComma[lv][1]*BlockSize, false )  );
       SL.NWaveDens         = ( GhostBlock_StoreDens ) ? amr->NPatchComma[lv][1] : -1;
       SL.DensCache         = CUAPI_GhostBlock_CacheVersion();
@@ -3558,6 +3611,14 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
          W.Cache = CUAPI_GhostBlock_CacheVersion();
          W.Dirty = GetFlag( lv ).Dirty;
       }
+   }
+
+// store the results of the fluid solver for ELBDM_GhostBlock_MidBegin()
+   if ( !PoiOnly  &&  !Wave )
+   {
+      GhostBlock_StoreFluid = (  UseDevSlot( lv )  &&
+                                 CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*(size_t)amr->NPatchComma[lv][1]*BlockSize )  );
+      Mid[lv].NewOnGPU      = GhostBlock_StoreFluid;
    }
 
 // data of this level at the beginning of the step required by the finer level
@@ -3610,7 +3671,9 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
 
    bool Success = SendToGPU( lv, PrepTime, UsePot, NULL_REAL );
 
-   if ( !Success  &&  Mid[lv-1].State == 1 )
+   if ( !Success )   Mid[lv].NewOnGPU = false;
+
+   if ( !Success  &&  lv > 0  &&  Mid[lv-1].State == 1 )
       Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", lv );
 
    if ( !Success  &&  SkipStale[lv] )
@@ -4758,7 +4821,7 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
 #  else
    const bool FluidLv  = false;
 #  endif
-   const bool OnGPU    = ( GB_Dev.FaWave  ||  GB_Dev.FaFluid );
+   const bool OnGPU    = ( GB_Dev.FaWave  ||  ( GB_Dev.FaFluid && !FluidLv ) );
    const bool DensOnly = ( OPT__GHOST_BLOCK >= 3  &&  !OnGPU  &&  ( FluidLv || ELBDM_GhostBlock_Subset != NULL )  );
 
    if ( !OnGPU  &&  !DensOnly  &&  !ELBDM_GhostBlock_PreparePsi( lv, TimeNew ) )  return false;
@@ -4873,7 +4936,7 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    CUAPI_GhostBlock_Interpolate( GB.NCF, GB.NPatch, IntTime, WN0, GB_Dev.EtaDt, GB_Dev.Kin, OPT__ELBDM_KDK, WO0, WN0, false,
                                  false, OnGPU, false, GB_Dev.FaFluid );
 
-   if ( !Correct  &&  GB_Dev.FaFluid )    FixBadBlock( lv, GB_Dev.CrsFluSg, WO0, WN0, true );
+   if ( !Correct  &&  OnGPU  &&  GB_Dev.FaFluid )  FixBadBlock( lv, GB_Dev.CrsFluSg, WO0, WN0, true );
 
    if ( KickCorr )
    {

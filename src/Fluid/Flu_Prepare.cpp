@@ -165,6 +165,22 @@ void Flu_Prepare( const int lv, const double PrepTime,
 
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    } else {
+#     if ( defined GPU  &&  defined GRAVITY )
+//    collect all data on GPU, including the first half-kick
+      const bool FluidOnGPU = ( ELBDM_GhostBlock_FluidInput( lv )  &&  ELBDM_GhostBlock_OnGPU( lv, PrepTime )  &&  PreKick_ArrayID >= 0 );
+
+      if ( FluidOnGPU )
+      {
+         GhostBlock_FluPending = CUAPI_GhostBlock_GetGroupArray( 0, PreKick_ArrayID );
+         GhostBlock_FluEta     = (real)( ELBDM_ETA*PreKick );
+
+         for (int TID=0; TID<NPG; TID++)  GhostBlock_FluPending[TID] = PID0_List[TID]/8;
+      }
+
+      else
+#     else
+      const bool FluidOnGPU = false;
+#     endif
       Prepare_PatchData( lv, PrepTime, h_Flu_Array_F_In[0][0], NULL,
 //                      HYB_GHOST_SIZE, NPG, PID0_List, _DENS|_PHAS|_PASSIVE, _NONE,
                         HYB_GHOST_SIZE, NPG, PID0_List, _DENS|_PHAS, _NONE,
@@ -174,7 +190,7 @@ void Flu_Prepare( const int lv, const double PrepTime,
 #     ifdef GRAVITY
 //    ELBDM symmetric KDK on hybrid fluid levels: the gravity coupling is a phase kick (PHAS -= Eta*dt*Pot),
 //    so apply the first half-kick to the drift input here as well, after ghost-zone filling.
-      if ( PreKick != 0.0 )
+      if ( PreKick != 0.0  &&  !FluidOnGPU )
       {
          real *Pot_Array = new real [ NPG*CUBE(HYB_NXT) ];
 

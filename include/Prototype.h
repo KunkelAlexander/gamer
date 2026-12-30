@@ -520,6 +520,7 @@ void ELBDM_GhostBlock_UpdateFar( const int lv, const std::vector<int> &Far, cons
 bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector<char> &Type );
 void ELBDM_GhostBlock_MidUpdate( const int lv, const double Weight, const double Time );
 bool ELBDM_GhostBlock_MidParent( const int lv );
+bool ELBDM_GhostBlock_FluidInput( const int lv );
 void ELBDM_GhostBlock_MidAddParent( const int lv, const std::vector<int> &List, const bool Far );
 int  ELBDM_GhostBlock_MidState( const int lv );
 bool ELBDM_GhostBlock_DevSlot( const int lv );
@@ -854,7 +855,7 @@ void  CUAPI_GhostBlock_Gather( const int N, const int ID_List, const int ID_Out,
 void  CUAPI_GhostBlock_GatherPsi( const int N, const int lv, const int Loc, const int ID_Corr, const real EtaDt, const real C );
 void  CUAPI_GhostBlock_GatherDens( const int N, const int lv );
 void  CUAPI_GhostBlock_CombineDens( const int N, const real WO, const real WN );
-void  CUAPI_GhostBlock_MidStore( const int N, const int lv, const real EtaDt );
+void  CUAPI_GhostBlock_MidStore( const int N, const int lv, const real EtaDt, const bool Fluid );
 void  CUAPI_GhostBlock_MidWave( const int N, const int lv, const int Offset, const real H[2], const real DK[2], const real Weight,
                                 const bool Psi, const int ID_Corr, const real EtaDt, const real C );
 void  CUAPI_GhostBlock_MidFluid( const int N, const int lv, const int Offset, const real Weight,
