@@ -925,7 +925,10 @@
 #  define GB_CRSDENS      14
 #  define GB_BLKNBR       15
 #  define GB_BLKLIST      16
-#  define GB_NARRAY       17
+#  define GB_WAVEDENS     17       // density computed by the wave solver
+#  define GB_CRSPHI       18       // Phi of the coarse patches at two different times (18, 19)
+#  define GB_CRSCORR      20       // Psi of the coarse patches at two different times (20, 21)
+#  define GB_NARRAY       22
 #  define GB_NPG_BATCH    512      // number of patch groups updated by each launch of the Poisson solver
 #endif
 

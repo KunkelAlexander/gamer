@@ -798,11 +798,15 @@ void CUAPI_Synchronize();
 #if ( MODEL == ELBDM )
 bool  CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Host=true );
 void  CUAPI_GhostBlock_SetLevel( const int lv );
-void  CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr );
+void  CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr, real *Result );
+void *CUAPI_GhostBlock_HostMalloc( const size_t NByte );
+bool  CUAPI_GhostBlock_HostFree( void *Ptr );
+void  CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset, const int Stride, const int NBlock,
+                             const size_t BlockSize );
 void  CUAPI_GhostBlock_KickSource( const int NBlock, const int NPatch, const real WO, const real WN, const real AveDens,
                                    const double Const, const double dh );
 void *CUAPI_GhostBlock_Host( const int ID );
-void  CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByte );
+void  CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByte, const void *Source = NULL );
 int  *CUAPI_GhostBlock_GetGroupArray( const int Solver, const int ArrayID );
 void  CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int IntTime, const double Weight, const double EtaDt,
                                     const double Kin, const bool KDK, const real WO, const real WN, const bool Quad,

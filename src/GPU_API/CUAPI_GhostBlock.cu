@@ -1,6 +1,7 @@
 #include "CUAPI.h"
 #include "CUFLU.h"
 #include "CUPOT.h"
+#include <set>
 
 #if ( defined GPU  &&  MODEL == ELBDM  &&  defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
 
@@ -48,7 +49,7 @@ struct GB_Array_t
 };
 
 // arrays that only depend on the distribution of patches are stored separately for each level (OPT__GHOST_BLOCK = 3)
-#define GB_NLVARRAY  5
+#define GB_NLVARRAY  10
 
 static GB_Array_t GB_Memory[ GB_NARRAY + GB_NLVARRAY*NLEVEL ] = { };
 static int        GB_Level = -1;     // -1 --> do not distinguish between different levels
@@ -64,6 +65,11 @@ static GB_Array_t &GB_Select( const int ID )
       case GB_CF      : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 2 ];
       case GB_BLKNBR  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 3 ];
       case GB_BLKLIST : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 4 ];
+      case GB_WAVEDENS: return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 5 ];
+      case GB_CRSPHI   :
+      case GB_CRSPHI +1:
+      case GB_CRSCORR  :
+      case GB_CRSCORR+1: return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 6 + ID-GB_CRSPHI ];
    }
 
    return GB_Memory[ID];
@@ -135,6 +141,49 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Hos
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_HostMalloc/HostFree
+// Description :  Allocate and free page-locked host memory
+//
+// Return      :  HostMalloc: NULL  --> failed
+//                HostFree  : false --> not allocated by CUAPI_GhostBlock_HostMalloc()
+//-------------------------------------------------------------------------------------------------------
+static std::set<void*> HostPtr;
+
+void *CUAPI_GhostBlock_HostMalloc( const size_t NByte )
+{
+
+   void *Ptr = NULL;
+
+   if ( cudaMallocHost( &Ptr, NByte ) != cudaSuccess )
+   {
+      cudaGetLastError();
+      return NULL;
+   }
+
+   HostPtr.insert( Ptr );
+
+   return Ptr;
+
+} // FUNCTION : CUAPI_GhostBlock_HostMalloc
+
+
+
+bool CUAPI_GhostBlock_HostFree( void *Ptr )
+{
+
+   if ( HostPtr.erase( Ptr ) == 0 )    return false;
+
+   CUAPI_Synchronize();
+
+   CUDA_CHECK_ERROR(  cudaFreeHost( Ptr )  );
+
+   return true;
+
+} // FUNCTION : CUAPI_GhostBlock_HostFree
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUAPI_GhostBlock_Host/Device
 // Description :  Return the pointers of the host and device arrays
 //-------------------------------------------------------------------------------------------------------
@@ -150,15 +199,42 @@ void *CUAPI_GhostBlock_Device( const int ID )  {  return GB_Select( ID ).d;  }
 // Parameter   :  ID     : Target array
 //                Offset : Offset in bytes
 //                NByte  : Number of bytes
+//                Source : Copy the data from Source+Offset instead of the corresponding host array
+//                         --> Must not be changed before calling CUAPI_Synchronize()
 //-------------------------------------------------------------------------------------------------------
-void CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByte )
+void CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByte, const void *Source )
 {
 
+   const char *h = ( Source == NULL ) ? (char*)GB_Select( ID ).h : (const char*)Source;
+
    if ( NByte > 0 )
-   CUDA_CHECK_ERROR(  cudaMemcpyAsync( (char*)GB_Select( ID ).d + Offset, (char*)GB_Select( ID ).h + Offset, NByte,
+   CUDA_CHECK_ERROR(  cudaMemcpyAsync( (char*)GB_Select( ID ).d + Offset, h + Offset, NByte,
                                        cudaMemcpyHostToDevice, Stream[0] )  );
 
 } // FUNCTION : CUAPI_GhostBlock_Send
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_Copy
+// Description :  Copy blocks between two device arrays
+//
+// Parameter   :  ID_Out    : Target array
+//                ID_In     : Source array, in which the blocks are contiguous
+//                Offset    : Offset  of the first block in the target array in units of blocks
+//                Stride    : Distance between two successive blocks ...
+//                NBlock    : Number of blocks
+//                BlockSize : Size of one block in bytes
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset, const int Stride, const int NBlock,
+                            const size_t BlockSize )
+{
+
+   if ( NBlock > 0 )
+   CUDA_CHECK_ERROR(  cudaMemcpy2DAsync( (char*)GB_Select( ID_Out ).d + Offset*BlockSize, Stride*BlockSize,
+                                         GB_Select( ID_In ).d, BlockSize, BlockSize, NBlock, cudaMemcpyDeviceToDevice, Stream[0] )  );
+
+} // FUNCTION : CUAPI_GhostBlock_Copy
 
 
 
@@ -266,8 +342,9 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
 // Parameter   :  NPG      : Number of patch groups
 //                Const    : (Coefficient in front of the RHS in the Poisson eq.)*dh^2
 //                KickCorr : Solve the correction of OPT__ELBDM_KICK_CORR, with GB_KICKSRC as the source term
+//                Result   : Host array to store the results; NULL --> GB_NEWPOT
 //-------------------------------------------------------------------------------------------------------
-void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr )
+void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr, real *Result )
 {
 
 #  if ( RHO_NXT == 16 )
@@ -295,7 +372,7 @@ void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickC
    }
 
    if ( NPG > 0 )
-   CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_NEWPOT ).h, d_NewPot, (size_t)8*NPG*CUBE(PS1)*sizeof(real),
+   CUDA_CHECK_ERROR(  cudaMemcpyAsync( ( Result == NULL ) ? GB_Select( GB_NEWPOT ).h : Result, d_NewPot, (size_t)8*NPG*CUBE(PS1)*sizeof(real),
                                        cudaMemcpyDeviceToHost, Stream[0] )  );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );

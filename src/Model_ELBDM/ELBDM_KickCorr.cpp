@@ -14,6 +14,8 @@ static double  Coeff[NLEVEL][2];                               // coefficient in
 static double  dtNow[NLEVEL];                                  // current time-step; 0.0 --> not set yet
 static bool    BufferIsPhi[NLEVEL][2];                         // buffer patches in Table[] still store Phi instead of Psi
 static double  PsiTime[NLEVEL][2];                             // physical time of Psi
+static long    Epoch[2][NLEVEL][2];                            // version of Phi/Psi; 0 --> unknown (see ELBDM_KickCorr_GetEpoch())
+static long    EpochNow = 0;
 static bool    Solved[NLEVEL][2];                              // Psi was solved instead of being interpolated or extrapolated
 
 // Phi = pot[] + Coeff*Psi of all patches; NULL --> compute it when required
@@ -31,6 +33,9 @@ real (*ELBDM_KickCorr_Block)[ CUBE(PS1) ] = NULL;
 
 // potential returned by ELBDM_KickCorr_GetPot(): 0 = pot[], 1 = Phi, 2 = Psi
 int ELBDM_KickCorr_Mode = 0;
+
+// array to which pot[] of all patches point during the Poisson solver; NULL --> not adopted
+real (*ELBDM_KickCorr_Result)[PS1][PS1][PS1] = NULL;
 
 const std::vector<int> *ELBDM_PotSync_GetPatchList( const int lv );
 
@@ -98,6 +103,39 @@ struct Pool_t { Field_t Ptr; long Size; int Used; };    // Used: number of refer
 
 static std::vector<Pool_t> Pool;
 
+// OPT__GHOST_BLOCK = 3: use page-locked memory so that GPU can access these arrays directly
+static Field_t Pool_Malloc( const long Size )
+{
+
+#  ifdef GPU
+   if ( OPT__GHOST_BLOCK >= 3 )
+   {
+      Field_t Ptr = (Field_t)CUAPI_GhostBlock_HostMalloc( Size*CUBE(PS1)*sizeof(real) );
+
+      if ( Ptr != NULL )   return Ptr;
+   }
+#  endif
+
+   return new real [Size][PS1][PS1][PS1];
+
+} // FUNCTION : Pool_Malloc
+
+
+
+static void Pool_Free( Field_t Ptr )
+{
+
+#  ifdef GPU
+   if ( Ptr != NULL  &&  CUAPI_GhostBlock_HostFree( Ptr ) )    return;
+#  endif
+
+   delete [] Ptr;
+
+} // FUNCTION : Pool_Free
+
+
+
+
 static Field_t Pool_New( const int NPatch )
 {
 
@@ -120,9 +158,9 @@ static Field_t Pool_New( const int NPatch )
          Pool.push_back( New );
       }
 
-      delete [] Pool[Best].Ptr;
+      Pool_Free( Pool[Best].Ptr );
       Pool[Best].Size = Size + Size/8;
-      Pool[Best].Ptr  = new real [ Pool[Best].Size ][PS1][PS1][PS1];
+      Pool[Best].Ptr  = Pool_Malloc( Pool[Best].Size );
    }
 
    Pool[Best].Used = 1;
@@ -190,6 +228,8 @@ static void Free( const int lv, const int Sg )
    Pool_Delete( Table[lv][Sg] );
 
    Table      [lv][Sg] = NULL;
+   Epoch   [0][lv][Sg] = 0;
+   Epoch   [1][lv][Sg] = 0;
    Coeff      [lv][Sg] = 0.0;
    BufferIsPhi[lv][Sg] = false;
    Solved     [lv][Sg] = false;
@@ -294,8 +334,116 @@ static void ExchangeTable( const int lv, const int Sg )
    delete [] Backup;
 
    BufferIsPhi[lv][Sg] = false;
+   Epoch[1][lv][Sg] = ++ EpochNow;
 
 } // FUNCTION : ExchangeTable
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_KickCorr_GetArray
+// Description :  Return the array storing Phi (Mode = 1) or Psi (Mode = 2) of all patches; NULL --> not available
+//-------------------------------------------------------------------------------------------------------
+const real *ELBDM_KickCorr_GetArray( const int lv, const int Sg, const int Mode )
+{
+
+// only page-locked memory can be transferred directly (see Pool_Malloc())
+   if ( Table[lv][Sg] == NULL  ||  OPT__GHOST_BLOCK < 3 )   return NULL;
+
+   if ( Mode == 1  &&  PhiTab[lv][Sg] != NULL )    return PhiTab[lv][Sg][0][0][0];
+   if ( Mode == 2 )                                return Table [lv][Sg][0][0][0];
+
+   return NULL;
+
+} // FUNCTION : ELBDM_KickCorr_GetArray
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_KickCorr_GetEpoch
+// Description :  Return the version of Phi (Mode = 1) or Psi (Mode = 2), which changes whenever the data required by the next finer
+//                level change
+//
+// Return      :  0 --> unknown
+//-------------------------------------------------------------------------------------------------------
+long ELBDM_KickCorr_GetEpoch( const int lv, const int Sg, const int Mode )
+{
+
+   return ( Mode < 1  ||  Table[lv][Sg] == NULL  ||  BufferIsPhi[lv][Sg] ) ? 0 : Epoch[Mode-1][lv][Sg];
+
+} // FUNCTION : ELBDM_KickCorr_GetEpoch
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_KickCorr_UpdatePhi
+// Description :  Update Phi in the patches for which only pot[] has been changed
+//
+// Parameter   :  List : Patches in which Phi is still correct
+//-------------------------------------------------------------------------------------------------------
+void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List )
+{
+
+   if ( PhiTab[lv][Sg] == NULL )    return;
+
+   const real C = (real)Coeff[lv][Sg];
+   std::vector<char> Correct( amr->num[lv], 0 );
+
+   for (size_t t=0; t<List.size(); t++)   Correct[ List[t] ] = 1;
+
+#  pragma omp parallel for schedule( static )
+   for (int PID=0; PID<amr->num[lv]; PID++)
+   {
+      if ( Correct[PID]  ||  amr->patch[Sg][lv][PID]->pot == NULL )  continue;
+
+      const real *Pot = amr->patch[Sg][lv][PID]->pot[0][0];
+      const real *Psi = Table [lv][Sg][PID][0][0];
+      real       *Phi = PhiTab[lv][Sg][PID][0][0];
+
+      for (int t=0; t<CUBE(PS1); t++)  Phi[t] = Pot[t] + C*Psi[t];
+   }
+
+} // FUNCTION : ELBDM_KickCorr_UpdatePhi
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  Redirect / Restore
+// Description :  Let pot[] of all patches point to a single array temporarily
+//
+// Note        :  The Poisson solver and MPI routines then work on this array directly
+//-------------------------------------------------------------------------------------------------------
+static std::vector< real (*)[PS1][PS1] > PotBackup;
+
+static void Redirect( const int lv, const int Sg, real (*Target)[PS1][PS1][PS1] )
+{
+
+   PotBackup.assign( amr->num[lv], NULL );
+
+   for (int PID=0; PID<amr->num[lv]; PID++)
+   {
+      PotBackup[PID] = amr->patch[Sg][lv][PID]->pot;
+      if ( PotBackup[PID] != NULL )    amr->patch[Sg][lv][PID]->pot = Target[PID];
+   }
+
+   ELBDM_KickCorr_Result = Target;
+
+} // FUNCTION : Redirect
+
+
+
+static void Restore( const int lv, const int Sg )
+{
+
+   for (int PID=0; PID<amr->num[lv]; PID++)  amr->patch[Sg][lv][PID]->pot = PotBackup[PID];
+
+   ELBDM_KickCorr_Result = NULL;
+
+} // FUNCTION : Restore
 
 
 
@@ -334,6 +482,7 @@ void ELBDM_KickCorr_UpdateBuffer( const int lv, const int Sg )
    }
 
    BufferIsPhi[lv][Sg] = false;
+   Epoch[1][lv][Sg] = ++ EpochNow;
 
 } // FUNCTION : ELBDM_KickCorr_UpdateBuffer
 
@@ -942,27 +1091,6 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    ELBDM_KickCorr_BufferReady = false;
 
 
-// 1. original potential
-// --> parent level and previous step: remove the correction
-   if ( lv == 0 )
-   {
-      CPU_PoissonSolver_FFT( Poi_Coeff, Sg, TimeNew );
-
-      amr->PotSg    [lv]     = Sg;
-      amr->PotSgTime[lv][Sg] = TimeNew;
-   }
-
-   else
-   {
-      ELBDM_KickCorr_Mode = 1;
-      Poi_MatrixSolver( lv, TimeNew, Sg, Poi_Coeff );
-      ELBDM_KickCorr_Mode = 0;
-   }
-
-   if (  !ELBDM_PotSync_GetBufferPot( lv, Sg )  )
-   Buf_GetBufferData( lv, NULL_INT, NULL_INT, Sg, POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES );
-
-
 // OPT__ELBDM_KICK_CORR_SKIP: extrapolate Psi in time from the last two solutions
 // --> Old[0/1] = solutions stored in SgOld and in either Sg or Hist[]
 // --> all conditions must be independent of the number of patches in this rank
@@ -998,6 +1126,45 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 // --> share the same array and only update the required patches (see ELBDM_PotSync_GetPatchList())
    const bool Reuse = ( ELBDM_KickCorr_ReusePsi  &&  SgOld == 1-Sg  &&  Table[lv][SgOld] != NULL  &&  !BufferIsPhi[lv][SgOld] );
 
+
+   if ( !Reuse )
+   {
+      Free    ( lv, Sg );
+      Allocate( lv, Sg );
+
+      PhiTab[lv][Sg] = Pool_New( amr->num[lv] );
+   }
+
+
+// 1. original potential Phi
+// --> parent level and previous step: remove the correction
+   if ( lv == 0 )
+   {
+      CPU_PoissonSolver_FFT( Poi_Coeff, Sg, TimeNew );
+
+      amr->PotSg    [lv]     = Sg;
+      amr->PotSgTime[lv][Sg] = TimeNew;
+
+      if (  !ELBDM_PotSync_GetBufferPot( lv, Sg )  )
+      Buf_GetBufferData( lv, NULL_INT, NULL_INT, Sg, POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES );
+   }
+
+   else
+   {
+//    store the results in PhiTab[] directly
+      if ( !Reuse )  Redirect( lv, Sg, PhiTab[lv][Sg] );
+
+      ELBDM_KickCorr_Mode = 1;
+      Poi_MatrixSolver( lv, TimeNew, Sg, Poi_Coeff );
+      ELBDM_KickCorr_Mode = 0;
+
+      if (  !ELBDM_PotSync_GetBufferPot( lv, Sg )  )
+      Buf_GetBufferData( lv, NULL_INT, NULL_INT, Sg, POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES );
+
+      if ( !Reuse )  Restore( lv, Sg );
+   }
+
+
    if ( Reuse )
    {
       const std::vector<int> *List = ELBDM_PotSync_GetPatchList( lv );
@@ -1028,6 +1195,8 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 
       BufferIsPhi[lv][Sg] = false;
       Coeff      [lv][Sg] = C;
+      Epoch   [0][lv][Sg] = ++ EpochNow;
+      Epoch   [1][lv][Sg] = Epoch[1][lv][SgOld];
 
       Pool_Delete( OldPsi );
 
@@ -1035,18 +1204,19 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    }
 
 
-// 2. store it in PhiTab[]
-   Free    ( lv, Sg );
-   Allocate( lv, Sg );
-
-   PhiTab[lv][Sg] = Pool_New( amr->num[lv] );
-
+// 2. base level: store Phi in PhiTab[]
+//    buffer patches: ELBDM_KickCorr_UpdateBuffer() relies on both Phi and pot[], which may only be exchanged partially
 #  pragma omp parallel for schedule( static )
-   for (int PID=0; PID<amr->num[lv]; PID++)
-      if ( amr->patch[Sg][lv][PID]->pot != NULL )
-         memcpy( PhiTab[lv][Sg][PID], amr->patch[Sg][lv][PID]->pot, CUBE(PS1)*sizeof(real) );
+   for (int PID=( (lv==0)?0:NReal ); PID<amr->num[lv]; PID++)
+   {
+      if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
+
+      if ( lv == 0 )    memcpy( PhiTab[lv][Sg][PID], amr->patch[Sg][lv][PID]->pot, CUBE(PS1)*sizeof(real) );
+      else              memcpy( amr->patch[Sg][lv][PID]->pot, PhiTab[lv][Sg][PID], CUBE(PS1)*sizeof(real) );
+   }
 
    BufferIsPhi[lv][Sg] = true;
+   Epoch[0][lv][Sg]    = ++ EpochNow;
 
 
    if ( OldValid  &&  HasOld  &&  OldTime < PsiTime[lv][SgOld] )
@@ -1059,14 +1229,15 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
          if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
 
          real       *Pot  = amr->patch[Sg][lv][PID]->pot[0][0];
+         const real *Phi  = PhiTab[lv][Sg  ][PID][0][0];
          real       *Psi  = Table[lv][Sg   ][PID][0][0];
          const real *Psi1 = Table[lv][SgOld][PID][0][0];
          const real *Psi0 = OldPsi[PID][0][0];
 
          for (int t=0; t<CUBE(PS1); t++)
          {
-            Psi[t]  = Psi1[t] + W*( Psi1[t] - Psi0[t] );
-            Pot[t] -= (real)C*Psi[t];
+            Psi[t] = Psi1[t] + W*( Psi1[t] - Psi0[t] );
+            Pot[t] = Phi[t] - (real)C*Psi[t];
          }
       }
 
@@ -1074,6 +1245,7 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 
       BufferIsPhi[lv][Sg] = false;
       Coeff      [lv][Sg] = C;
+      Epoch   [1][lv][Sg] = ++ EpochNow;
       ELBDM_KickCorr_BufferReady = true;
 
       return;
@@ -1160,9 +1332,14 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
    {
       amr->PotSg[lv] = SgOld;
 
+//    store the results in Table[] directly
+      Redirect( lv, Sg, Table[lv][Sg] );
+
       ELBDM_KickCorr_Mode = 2;
       Poi_MatrixSolver( lv, TimeNew, Sg, Poi_Coeff );
       ELBDM_KickCorr_Mode = 0;
+
+      Restore( lv, Sg );
    } // if ( lv == 0 ) ... else ...
 
 
@@ -1175,15 +1352,9 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       const real *P = PhiTab[lv][Sg][PID][0][0];
 
       if ( lv == 0 )
-      for (int t=0; t<CUBE(PS1); t++)  Pot[t] += Grad2_Lv0[ (long)PID*CUBE(PS1) + t ];
+      for (int t=0; t<CUBE(PS1); t++)  Tab[t] = Pot[t] + Grad2_Lv0[ (long)PID*CUBE(PS1) + t ];
 
-      for (int t=0; t<CUBE(PS1); t++)
-      {
-         const real Psi = Pot[t];
-
-         Tab[t] = Psi;
-         Pot[t] = P[t] - (real)C*Psi;
-      }
+      for (int t=0; t<CUBE(PS1); t++)  Pot[t] = P[t] - (real)C*Tab[t];
    }
 
    Coeff  [lv][Sg] = C;

@@ -856,6 +856,11 @@ extern real GhostBlock_PotPara[5];
 // corrected kick (see ELBDM_KickCorr.cpp)
 extern int  ELBDM_KickCorr_Mode;
 extern real (*ELBDM_KickCorr_Block)[ CUBE(PS1) ];
+extern real (*ELBDM_KickCorr_Result)[PS1][PS1][PS1];
+const real *ELBDM_KickCorr_GetArray( const int lv, const int Sg, const int Mode );
+long ELBDM_KickCorr_GetEpoch( const int lv, const int Sg, const int Mode );
+
+extern bool GhostBlock_StoreDens;
 
 // data of a single level on GPU
 static struct GhostBlockGPU_t
@@ -881,8 +886,12 @@ static struct GhostBlockSlot_t
    int    NCenter;            // number of coarse patches with known siblings
    int    NBlkList;           // number of blocks in GB_BLKLIST
    std::vector<int> PID;      // patch indices of the coarse patches
+   int    NWaveDens;          // number of patches in GB_WAVEDENS; -1 --> not available
+                              // --> real patches on a level cannot change between the wave and Poisson solvers of the same step
+   int    CrsVersion;         // same as Version for GB_CRSPHI and GB_CRSCORR
+   long   CrsEpoch[2][2];     // versions of Phi/Psi stored there
 
-   GhostBlockSlot_t() : Version(-1), BlkVersion(-1), NSlot(0), NSlotPsi(0), NCenter(0), NBlkList(0) {}
+   GhostBlockSlot_t() : Version(-1), BlkVersion(-1), NSlot(0), NSlotPsi(0), NCenter(0), NBlkList(0), NWaveDens(-1), CrsVersion(-1) {}
 } GB_Slot[NLEVEL];
 
 
@@ -964,6 +973,102 @@ static void WarnMemory( const int lv, const int NBlock )
    Done = true;
 
 } // FUNCTION : WarnMemory
+#endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+
+
+
+#if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+//-------------------------------------------------------------------------------------------------------
+// Function    :  SendCoarsePot
+// Description :  Send Phi or Psi of the coarse patches at the old and new times to GB_CRSPOT
+//
+// Note        :  1. OPT__GHOST_BLOCK = 3: keep the last two of them on GPU. The potential at the old time was usually the potential at
+//                   the new time in the previous step, and several steps can share the same parent-level data
+//                2. All previous transfers from the host array GB_CRSPOT must have been completed
+//
+// Parameter   :  Mode : 1/2 --> Phi/Psi (0 --> pot[])
+//-------------------------------------------------------------------------------------------------------
+static void SendCoarsePot( const int lv, const int Mode )
+{
+
+   GhostBlockSlot_t &SL = GB_Slot[lv];
+   const int    FaLv      = lv - 1;
+   const int    NSlot     = SL.NSlot;
+   const size_t BlockSize = CUBE(PS1)*sizeof(real);
+
+   const long Target[2] = { ELBDM_KickCorr_GetEpoch( FaLv, GB_Dev.CrsPotSg[0], Mode ),
+                            ELBDM_KickCorr_GetEpoch( FaLv, GB_Dev.CrsPotSg[1], Mode ) };
+   const int  ID        = ( Mode == 2 ) ? GB_CRSCORR : GB_CRSPHI;
+
+   const bool Keep = (  OPT__GHOST_BLOCK >= 3  &&  Mode > 0  &&  Target[0] != 0  &&  Target[1] != 0  &&
+                        CUAPI_GhostBlock_Allocate( ID,   NSlot*BlockSize, false )  &&
+                        CUAPI_GhostBlock_Allocate( ID+1, NSlot*BlockSize, false )  );
+
+   if ( !Keep )
+   {
+      real (*h_CrsPot)[2][ CUBE(PS1) ] = (real (*)[2][ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSPOT );
+
+#     pragma omp parallel
+      {
+         real Work[ CUBE(PS1) ];
+
+#        pragma omp for schedule( static )
+         for (int n=0; n<NSlot; n++)
+         for (int t=0; t<2; t++)
+            memcpy( h_CrsPot[n][t], ELBDM_KickCorr_GetPot( FaLv, GB_Dev.CrsPotSg[t], SL.PID[n], Work ), BlockSize );
+      }
+
+      CUAPI_GhostBlock_Send( GB_CRSPOT, 0, 2*(size_t)NSlot*BlockSize );
+
+      return;
+   }
+
+
+   if ( SL.CrsVersion != SL.Version )
+   {
+      for (int m=0; m<2; m++)
+      for (int t=0; t<2; t++)    SL.CrsEpoch[m][t] = 0;
+
+      SL.CrsVersion = SL.Version;
+   }
+
+   long *Stored = SL.CrsEpoch[ Mode-1 ];
+   int   Loc[2];
+
+   for (int t=0; t<2; t++)    Loc[t] = ( Stored[0] == Target[t] ) ? 0 : ( Stored[1] == Target[t] ) ? 1 : -1;
+
+   for (int t=0; t<2; t++)
+   {
+      if ( Loc[t] >= 0 )   continue;
+
+      if ( t == 1  &&  Target[1] == Target[0] )
+      {
+         Loc[1] = Loc[0];
+         continue;
+      }
+
+      Loc[t] = ( Loc[1-t] == 0 ) ? 1 : 0;
+
+      real (*h_Buf)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSPOT ) + (size_t)t*NSlot;
+
+#     pragma omp parallel
+      {
+         real Work[ CUBE(PS1) ];
+
+#        pragma omp for schedule( static )
+         for (int n=0; n<NSlot; n++)
+            memcpy( h_Buf[n], ELBDM_KickCorr_GetPot( FaLv, GB_Dev.CrsPotSg[t], SL.PID[n], Work ), BlockSize );
+      }
+
+      CUAPI_GhostBlock_Send( ID+Loc[t], 0, NSlot*BlockSize, h_Buf );
+
+      Stored[ Loc[t] ] = Target[t];
+   }
+
+   for (int t=0; t<2; t++)
+      CUAPI_GhostBlock_Copy( GB_CRSPOT, ID+Loc[t], t, 2, NSlot, BlockSize );
+
+} // FUNCTION : SendCoarsePot
 #endif // #if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
 
 
@@ -1326,6 +1431,14 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
    CUAPI_GhostBlock_Interpolate( GB.NCF, GB.NPatch, IntTime, WN, GB_Dev.EtaDt, GB_Dev.Kin, OPT__ELBDM_KDK, WO, WN,
                                  ( OPT__POT_INT_SCHEME == INT_QUAD ), GB_Dev.FaWave, false, GB_Dev.FaWave && UsePot );
 
+// store the density computed by the wave solver on GPU
+   if ( !PoiOnly )
+   {
+      GhostBlock_StoreDens = (  OPT__GHOST_BLOCK >= 3  &&  OPT__SELF_GRAVITY  &&
+                                CUAPI_GhostBlock_Allocate( GB_WAVEDENS, amr->NPatchComma[lv][1]*BlockSize, false )  );
+      SL.NWaveDens         = ( GhostBlock_StoreDens ) ? amr->NPatchComma[lv][1] : -1;
+   }
+
    GB_Dev.Ready    = true;
    GB_Dev.PotReady = UsePot;
    GB_Dev.PoiOnly  = PoiOnly;
@@ -1578,8 +1691,37 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
 // --> density of the ghost blocks next to a wave level will be computed by GPU
    const int NBlockSend = ( GB_Dev.FaWave && !Correct ) ? GB.NPatch : GB.NPatch+GB.NCF;
 
-   for (size_t t=0; t<Range.size(); t++)
-      PackAndSend( GB_DENS, BlockSize, MIN( Range[t].first, NBlockSend ), MIN( Range[t].second, NBlockSend ), [&]( const int B )
+// density computed by the wave solver is on GPU already except for the refined patches (see ELBDM_CoveredDensity() and
+// ELBDM_PotSync_Solve()) and buffer patches
+   GhostBlockSlot_t &SL = GB_Slot[lv];
+   std::vector< std::pair<int,int> > DensRange = Range;
+
+   if ( ELBDM_GhostBlock_Subset == NULL  &&  !Correct )
+   {
+      const int NReal = amr->NPatchComma[lv][1];
+
+      if ( OPT__GHOST_BLOCK >= 3  &&  SL.NWaveDens == NReal )
+      {
+         CUAPI_GhostBlock_Copy( GB_DENS, GB_WAVEDENS, 0, 1, NReal, BlockSize );
+
+         DensRange.clear();
+
+         for (int PID=0; PID<NReal; PID++)
+         {
+            if ( amr->patch[0][lv][PID]->son == -1 )  continue;
+
+            if ( DensRange.empty()  ||  PID - DensRange.back().second > 8 )   DensRange.push_back( std::make_pair( PID, PID+1 ) );
+            else                                                              DensRange.back().second = PID + 1;
+         }
+
+         DensRange.push_back( std::make_pair( NReal, GB.NPatch+GB.NCF ) );
+      }
+
+      SL.NWaveDens = -1;
+   }
+
+   for (size_t t=0; t<DensRange.size(); t++)
+      PackAndSend( GB_DENS, BlockSize, MIN( DensRange[t].first, NBlockSend ), MIN( DensRange[t].second, NBlockSend ), [&]( const int B )
       {
          if ( Correct )
             memcpy( h_Dens[B], ELBDM_KickCorr_Block[B], BlockSize );
@@ -1607,11 +1749,23 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    {
 //    --> must be done after CUAPI_GhostBlock_Interpolate(), which has finished using the original potential
       real (*h_OldPot)   [ CUBE(PS1) ] = (real (*)   [ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_OLDPOT );
-      real (*h_CrsPot)[2][ CUBE(PS1) ] = (real (*)[2][ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSPOT );
 
       const int PotSg = (  Mis_CompareRealValue( TimeOld, amr->PotSgTime[lv][ amr->PotSg[lv] ], NULL, false )  )
                         ? amr->PotSg[lv] : 1-amr->PotSg[lv];
 
+//    --> transfer the data directly if they are stored in a single array
+      const real *OldPot = ELBDM_KickCorr_GetArray( lv, PotSg, ELBDM_KickCorr_Mode );
+
+      if ( OldPot != NULL )
+      for (size_t t=0; t<Range.size(); t++)
+      {
+         const int B0 = MIN( Range[t].first,  GB.NPatch );
+         const int B1 = MIN( Range[t].second, GB.NPatch );
+
+         CUAPI_GhostBlock_Send( GB_OLDPOT, B0*BlockSize, ( B1 - B0 )*BlockSize, OldPot );
+      }
+
+      else
       for (size_t t=0; t<Range.size(); t++)
          PackAndSend( GB_OLDPOT, BlockSize, MIN( Range[t].first, GB.NPatch ), MIN( Range[t].second, GB.NPatch ), [&]( const int PID )
          {
@@ -1621,17 +1775,7 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
                memcpy( h_OldPot[PID], ELBDM_KickCorr_GetPot( lv, PotSg, PID, Work ), BlockSize );
          } );
 
-#     pragma omp parallel
-      {
-         real Work[ CUBE(PS1) ];
-
-#        pragma omp for schedule( static )
-         for (int n=0; n<GB_Slot[lv].NSlot; n++)
-         for (int t=0; t<2; t++)
-            memcpy( h_CrsPot[n][t], ELBDM_KickCorr_GetPot( lv-1, GB_Dev.CrsPotSg[t], GB_Slot[lv].PID[n], Work ), BlockSize );
-      }
-
-      CUAPI_GhostBlock_Send( GB_CRSPOT, 0, 2*(size_t)GB_Slot[lv].NSlot*BlockSize );
+      SendCoarsePot( lv, ELBDM_KickCorr_Mode );
    }
 
 // all streams of the Poisson solver use the arrays sent above by a single stream
@@ -1783,10 +1927,8 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
 
 
 //    2-2. potential of the buffer patches and density of the coarse patches
-      real (*h_NewPot )[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_NEWPOT  );
       real (*h_CrsDens)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSDENS );
       real (*h_OldPot )[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_OLDPOT  );
-      real (*h_CrsPot)[2][ CUBE(PS1) ] = (real (*)[2][ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSPOT );
 
       const int Sg0 = amr->FluSg[FaLv];
       const int Sg1 = 1 - Sg0;
@@ -1798,11 +1940,6 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
 
 #     pragma omp parallel
       {
-#        pragma omp for schedule( static ) nowait
-         for (int PID=NReal; PID<GB.NPatch; PID++)
-            if ( amr->patch[SaveSg_Pot][lv][PID]->pot != NULL )
-               memcpy( h_NewPot[PID], amr->patch[SaveSg_Pot][lv][PID]->pot, BlockSize );
-
 #        pragma omp for schedule( static )
          for (int n=0; n<SL.NSlot; n++)
          {
@@ -1822,7 +1959,8 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
          }
       } // OpenMP parallel region
 
-      CUAPI_GhostBlock_Send( GB_NEWPOT,  NReal*BlockSize, ( GB.NPatch - NReal )*BlockSize );
+      CUAPI_GhostBlock_Send( GB_NEWPOT,  NReal*BlockSize, ( GB.NPatch - NReal )*BlockSize,
+                             ELBDM_KickCorr_GetArray( lv, SaveSg_Pot, 1 ) );
       CUAPI_GhostBlock_Send( GB_CRSDENS, 0, SL.NSlot*BlockSize );
 
       CUAPI_GhostBlock_KickSource( SL.NBlkList, GB.NPatch, GhostBlock_PotPara[0], GhostBlock_PotPara[1], (real)AveDensity_Init,
@@ -1833,6 +1971,10 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
       const int PotSg = (  Mis_CompareRealValue( TimeOld, amr->PotSgTime[lv][ amr->PotSg[lv] ], NULL, false )  )
                         ? amr->PotSg[lv] : 1-amr->PotSg[lv];
 
+      const real *OldPsi = ELBDM_KickCorr_GetArray( lv, PotSg, 2 );
+
+      if ( OldPsi != NULL )   CUAPI_GhostBlock_Send( GB_OLDPOT, 0, GB.NPatch*BlockSize, OldPsi );
+      else
       PackAndSend( GB_OLDPOT, BlockSize, 0, GB.NPatch, [&]( const int PID )
       {
          real Work[ CUBE(PS1) ];
@@ -1841,24 +1983,19 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
             memcpy( h_OldPot[PID], ELBDM_KickCorr_GetPot( lv, PotSg, PID, Work ), BlockSize );
       } );
 
-#     pragma omp parallel
-      {
-         real Work[ CUBE(PS1) ];
-
-#        pragma omp for schedule( static )
-         for (int n=0; n<SL.NSlot; n++)
-         for (int t=0; t<2; t++)
-            memcpy( h_CrsPot[n][t], ELBDM_KickCorr_GetPot( FaLv, GB_Dev.CrsPotSg[t], SL.PID[n], Work ), BlockSize );
-      }
-
-      CUAPI_GhostBlock_Send( GB_CRSPOT, 0, 2*(size_t)SL.NSlot*BlockSize );
+      SendCoarsePot( lv, 2 );
    } // if ( KickCorr )
 
 
 // 3. solve the Poisson equation and store the results
-   CUAPI_GhostBlock_Poisson( NPG, Const, KickCorr );
+// --> transfer the results directly to the target array if it stores all patches
+   real *Direct = ( Subset == NULL  &&  ELBDM_KickCorr_Result != NULL ) ? ELBDM_KickCorr_Result[0][0][0] : NULL;
+
+   CUAPI_GhostBlock_Poisson( NPG, Const, KickCorr, Direct );
 
    const real (*Result)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_NEWPOT );
+
+   if ( Direct == NULL )
 
 #  pragma omp parallel for schedule( static )
    for (int t=0; t<8*NPG; t++)

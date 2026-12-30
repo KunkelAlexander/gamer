@@ -33,6 +33,8 @@
 //                       --> do nothing until the end of the step, at which the Poisson equation is solved in all patches
 //                       --> no snapshot; the parent level only requires their density averaged over 2^3 cells (see FarDens[])
 //                       --> move the potential between the two sandglasses by swapping the pointers
+void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List );
+
 extern int ELBDM_KickCorr_Mode;                    // potential returned by ELBDM_KickCorr_GetPot(): 0/1 --> with/without the correction
 
 typedef real (*Fluid_t)[PS1][PS1][PS1];
@@ -988,8 +990,6 @@ static void UpdateFar( const int lv, const bool Partial )
 
    ELBDM_KickCorr_Mode = ModeBk;
 
-   ELBDM_KickCorr_ResetPhi( lv, PotSg );
-
 // data not exchanged in the middle of the step
 #  ifdef LOAD_BALANCE
    if ( Partial )
@@ -1011,6 +1011,8 @@ static void UpdateFar( const int lv, const bool Partial )
    else
 #  endif
       Buf_GetBufferData( lv, NULL_INT, NULL_INT, PotSg, POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES );
+
+   ELBDM_KickCorr_UpdatePhi( lv, PotSg, MidPID[lv] );
 
 } // FUNCTION : UpdateFar
 

@@ -357,6 +357,45 @@ void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1) ], real g
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_StoreDensity
+// Description :  Store the density of the evolved wave function patch by patch for the Poisson solver
+//
+// Note        :  1. For OPT__GHOST_BLOCK = 3. No need to send the density to GPU again
+//                2. One CUDA block per patch group
+//
+// Parameter   :  g_Dens     : Density of all real patches on the target level
+//                g_Fluid    : Output of the wave solver
+//                g_Group    : Indices of the target patch groups
+//                g_LocalPos : Position of each patch in a patch group
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_StoreDensity( real g_Dens[][ CUBE(PS1) ], const real g_Fluid[][FLU_NOUT][ CUBE(PS2) ],
+                                                     const int g_Group[], const int g_LocalPos[] )
+{
+
+   const int PID0 = 8*g_Group[ blockIdx.x ];
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const int i = t%PS1;
+      const int j = t/PS1%PS1;
+      const int k = t/SQR(PS1);
+
+      for (int LocalID=0; LocalID<8; LocalID++)
+      {
+         const int  Pos = g_LocalPos[LocalID];
+         const int  Idx = ( ( k + ( (Pos>>2)&1 )*PS1 )*PS2 + j + ( (Pos>>1)&1 )*PS1 )*PS2 + i + ( Pos&1 )*PS1;
+         const real Re  = g_Fluid[ blockIdx.x ][REAL][Idx];
+         const real Im  = g_Fluid[ blockIdx.x ][IMAG][Idx];
+
+         g_Dens[ PID0 + LocalID ][t] = Re*Re + Im*Im;
+      }
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_StoreDensity
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_InterpolatePot
 // Description :  Potential of the ghost blocks
 //
