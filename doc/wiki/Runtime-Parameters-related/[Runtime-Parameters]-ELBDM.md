@@ -350,10 +350,9 @@ the source term of the Poisson solver for [[POT_STENCIL_ORDER | [Runtime-Paramet
 CPU is used instead if there is not enough GPU memory and for ghost blocks next to fluid levels.
 3 (recommended with GPU): same as 2, and prepare all input data of the Poisson solver for
 [[POT_STENCIL_ORDER | [Runtime-Parameters]-Gravity#POT_STENCIL_ORDER]]=6 on the GPU on all refined levels including fluid levels,
-both for the potential and for the correction computed by `OPT__ELBDM_KICK_CORR`. The restriction with
-`OPT__RESTRICT_GHOST=2` also reuses the ghost blocks. It requires about 40 KB of GPU memory per patch on the
+both for the potential and for the correction computed by `OPT__ELBDM_KICK_CORR`. It requires about 40 KB of GPU memory per patch on the
 largest refined level in each MPI process. Falls back to 2 if there is not enough GPU memory.
-Results agree with 2 to ~1e-6 (round-off errors in single precision and a slightly different density in the ghost zones of the restriction).
+Results agree with 2 to ~1e-6 (round-off errors in single precision).
     * **Restriction:**
 Only for wave levels with `--wave_scheme=GRAMFE`, periodic boundary conditions, self-gravity,
 [OPT__INT_TIME_HERMITE](#OPT__INT_TIME_HERMITE)=1, [OPT__INT_PHASE](#OPT__INT_PHASE)=0,
