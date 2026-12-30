@@ -957,6 +957,18 @@ struct HostPatch_t
 
 static HostPatch_t HostPatch[NLEVEL];
 
+// interpolation in time on GPU (see ELBDM_GhostBlock_MidBegin())
+static struct GhostBlockMid_t
+{
+   int    State;              // 0/1/2 --> not used/in the middle of a step/the last step has been completed
+   int    Version;            // GridVersion of GB_MIDLIST
+   double dt, Weight, Time;   // time-step, target time normalized to 0/1 at the beginning/end of the step, target physical time
+   int    NPsi, NDens, NCov;  // number of patches in the three lists: wave function, density, and refined patches
+   std::vector<char> Type;    // 0/1/2 --> far patches/Hermite/linear interpolation
+
+   GhostBlockMid_t() : State(0), Version(-1), NPsi(0), NDens(0), NCov(0) {}
+} Mid[NLEVEL];
+
 extern int  GhostBlock_NPsiOut;
 extern int  GhostBlock_NFluxOut;
 extern bool GhostBlock_KeepCache;
@@ -1152,6 +1164,17 @@ static const GhostBlockFlag_t &GetFlag( const int lv )
    return F;
 
 } // FUNCTION : GetFlag
+
+
+
+// whether all data are stored on the same GPU
+static bool OneRank()  {  return ( MPI_NRank == 1  &&  OPT__GHOST_BLOCK >= 3  &&  !SkipDisabled );  }
+
+static bool GatherPsi( const int lv, const int Loc, const double Time );
+static bool FillBuffer( const int lv, const int ID, const int Offset, const int Stride, const int NField );
+static bool PrepareSlot( const int lv );
+static bool MidPsi( const int lv, const double Time );
+static void MidDens( const int lv );
 
 
 
@@ -1469,8 +1492,11 @@ static int LoadPot( const int lv, const int Sg, const int Mode )
 
    const int Begin = ( OnGPU ) ? NReal : 0;
 
-   CUAPI_GhostBlock_Send( GB_LVPHI+Slot, Begin*BlockSize, ( NPatch - Begin )*BlockSize, Pot );
+   CUAPI_GhostBlock_Send( GB_LVPHI+Slot, Begin*BlockSize, ( NReal - Begin )*BlockSize, Pot );
    if ( OnGPU )   SendPatch( GB_LVPHI+Slot, P.Extra[Slot], Pot, HostGap( lv ) );
+
+   if (  NPatch > NReal  &&  !FillBuffer( lv, GB_LVPHI+Slot, 0, 1, 1 )  )
+      CUAPI_GhostBlock_Send( GB_LVPHI+Slot, NReal*BlockSize, ( NPatch - NReal )*BlockSize, Pot );
 
    P.Extra    [Slot].clear();
    P.Epoch    [Slot] = Epoch;
@@ -1596,6 +1622,7 @@ static bool SendOldPot( const int lv, const int Sg, const int Mode, const std::v
 
       SendPatch( GB_OLDPOT, GB_Pot[lv].Extra[Slot], Pot, HostGap( lv ) );
 
+      if (  NPatch == NReal  ||  !FillBuffer( lv, GB_OLDPOT, 0, 1, 1 )  )
       for (size_t t=0; t<Range.size(); t++)
       {
          const int B0 = MAX( Range[t].first, NReal );
@@ -1646,6 +1673,8 @@ static bool SendOldPot( const int lv, const int Sg, const int Mode, const std::v
 static bool UseDevCoarse( const int lv )
 {
 
+   if ( lv > TOP_LEVEL )   return false;
+
    static const bool Disabled = (  getenv( "GAMER_DEV_COARSE" ) != NULL  &&  atoi( getenv( "GAMER_DEV_COARSE" ) ) == 0  );
 
    return (  !Disabled  &&  MPI_NRank == 1  &&  OPT__GHOST_BLOCK >= 3  &&  OPT__ELBDM_KICK_CORR  &&  OPT__ELBDM_KDK  &&  lv > 1  &&
@@ -1656,7 +1685,7 @@ static bool UseDevCoarse( const int lv )
 
 
 // whether CPU also stores all coarse patches required by a level even though the parent level is mostly stored on GPU
-static bool HostSlotValid( const int lv )  {  return true;  }
+static bool HostSlotValid( const int lv )  {  return ( Mid[lv-1].State != 1 );  }
 
 
 
@@ -1758,6 +1787,28 @@ static void SetSlot( const int lv )
 
 
 
+// real patch corresponding to a buffer patch at the periodic boundaries (single rank; -1 --> not found)
+static int FindReal( const int lv, const int PID )
+{
+
+   const int NReal = amr->NPatchComma[lv][1];
+
+   if ( PID < NReal )   return PID;
+
+#  ifdef LOAD_BALANCE
+   const long  LBIdx = amr->patch[0][lv][PID]->LB_Idx;
+   const long *List  = amr->LB->IdxList_Real[lv];
+   const long *Pos   = std::lower_bound( List, List+NReal, LBIdx );
+
+   if ( Pos < List+NReal  &&  *Pos == LBIdx )   return amr->LB->IdxList_Real_IdxTable[lv][ Pos-List ];
+#  endif
+
+   return -1;
+
+} // FUNCTION : FindReal
+
+
+
 //-------------------------------------------------------------------------------------------------------
 // Function    :  SendSlotPID
 // Description :  Send the indices of the coarse patches required by a level
@@ -1770,9 +1821,8 @@ static bool SendSlotPID( const int lv )
 {
 
    GhostBlockSlot_t &SL = GB_Slot[lv];
-   const int FaLv  = lv - 1;
-   const int NReal = amr->NPatchComma[FaLv][1];
-   bool Success    = true;
+   const int FaLv = lv - 1;
+   bool Success   = true;
 
    if ( SL.PIDVersion == GridVersion )  return true;
 
@@ -1780,21 +1830,9 @@ static bool SendSlotPID( const int lv )
 
    for (int n=0; n<SL.NSlot; n++)
    {
-      int PID = SL.PID[n];
+      SL.RealPID[n] = FindReal( FaLv, SL.PID[n] );
 
-#     ifdef LOAD_BALANCE
-      if ( PID >= NReal )
-      {
-         const long *List = amr->LB->IdxList_Real[FaLv];
-         const long *Pos  = std::lower_bound( List, List+NReal, amr->patch[0][FaLv][PID]->LB_Idx );
-
-         PID = ( Pos < List+NReal  &&  *Pos == amr->patch[0][FaLv][PID]->LB_Idx ) ? amr->LB->IdxList_Real_IdxTable[FaLv][ Pos-List ] : -1;
-      }
-#     endif
-
-      if ( PID < 0  ||  PID >= NReal )    Success = false;
-
-      SL.RealPID[n] = PID;
+      if ( SL.RealPID[n] < 0 )   Success = false;
    }
 
    if (  !Success  ||  !CUAPI_GhostBlock_Allocate( GB_SLOTPID, SL.NSlot*sizeof(int) )  )  return false;
@@ -1812,6 +1850,70 @@ static bool SendSlotPID( const int lv )
    return true;
 
 } // FUNCTION : SendSlotPID
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  FillBuffer
+// Description :  Copy the data of the real patches to the buffer patches at the periodic boundaries on GPU
+//
+// Note        :  Only for a single rank
+//
+// Parameter   :  lv             : Target refinement level
+//                ID             : Target array
+//                Offset, Stride : Location of the target data (in units of PS1^3 cells)
+//                NField         : Number of fields
+//
+// Return      :  true/false: success/CPU must send the data in the buffer patches
+//-------------------------------------------------------------------------------------------------------
+static bool FillBuffer( const int lv, const int ID, const int Offset, const int Stride, const int NField )
+{
+
+   static int  Version[NLEVEL], NBuf[NLEVEL];
+   static bool Valid  [NLEVEL], Init = false;
+
+   if ( !Init )
+   {
+      for (int l=0; l<NLEVEL; l++)  Version[l] = -1;
+
+      Init = true;
+   }
+
+   if ( !OneRank() )    return false;
+
+   CUAPI_GhostBlock_SetLevel( lv );
+
+   if ( Version[lv] != GridVersion )
+   {
+      const int NReal = amr->NPatchComma[lv][1];
+      const int NAll  = amr->num[lv];
+
+      NBuf [lv] = NAll - NReal;
+      Valid[lv] = CUAPI_GhostBlock_Allocate( GB_BUFPID, NBuf[lv]*sizeof(int) );
+
+      CUAPI_Synchronize();
+
+      int *h_List = (int *)CUAPI_GhostBlock_Host( GB_BUFPID );
+
+      for (int t=0; t<NBuf[lv] && Valid[lv]; t++)
+      {
+         h_List[t] = FindReal( lv, NReal+t );
+
+         if ( h_List[t] < 0 )    Valid[lv] = false;
+      }
+
+      if ( Valid[lv] )  CUAPI_GhostBlock_Send( GB_BUFPID, 0, NBuf[lv]*sizeof(int) );
+
+      Version[lv] = GridVersion;
+   }
+
+   if ( !Valid[lv] )    return false;
+
+   CUAPI_GhostBlock_Gather( NBuf[lv], GB_BUFPID, ID, lv, amr->NPatchComma[lv][1]*Stride+Offset, Stride, ID, lv, Offset, Stride, NField );
+
+   return true;
+
+} // FUNCTION : FillBuffer
 
 
 
@@ -1979,7 +2081,7 @@ static bool LoadCoarse( const int lv, const int Mode, int Loc[2] )
 
          if (  Slot >= 0  &&  !IsExtra( lv, Slot )  &&  SendSlotPID( lv )  )
          {
-            CUAPI_GhostBlock_Gather( NSlot, ID+Loc[t], lv, 0, 1, GB_LVPHI+Slot, FaLv, 0, 1, 1 );
+            CUAPI_GhostBlock_Gather( NSlot, GB_SLOTPID, ID+Loc[t], lv, 0, 1, GB_LVPHI+Slot, FaLv, 0, 1, 1 );
 
             Stored[ Loc[t] ] = Target[t];
 
@@ -2253,6 +2355,393 @@ static void CheckBlock( const int lv, const double PrepTime, const int FluSg, co
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  PrepareSlot
+// Description :  Allocate the arrays storing the data of the parent level collected by GPU
+//
+// Note        :  See UseDevCoarse()
+//
+// Return      :  true/false: success/failure
+//-------------------------------------------------------------------------------------------------------
+static bool PrepareSlot( const int lv )
+{
+
+   const size_t BlockSize = CUBE(PS1)*sizeof(real);
+
+   ELBDM_GhostBlock_SetTable( lv );
+   SetSlot( lv );
+
+   GhostBlockSlot_t &SL = GB_Slot[lv];
+
+   CUAPI_GhostBlock_SetLevel( lv );
+
+   const bool Success = (  SendSlotPID( lv )  &&
+                           CUAPI_GhostBlock_Allocate( GB_CRSPSI,  4*SL.NSlotPsi*BlockSize )  &&
+                           CUAPI_GhostBlock_Allocate( GB_DEVDENS, 2*SL.NSlot*BlockSize, false )  );
+
+   CUAPI_GhostBlock_SetLevel( lv-1 );
+
+   if ( SL.DevVersion != GridVersion  ||  !Success )
+   {
+      for (int t=0; t<2; t++)    SL.PsiTime[t] = SL.DensTime[t] = NULL_REAL;
+
+      SL.DevVersion = GridVersion;
+   }
+
+   return Success;
+
+} // FUNCTION : PrepareSlot
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  SendMidList
+// Description :  Send the lists of patches to be interpolated in time
+//
+// Note        :  1. Wave function: coarse patches around the ghost blocks of the finer level
+//                   Density      : all patches for which the density is required except for the refined patches
+//                   Refined      : replace the density by the average density of the finer level
+//                2. Use one-sided derivatives if any sibling patch does not exist --> see Interpolate() in ELBDM_PotSync.cpp
+//-------------------------------------------------------------------------------------------------------
+static bool SendMidList( const int lv )
+{
+
+   GhostBlockMid_t        &M  = Mid[lv];
+   const GhostBlockSlot_t &SL = GB_Slot[lv+1];
+   const int NReal            = amr->NPatchComma[lv][1];
+
+   if ( M.Version == GridVersion )  return true;
+
+   std::vector<int> Target( SL.RealPID.begin(), SL.RealPID.begin()+SL.NSlotPsi ), Cov;
+
+   M.NPsi = Target.size();
+
+   for (int PID=0; PID<NReal; PID++)
+   {
+      if      ( amr->patch[0][lv][PID]->son != -1 )   Cov   .push_back( PID );
+      else if ( M.Type[PID] != 0 )                    Target.push_back( PID );
+   }
+
+   M.NDens = Target.size() - M.NPsi;
+   M.NCov  = Cov.size();
+
+   const size_t Size = ( Target.size()*8 + Cov.size()*9 )*sizeof(int);
+
+   CUAPI_GhostBlock_SetLevel( lv );
+
+   if (  !CUAPI_GhostBlock_Allocate( GB_MIDLIST, Size )  )  return false;
+
+// the previous transfer may not be finished yet
+   CUAPI_Synchronize();
+
+   int (*h_List)[8] = (int (*)[8])CUAPI_GhostBlock_Host( GB_MIDLIST );
+   int (*h_Cov )[9] = (int (*)[9])( h_List + Target.size() );
+   bool Success     = true;
+
+#  pragma omp parallel for schedule( static ) reduction( &&:Success )
+   for (int t=0; t<(int)Target.size(); t++)
+   {
+      const int PID = Target[t];
+      bool AllSib   = true;
+
+      for (int s=0; s<26; s++)   if ( amr->patch[0][lv][PID]->sibling[s] < 0 )  AllSib = false;
+
+      h_List[t][0] = PID;
+      h_List[t][7] = ( t >= M.NPsi  &&  M.Type[PID] == 2 ) ? 2 : ( AllSib ) ? 0 : 1;
+
+      for (int s=0; s<6; s++)
+      {
+         h_List[t][1+s] = ( h_List[t][7] == 0 ) ? FindReal( lv, amr->patch[0][lv][PID]->sibling[s] ) : -1;
+
+         if ( h_List[t][7] == 0  &&  h_List[t][1+s] < 0 )   Success = false;
+      }
+   }
+
+#  pragma omp parallel for schedule( static )
+   for (int t=0; t<(int)Cov.size(); t++)
+   {
+      h_Cov[t][0] = Cov[t];
+
+      for (int LocalID=0; LocalID<8; LocalID++)
+         h_Cov[t][ 1 + TABLE_02( LocalID, 'x', 0, 1 ) + 2*TABLE_02( LocalID, 'y', 0, 1 ) + 4*TABLE_02( LocalID, 'z', 0, 1 ) ]
+            = amr->patch[0][lv][ Cov[t] ]->son + LocalID;
+   }
+
+   if ( !Success )   return false;
+
+   CUAPI_GhostBlock_Send( GB_MIDLIST, 0, Size );
+
+   M.Version = GridVersion;
+
+   return true;
+
+} // FUNCTION : SendMidList
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_MidBegin / MidUpdate / MidState / MidEnd
+// Description :  Synchronize the potential on a level below OPT__POT_SYNC_LV in the middle of its step entirely on GPU
+//
+// Note        :  1. See the note at the beginning of ELBDM_PotSync.cpp. The following operations are done by GPU instead of CPU:
+//                   (a) interpolation of the wave function in time   (Interpolate())
+//                   (b) density of the finer level                   (RestrictDensity())
+//                   (c) Poisson equation in the active patches
+//                   (d) potential in the estimated and far patches   (FillInactive() and UpdateFar())
+//                   (e) wave function, potential, and density required by the finer level (see UseDevCoarse())
+//                   --> CPU only receives the average density required by the parent level
+//                2. MidBegin()  : invoked at the beginning of a step after the wave solver
+//                   MidUpdate() : set the target time; invoked after the wave solver on the finer level
+//                   MidState()  : 0/1/2 --> not used/in the middle of a step/completed
+//                3. Only for a single rank and the level right below OPT__POT_SYNC_LV, which is the most expensive one
+//                4. The data on CPU do not correspond to the current time in the middle of a step
+//                   --> See ELBDM_PotSync_FillHost() for the wave function required by the refinement criteria of the finer level
+//                5. Environment variable GAMER_DEV_MID=0 disables it (for tests)
+//
+// Parameter   :  lv     : Target refinement level
+//                dt     : Time-step
+//                Type   : 0/1/2 --> far patches/Hermite interpolation/linear interpolation of the density
+//                Weight : Target time normalized to 0/1 at the beginning/end of the step
+//                Time   : Target physical time
+//
+// Return      :  MidBegin() : true/false --> success/must use CPU
+//-------------------------------------------------------------------------------------------------------
+bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector<char> &Type )
+{
+
+   static const bool Disabled = (  getenv( "GAMER_DEV_MID" ) != NULL  &&  atoi( getenv( "GAMER_DEV_MID" ) ) == 0  );
+
+   GhostBlockMid_t       &M         = Mid[lv];
+   const GhostBlockPsi_t &W         = GB_Psi[lv];
+   const int              NReal     = amr->NPatchComma[lv][1];
+   const int              NPatch    = GhostBlock[lv].NPatch;
+   const size_t           BlockSize = CUBE(PS1)*sizeof(real);
+
+   M.State = 0;
+
+   if ( Disabled  ||  lv != OPT__POT_SYNC_LV-1  ||  !OPT__POT_SYNC_SKIP  ||  POT_NEIGHBOR_ITER != 0  ||  OPT__EXT_POT  ||
+        !OneRank()  ||  !ELBDM_GhostBlock_Enabled( lv )  ||  !UseDevCoarse( lv+1 )  ||  NReal == 0  )  return false;
+
+// data of the wave solver
+   if ( !GB_Dev.Ready  ||  !GB_Dev.PotReady  ||  GB_Dev.PoiOnly  ||  GB_Dev.lv != lv  ||  W.State != 1  ||  W.N != NReal  ||
+        W.Cache != CUAPI_GhostBlock_CacheVersion()  ||  GB_Slot[lv].NWaveDens != NReal  )   return false;
+
+   CUAPI_GhostBlock_SetLevel( lv );
+
+// allocate all arrays in advance since it is not possible to go back afterwards
+   if (  !CUAPI_GhostBlock_Allocate( GB_MIDPSI,  2*NReal*BlockSize, false )  ||
+         !CUAPI_GhostBlock_Allocate( GB_AVERAGE, (size_t)NReal*2*CUBE(PS1/2)*sizeof(real) )  ||
+         !CUAPI_GhostBlock_Allocate( GB_LIST,    (size_t)NReal*10*sizeof(int) )  ||
+         !CUAPI_GhostBlock_Allocate( GB_DELTA,   amr->num[lv-1]*BlockSize )  ||
+         !CUAPI_GhostBlock_Allocate( GB_OLDPOT,  NPatch*BlockSize )  ||
+         !CUAPI_GhostBlock_Allocate( GB_NEWPOT,  NPatch*BlockSize )  )    return false;
+
+// potential at the beginning of the step
+   if (  !ELBDM_GhostBlock_PrepareFar( lv )  ||  LoadPot( lv, amr->PotSg[lv], 2 ) < 0  )    return false;
+
+   if (  NPatch > NReal  &&  !FillBuffer( lv, GB_LVPHI, 0, 1, 1 )  )    return false;
+
+   M.Type = Type;
+
+   if (  !PrepareSlot( lv+1 )  ||  !SendMidList( lv )  )    return false;
+
+   CUAPI_GhostBlock_SetLevel( lv );
+   CUAPI_GhostBlock_MidStore( NReal, lv, (real)( ELBDM_ETA*0.5*dt ) );
+
+   for (int t=0; t<2; t++)    GB_Slot[lv+1].PsiTime[t] = GB_Slot[lv+1].DensTime[t] = NULL_REAL;
+
+   M.State  = 1;
+   M.dt     = dt;
+   M.Weight = 0.0;
+   M.Time   = GB_Dev.Time;
+
+   return true;
+
+} // FUNCTION : ELBDM_GhostBlock_MidBegin
+
+
+
+void ELBDM_GhostBlock_MidUpdate( const int lv, const double Weight, const double Time )
+{
+
+   GhostBlockMid_t &M = Mid[lv];
+   const int SonLv    = lv + 1;
+   const int NSon     = amr->NPatchComma[SonLv][1];
+   const int SonSg    = amr->FluSg[SonLv];
+
+   M.Weight = Weight;
+   M.Time   = Time;
+
+   CUAPI_GhostBlock_SetLevel( SonLv );
+
+// density of the finer level: already on GPU except for the refined patches (see ELBDM_CoveredDensity())
+   const bool OnGPU = ( GB_Slot[SonLv].NWaveDens == NSon  &&  GB_Slot[SonLv].DensCache == CUAPI_GhostBlock_CacheVersion() );
+   const std::vector<char> &Son = GetFlag( SonLv ).Son;
+   std::vector<int> List;
+
+   for (int PID=0; PID<NSon; PID++)    if ( !OnGPU  ||  Son[PID] )   List.push_back( PID );
+
+   if (  !CUAPI_GhostBlock_Allocate( GB_WAVEDENS, NSon*CUBE(PS1)*sizeof(real), false )  ||
+         !SendBlock( GB_WAVEDENS, List, 0, 1, 1, [&]( const int PID, real *Data )
+                     {  memcpy( Data, amr->patch[SonSg][SonLv][PID]->fluid[DENS], CUBE(PS1)*sizeof(real) );  }  )  )
+      Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", SonLv );
+
+   CUAPI_GhostBlock_SetLevel( lv );
+
+} // FUNCTION : ELBDM_GhostBlock_MidUpdate
+
+
+
+int ELBDM_GhostBlock_MidState( const int lv )  {  return Mid[lv].State;  }
+
+
+
+void ELBDM_GhostBlock_MidEnd( const int lv )  {  if ( Mid[lv].State == 1 )   Mid[lv].State = 2;  }
+
+
+
+// weights of the interpolation in time --> see ELBDM_HermiteInTime()
+static void MidWeight( const int lv, real H[2], real DK[2] )
+{
+
+   const double h   = Mid[lv].Weight;
+   const double Kin = 0.5*ELBDM_ETA*Mid[lv].dt/SQR( ELBDM_ETA*amr->dh[lv] );
+
+   H [0] = (real)( 1.0 - h*h*( 3.0 - 2.0*h ) );
+   H [1] = (real)(       h*h*( 3.0 - 2.0*h ) );
+   DK[0] = (real)(  h*SQR( 1.0 - h )*Kin );
+   DK[1] = (real)( -h*h*( 1.0 - h )*Kin );
+
+} // FUNCTION : MidWeight
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  MidDens / MidPsi
+// Description :  Compute the density/wave function required by the Poisson solver/finer level at the target time
+//
+// Note        :  1. MidDens() : results are stored in GB_DENS. The density in the far patches is not set except at the end of a step
+//                2. MidPsi()  : results are stored in GB_CRSPSI of the finer level and include the kick up to the target time
+//                               --> The wave function at the beginning of the step already includes the first half-kick
+//-------------------------------------------------------------------------------------------------------
+static void MidDens( const int lv )
+{
+
+   const GhostBlockMid_t &M = Mid[lv];
+   real H[2], DK[2];
+
+   CUAPI_GhostBlock_SetLevel( lv );
+
+   if ( !SendMidList( lv ) )
+      Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", lv );
+
+   MidWeight( lv, H, DK );
+
+   if ( M.Weight == 1.0 )
+      CUAPI_GhostBlock_Copy( GB_DENS, GB_WAVEDENS, 0, 1, amr->NPatchComma[lv][1], CUBE(PS1)*sizeof(real) );
+   else
+      CUAPI_GhostBlock_MidWave( M.NDens, lv, 8*M.NPsi, H, DK, (real)M.Weight, false, GB_LVCORR, (real)0.0, (real)0.0 );
+
+   CUAPI_GhostBlock_MidRestrict( M.NCov, lv, 8*( M.NPsi + M.NDens ) );
+
+} // FUNCTION : MidDens
+
+
+
+static bool MidPsi( const int lv, const double Time )
+{
+
+   const GhostBlockMid_t &M  = Mid[lv];
+   GhostBlockSlot_t      &SL = GB_Slot[lv+1];
+   const int PotSg           = amr->PotSg[lv];
+   const int SlotP           = FindPot( lv, 1, ELBDM_KickCorr_GetRealEpoch( lv, PotSg, 1 ) );
+   const int SlotC           = FindPot( lv, 2, ELBDM_KickCorr_GetRealEpoch( lv, PotSg, 2 ) );
+   real H[2], DK[2];
+
+   const bool Success = (  Time == M.Time  &&  SlotP >= 0  &&  SlotC >= 0  &&  PrepareSlot( lv+1 )  &&  SendMidList( lv )  );
+
+   if ( Success )
+   {
+      MidWeight( lv, H, DK );
+
+      CUAPI_GhostBlock_MidWave( M.NPsi, lv, 0, H, DK, (real)M.Weight, true, GB_LVPHI+SlotC,
+                                (real)( ELBDM_ETA*( M.Weight - 0.5 )*M.dt ), (real)ELBDM_KickCorr_GetCoeff( lv, PotSg ) );
+
+      SL.PsiTime[0] = SL.PsiTime[1] = Time;
+   }
+
+   CUAPI_GhostBlock_SetLevel( lv+1 );
+
+   return Success;
+
+} // FUNCTION : MidPsi
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_MidAverage
+// Description :  Density of the target patches at the target time averaged over 2^3 cells
+//
+// Return      :  Same format as ELBDM_GhostBlock_AverageDensity()
+//-------------------------------------------------------------------------------------------------------
+const real *ELBDM_GhostBlock_MidAverage( const int lv, const std::vector<int> &List )
+{
+
+   const int N = List.size();
+
+   MidDens( lv );
+
+   if ( N > 0 )
+   {
+      memcpy( CUAPI_GhostBlock_Host( GB_LIST ), &List[0], N*sizeof(int) );
+      CUAPI_GhostBlock_Send( GB_LIST, 0, N*sizeof(int) );
+   }
+
+   CUAPI_GhostBlock_AverageDens( N );
+
+   return (const real *)CUAPI_GhostBlock_Host( GB_AVERAGE );
+
+} // FUNCTION : ELBDM_GhostBlock_MidAverage
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_GetSlotPsi
+// Description :  Copy the wave function of the parent level around the ghost blocks of a level to CPU
+//
+// Parameter   :  lv      : Target refinement level
+//                Time    : Target physical time
+//                NSlot   : Number of patches on the parent level
+//                PID     : Patch indices
+//                RealPID : Same as PID[] but replace the buffer patches by the corresponding real patches
+//
+// Return      :  Data in the format [NSlot][2][2][PS1^3], only the first one of the second dimension is set
+//                NULL --> not available
+//-------------------------------------------------------------------------------------------------------
+const real *ELBDM_GhostBlock_GetSlotPsi( const int lv, const double Time, int &NSlot, const int *&PID, const int *&RealPID )
+{
+
+   if ( !PrepareSlot( lv ) )  return NULL;
+
+   CUAPI_GhostBlock_SetLevel( lv );
+
+   if (  !GatherPsi( lv, 0, Time )  )   return NULL;
+
+   const GhostBlockSlot_t &SL = GB_Slot[lv];
+
+   NSlot   = SL.NSlotPsi;
+   PID     = SL.PID    .data();
+   RealPID = SL.RealPID.data();
+
+   CUAPI_GhostBlock_ReceiveRange( GB_CRSPSI, 0, (size_t)4*NSlot*CUBE(PS1)*sizeof(real), CUAPI_GhostBlock_Host( GB_CRSPSI ) );
+   CUAPI_Synchronize();
+
+   return (const real *)CUAPI_GhostBlock_Host( GB_CRSPSI );
+
+} // FUNCTION : ELBDM_GhostBlock_GetSlotPsi
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  GatherPsi / KeepOldCoarse / KeepNewDens
 // Description :  Collect the wave function and density of the parent level required by a level from the arrays on GPU
 //
@@ -2284,6 +2773,9 @@ static bool GatherPsi( const int lv, const int Loc, const double Time )
    }
 
    if ( SL.PsiTime[Loc] == Time )   return true;
+
+// middle of a step on the parent level
+   if ( Mid[FaLv].State == 1 )      return MidPsi( FaLv, Time );
 
    if ( W.State != 2  ||  W.N != amr->NPatchComma[FaLv][1]  ||  W.Cache != CUAPI_GhostBlock_CacheVersion()  ||
         !Mis_CompareRealValue( Time, W.Time, NULL, false )  ||  W.Hash != GetFlag( FaLv ).Hash  )    return false;
@@ -2327,7 +2819,7 @@ static void KeepOldCoarse( const int lv, const double Time, const int FluSg )
    {
       SL.DevVersion = GridVersion;
 
-      CUAPI_GhostBlock_Gather( SL.NSlotPsi, GB_CRSPSI, SonLv, 0, 4, GB_BLK, lv, 0, 3, 2 );
+      CUAPI_GhostBlock_Gather( SL.NSlotPsi, GB_SLOTPID, GB_CRSPSI, SonLv, 0, 4, GB_BLK, lv, 0, 3, 2 );
       CUAPI_GhostBlock_GatherDens( SL.NSlot, lv );
 
       std::vector<int> List;
@@ -2351,13 +2843,19 @@ static void KeepOldCoarse( const int lv, const double Time, const int FluSg )
 static void KeepNewDens( const int lv, const double Time )
 {
 
-   if ( lv == TOP_LEVEL  ||  NPatchTotal[lv+1] == 0  ||  ELBDM_PotSync_IsCoarse( lv )  ||  !UseDevCoarse( lv+1 ) )  return;
+   if ( lv == TOP_LEVEL  ||  NPatchTotal[lv+1] == 0  ||  ( ELBDM_PotSync_IsCoarse( lv ) && Mid[lv].State != 1 )  ||
+        !UseDevCoarse( lv+1 ) )   return;
 
    GhostBlockSlot_t &SL = GB_Slot[lv+1];
 
-   if ( SL.DevVersion != GridVersion  ||  SL.DensTime[0] == NULL_REAL )    return;
+   if ( Mid[lv].State == 1 )
+   {
+      if ( !PrepareSlot( lv+1 ) )   Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) !!\n", lv+1 );
+   }
 
-   CUAPI_GhostBlock_Gather( SL.NSlot, GB_DEVDENS, lv+1, 1, 2, GB_DENS, lv, 0, 1, 1 );
+   else if ( SL.DevVersion != GridVersion  ||  SL.DensTime[0] == NULL_REAL )    return;
+
+   CUAPI_GhostBlock_Gather( SL.NSlot, GB_SLOTPID, GB_DEVDENS, lv+1, 1, 2, GB_DENS, lv, 0, 1, 1 );
 
    SL.DensTime[1] = Time;
 
@@ -2608,7 +3106,7 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
 // data collected by GPU
    bool DevCrsPsi = false;
 
-   if ( !NoPsi  &&  !ELBDM_PotSync_IsCoarse( FaLv )  &&  UseDevCoarse( lv ) )
+   if ( !NoPsi  &&  ( !ELBDM_PotSync_IsCoarse( FaLv ) || Mid[FaLv].State != 0 )  &&  UseDevCoarse( lv ) )
    {
       DevCrsPsi = true;
 
@@ -2817,6 +3315,9 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
    }
 
    bool Success = SendToGPU( lv, PrepTime, UsePot, NULL_REAL );
+
+   if ( !Success  &&  Mid[lv-1].State == 1 )
+      Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", lv );
 
    if ( !Success  &&  SkipStale[lv] )
    {
@@ -3326,6 +3827,7 @@ const real *ELBDM_GhostBlock_AverageDensity( const int lv, const std::vector<int
 //                FaIdx : Indices of the parent patches in Delta[]
 //                NFa   : Number of parent patches in Delta[]
 //                Delta : Change of the parent-level potential
+//                Check : Whether the potential has already been registered by ELBDM_GhostBlock_RecordPot()
 //-------------------------------------------------------------------------------------------------------
 bool ELBDM_GhostBlock_PrepareFar( const int lv )
 {
@@ -3342,7 +3844,8 @@ bool ELBDM_GhostBlock_PrepareFar( const int lv )
 
 
 
-void ELBDM_GhostBlock_UpdateFar( const int lv, const std::vector<int> &Far, const std::vector<int> &FaIdx, const int NFa, const real *Delta )
+void ELBDM_GhostBlock_UpdateFar( const int lv, const std::vector<int> &Far, const std::vector<int> &FaIdx, const int NFa, const real *Delta,
+                                 const bool Check )
 {
 
 #  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
@@ -3352,7 +3855,7 @@ void ELBDM_GhostBlock_UpdateFar( const int lv, const std::vector<int> &Far, cons
 
    CUAPI_GhostBlock_SetLevel( lv );
 
-   if (  FindPot( lv, 1, ELBDM_KickCorr_GetRealEpoch( lv, amr->PotSg[lv], 1 ) ) != 0  ||
+   if (  ( Check  &&  FindPot( lv, 1, ELBDM_KickCorr_GetRealEpoch( lv, amr->PotSg[lv], 1 ) ) != 0 )  ||
          !CUAPI_GhostBlock_Allocate( GB_DELTA, NFa*BlockSize )  ||  !CUAPI_GhostBlock_Allocate( GB_LIST, (size_t)N*10*sizeof(int) )  )
       Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d) !!\n", lv );
 
@@ -3381,6 +3884,7 @@ void ELBDM_GhostBlock_UpdateFar( const int lv, const std::vector<int> &Far, cons
       }
    }
 
+   if ( NFa > 0 )
    memcpy( CUAPI_GhostBlock_Host( GB_DELTA ), Delta, NFa*BlockSize );
 
    CUAPI_GhostBlock_Send( GB_DELTA, 0, NFa*BlockSize );
@@ -3844,10 +4348,22 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    }
 
 // density of the real patches has not been stored on CPU
-   if ( SkipNow[lv]  &&  !Correct  &&  !HasDens )   return false;
+   if ( SkipNow[lv]  &&  !Correct  &&  !HasDens  &&  Mid[lv].State != 1 )   return false;
+
+// interpolation in time on GPU: CPU only sends the ghost blocks
+   const bool UseMid   = ( !Correct  &&  Mid[lv].State == 1 );
+   const int  DensSkip = ( UseMid ) ? GB.NPatch : 0;
+
+   if ( UseMid )
+   {
+      MidDens( lv );
+
+      if (  GB.NPatch > amr->NPatchComma[lv][1]  &&  !FillBuffer( lv, GB_DENS, 0, 1, 1 )  )
+         Aux_Error( ERROR_INFO, "cannot fill the buffer patches on GPU (lv %d) !!\n", lv );
+   }
 
    for (size_t t=0; t<DensRange.size(); t++)
-      PackAndSend( GB_DENS, BlockSize, MIN( DensRange[t].first, NBlockSend ), MIN( DensRange[t].second, NBlockSend ), [&]( const int B )
+      PackAndSend( GB_DENS, BlockSize, MIN( MAX( DensRange[t].first, DensSkip ), NBlockSend ), MIN( DensRange[t].second, NBlockSend ), [&]( const int B )
       {
          if ( Correct )
             memcpy( h_Dens[B], ELBDM_KickCorr_Block[B], BlockSize );
@@ -3867,7 +4383,7 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
          }
       } );
 
-   if ( !Correct  &&  !UseSubset )  KeepNewDens( lv, TimeNew );
+   if ( !Correct  &&  ( !UseSubset || UseMid ) )   KeepNewDens( lv, TimeNew );
 
    if ( !Correct )
    CUAPI_GhostBlock_Interpolate( GB.NCF, GB.NPatch, IntTime, WN0, GB_Dev.EtaDt, GB_Dev.Kin, OPT__ELBDM_KDK, WO0, WN0, false,
@@ -4120,7 +4636,7 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
    real *Direct = ( Subset == NULL  &&  ELBDM_KickCorr_Result != NULL ) ? ELBDM_KickCorr_Result[0][0][0] : NULL;
 
    // --> only the patches required by CPU if the other results stay on GPU
-   const bool SkipOut = ( SkipNow[lv]  &&  Subset == NULL );
+   const bool SkipOut = (  ( SkipNow[lv]  &&  Subset == NULL )  ||  ( Subset != NULL  &&  Mid[lv].State == 1 )  );
 
    CUAPI_GhostBlock_Poisson( NPG, Const, KickCorr, Direct, !SkipOut );
 
@@ -4135,7 +4651,7 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
          for (int m=0; m<GB_NSLOT; m++)   Stored |= GB_Pot[lv].Pending[m];
 
 //       the array always exists in the middle of a step (see ELBDM_GhostBlock_PrepareFar())
-         if ( !Stored  &&  !SkipOut )
+         if ( !Stored  &&  Subset != NULL )
             Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d) !!\n", lv );
 
 //       copy the results to CPU if there is not enough GPU memory
@@ -4149,10 +4665,10 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
 
    if ( SkipOut )
    {
-      if ( SkipNow[lv] )
+      if ( SkipNow[lv]  &&  Subset == NULL )
       ReceiveRange( GB_NEWPOT, BlockSize, GetHostPatch( lv ).Range, ELBDM_KickCorr_Result[0][0][0] );
 
-      GB_Dev.NewPotLv   = ( KickCorr ) ? -1 : lv;
+      GB_Dev.NewPotLv   = ( KickCorr  ||  Subset != NULL ) ? -1 : lv;
       GB_Dev.NewPotTime = TimeNew;
 
       return true;

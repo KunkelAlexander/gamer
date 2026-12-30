@@ -1264,8 +1264,10 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 
    if ( Reuse )
    {
+//    GPU: pot[] and Phi are not stored on CPU in the middle of a step
+      const bool OnGPU             = ( ELBDM_GhostBlock_MidState( lv ) == 1 );
       const std::vector<int> *List = ELBDM_PotSync_GetPatchList( lv );
-      const int NList = ( List == NULL ) ? amr->num[lv] : (int)List->size();
+      const int NList = ( OnGPU ) ? 0 : ( List == NULL ) ? amr->num[lv] : (int)List->size();
 
       Free( lv, Sg );
 
@@ -1297,9 +1299,9 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       RealEpoch[0][lv][Sg] = EpochNow;
       RealEpoch[1][lv][Sg] = RealEpoch[1][lv][SgOld];
       HostLost [1][lv][Sg] = HostLost [1][lv][SgOld];
-      HostLost [0][lv][Sg] = ( HostLost[0][lv][SgOld]  ||  ELBDM_GhostBlock_SkipHost( lv ) );
+      HostLost [0][lv][Sg] = ( HostLost[0][lv][SgOld]  ||  ELBDM_GhostBlock_SkipHost( lv )  ||  OnGPU );
 
-      ELBDM_GhostBlock_RecordPot( lv, 1, EpochNow, ( List == NULL ) ? NULL : ELBDM_PotSync_GetEstimated( lv ) );
+      ELBDM_GhostBlock_RecordPot( lv, 1, EpochNow, ( List == NULL || OnGPU ) ? NULL : ELBDM_PotSync_GetEstimated( lv ) );
 
       Pool_Delete( OldPsi );
 

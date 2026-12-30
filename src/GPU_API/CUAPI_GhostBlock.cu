@@ -31,6 +31,13 @@ __global__ void CUFLU_ELBDM_GhostBlock_GatherDens( real g_Out[][2][ CUBE(PS1) ],
 __global__ void CUFLU_ELBDM_GhostBlock_CombineDens( real g_Out[][ CUBE(PS1) ], const real g_In[][2][ CUBE(PS1) ], const real WO, const real WN );
 __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[][ CUBE(PS1) ], const real g_In[][ CUBE(PS1) ], const int g_List[],
                                                 const int Offset, const int Stride, const int NField );
+__global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt );
+__global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][ CUBE(PS1) ],
+                                                const real g_Old[][2][ CUBE(PS1) ], const real g_New[][2][ CUBE(PS1) ],
+                                                const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int g_List[][8],
+                                                const real H0, const real H1, const real DK0, const real DK1, const real Weight,
+                                                const real EtaDt, const real C );
+__global__ void CUFLU_ELBDM_GhostBlock_MidRestrict( real g_Dens[][ CUBE(PS1) ], const real g_Son[][ CUBE(PS1) ], const int g_List[][9] );
 __global__ void CUFLU_ELBDM_GhostBlock_Average( real g_Out[][2][ CUBE(PS1/2) ], const real g_Blk[][3][ CUBE(PS1) ],
                                                 const real g_Dens[][ CUBE(PS1) ], const int g_List[] );
 __global__ void CUFLU_ELBDM_GhostBlock_UpdateFar( real g_Phi[][ CUBE(PS1) ], const real g_Delta[][ CUBE(PS1) ], const int g_List[][10] );
@@ -79,7 +86,7 @@ struct GB_Array_t
 };
 
 // arrays that only depend on the distribution of patches are stored separately for each level (OPT__GHOST_BLOCK = 3)
-#define GB_NLVARRAY  18
+#define GB_NLVARRAY  21
 
 static GB_Array_t GB_Memory[ GB_NARRAY + GB_NLVARRAY*NLEVEL ] = { };
 static int        GB_Level = -1;     // -1 --> do not distinguish between different levels
@@ -97,6 +104,9 @@ static GB_Array_t &GB_Select( const int ID )
       case GB_BLKLIST : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 4 ];
       case GB_WAVEDENS: return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 5 ];
       case GB_WAVEPSI : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 10 ];
+      case GB_MIDPSI  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 18 ];
+      case GB_MIDLIST : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 19 ];
+      case GB_BUFPID  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 20 ];
       case GB_CRSPSI  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 15 ];
       case GB_SLOTPID : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 16 ];
       case GB_DEVDENS : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 17 ];
@@ -469,9 +479,9 @@ static void *GB_DeviceLv( const int ID, const int lv )
 // Description :  Launch the corresponding kernels in CUFLU_ELBDM_GhostBlock.cu
 //
 // Note        :  1. "lv" is the level of the coarse patches in GatherPsi() and GatherDens(); the target arrays belong to lv+1
-//                2. Indices of the coarse patches: GB_SLOTPID on the target level; GB_STAGEIDX for Scatter()
+//                2. Indices of the coarse patches: GB_SLOTPID on the target level; ID_List for Gather(); GB_STAGEIDX for Scatter()
 //-------------------------------------------------------------------------------------------------------
-void CUAPI_GhostBlock_Gather( const int N, const int ID_Out, const int lv_Out, const int Offset_Out, const int Stride_Out,
+void CUAPI_GhostBlock_Gather( const int N, const int ID_List, const int ID_Out, const int lv_Out, const int Offset_Out, const int Stride_Out,
                               const int ID_In, const int lv_In, const int Offset_In, const int Stride_In, const int NField )
 {
 
@@ -479,7 +489,7 @@ void CUAPI_GhostBlock_Gather( const int N, const int ID_Out, const int lv_Out, c
    CUFLU_ELBDM_GhostBlock_Gather <<< N, 256, 0, Stream[0] >>>
       ( (real (*)[ CUBE(PS1) ])GB_DeviceLv( ID_Out,     lv_Out ),
         (real (*)[ CUBE(PS1) ])GB_DeviceLv( ID_In,      lv_In  ),
-        (int   *              )GB_DeviceLv( GB_SLOTPID, lv_Out ), Offset_Out, Stride_Out, Offset_In, Stride_In, NField );
+        (int   *              )GB_DeviceLv( ID_List,    lv_Out ), Offset_Out, Stride_Out, Offset_In, Stride_In, NField );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
@@ -530,6 +540,78 @@ void CUAPI_GhostBlock_CombineDens( const int N, const real WO, const real WN )
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
 } // FUNCTION : CUAPI_GhostBlock_CombineDens
+
+
+
+void CUAPI_GhostBlock_MidStore( const int N, const int lv, const real EtaDt )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_MidStore <<< N, 256, 0, Stream[0] >>>
+      ( (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_MIDPSI, lv ),
+        (real (*)[3][ CUBE(PS1) ])GB_DeviceLv( GB_BLK,    lv ), EtaDt );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_MidStore
+
+
+
+// Psi: store the wave function of the coarse patches required by lv+1; otherwise the density in GB_DENS
+void CUAPI_GhostBlock_MidWave( const int N, const int lv, const int Offset, const real H[2], const real DK[2], const real Weight,
+                               const bool Psi, const int ID_Corr, const real EtaDt, const real C )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_MidWave <<< N, 256, 0, Stream[0] >>>
+      ( ( Psi ) ? NULL : (real (*)[ CUBE(PS1) ])GB_DeviceLv( GB_DENS, lv ),
+        ( Psi ) ? (real (*)[2][2][ CUBE(PS1) ])GB_DeviceLv( GB_CRSPSI, lv+1 ) : NULL,
+        (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_MIDPSI,  lv ),
+        (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_WAVEPSI, lv ),
+        (real (*)   [ CUBE(PS1) ])GB_DeviceLv( GB_LVPHI,   lv ),
+        (real (*)   [ CUBE(PS1) ])GB_DeviceLv( ID_Corr,    lv ),
+        (int  (*)[8])( (int*)GB_DeviceLv( GB_MIDLIST, lv ) + Offset ), H[0], H[1], DK[0], DK[1], Weight, EtaDt, C );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_MidWave
+
+
+
+void CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_MidRestrict <<< N, 256, 0, Stream[0] >>>
+      ( (real (*)[ CUBE(PS1) ])GB_DeviceLv( GB_DENS,     lv   ),
+        (real (*)[ CUBE(PS1) ])GB_DeviceLv( GB_WAVEDENS, lv+1 ),
+        (int  (*)[9])( (int*)GB_DeviceLv( GB_MIDLIST, lv ) + Offset ) );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_MidRestrict
+
+
+
+// same as CUAPI_GhostBlock_Average( N, false ) but for the density in GB_DENS
+void CUAPI_GhostBlock_AverageDens( const int N )
+{
+
+   if ( N > 0 )
+   {
+      CUFLU_ELBDM_GhostBlock_Average <<< N, CUBE(PS1/2), 0, Stream[0] >>>
+         ( (real (*)[2][ CUBE(PS1/2) ])GB_Select( GB_AVERAGE ).d, NULL,
+           (real (*)[ CUBE(PS1) ])GB_Select( GB_DENS ).d,
+           (int   *              )GB_Select( GB_LIST ).d );
+
+      CUDA_CHECK_ERROR(  cudaGetLastError()  );
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_AVERAGE ).h, GB_Select( GB_AVERAGE ).d, (size_t)N*2*CUBE(PS1/2)*sizeof(real),
+                                          cudaMemcpyDeviceToHost, Stream[0] )  );
+   }
+
+   CUAPI_Synchronize();
+
+} // FUNCTION : CUAPI_GhostBlock_AverageDens
 
 
 

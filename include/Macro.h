@@ -941,7 +941,10 @@
 #  define GB_DEVDENS      34       // density of these patches at the old and new times
 #  define GB_STAGE        35       // data and indices of individual blocks changed by CPU
 #  define GB_STAGEIDX     36
-#  define GB_NARRAY       37
+#  define GB_MIDPSI       37       // wave function at the beginning of a step after the first half-kick
+#  define GB_MIDLIST      38       // patches to be interpolated in time (see ELBDM_GhostBlock_MidBegin())
+#  define GB_BUFPID       39       // real patches corresponding to the buffer patches (single rank)
+#  define GB_NARRAY       40
 #  define GB_NPG_BATCH    512      // number of patch groups updated by each launch of the Poisson solver
 #endif
 

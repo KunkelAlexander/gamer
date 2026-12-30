@@ -894,6 +894,201 @@ __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[][ CUBE(PS1) ], const
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_MidStore
+// Description :  Store the wave function at the beginning of a step after the first half-kick
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt )
+{
+
+   const int B = blockIdx.x;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const real Re    = g_Blk[B][0][t];
+      const real Im    = g_Blk[B][1][t];
+      const real Phase = EtaDt*g_Blk[B][2][t];
+      const real Cos   = COS( Phase );
+      const real Sin   = SIN( Phase );
+
+      g_Out[B][0][t] = Cos*Re + Sin*Im;
+      g_Out[B][1][t] = Cos*Im - Sin*Re;
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_MidStore
+
+
+
+// second derivative (times dh^2) of the c-th cell along one direction --> same as HermitePatch() and ELBDM_Laplacian() on CPU
+// --> OneSided: only use the cells in the same patch
+__device__ static __forceinline__
+real GB_MidD2( const real *F, const int s, const int c, const bool OneSided )
+{
+
+   const int b = ( c < PS1-1-c ) ? c : PS1-1-c;
+
+#  define C( a, b )  (real)( (a)/(b) )
+   if ( !OneSided  &&  b > 0 )
+      return C(-205.0,72.0)*F[0] + C(8.0,5.0)*( F[s] + F[-s] ) - C(1.0,5.0)*( F[2*s] + F[-2*s] ) + C(8.0,315.0)*( F[3*s] + F[-3*s] )
+             - C(1.0,560.0)*( F[4*s] + F[-4*s] );
+
+   if ( !OneSided  ||  b == 3 )
+      return C(-49.0,18.0)*F[0] + C(3.0,2.0)*( F[s] + F[-s] ) - C(3.0,20.0)*( F[2*s] + F[-2*s] ) + C(1.0,90.0)*( F[3*s] + F[-3*s] );
+
+   if ( b == 2 )
+      return C(-5.0,2.0)*F[0] + C(4.0,3.0)*( F[s] + F[-s] ) - C(1.0,12.0)*( F[2*s] + F[-2*s] );
+
+   const int u = ( c < PS1/2 ) ? s : -s;   // pointing into the patch
+
+   if ( b == 1 )
+      return C(5.0,6.0)*F[-u] - C(5.0,4.0)*F[0] - C(1.0,3.0)*F[u] + C(7.0,6.0)*F[2*u] - C(1.0,2.0)*F[3*u] + C(1.0,12.0)*F[4*u];
+
+   return C(15.0,4.0)*F[0] - C(77.0,6.0)*F[u] + C(107.0,6.0)*F[2*u] - (real)13.0*F[3*u] + C(61.0,12.0)*F[4*u] - C(5.0,6.0)*F[5*u];
+#  undef C
+
+} // FUNCTION : GB_MidD2
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_MidWave
+// Description :  Interpolate the wave function of a level in time in the middle of its step
+//
+// Note        :  1. Same as Interpolate() in ELBDM_PotSync.cpp: cubic Hermite interpolation with the time derivatives from the
+//                   kinetic term
+//                2. Either store the density in g_Dens[] or apply a kick and store the wave function in g_Crs[] at both times
+//
+// Parameter   :  g_Dens   : Density of the target patches (NULL --> store the wave function)
+//                g_Crs    : Wave function of the coarse patches required by the finer level
+//                g_Old    : Wave function at the beginning of the step after the first half-kick
+//                g_New    : Wave function at the end of the step before the second half-kick
+//                g_Phi    : Potential
+//                g_Corr   : Correction of the potential
+//                g_List   : [0]/[1-6]/[7] --> target patch/six nearest siblings/type
+//                           --> type: 0/1/2 --> Hermite/Hermite without using any sibling/linear interpolation of the density
+//                H/DK     : Weights of the wave function and i*Laplacian at the beginning/end of the step
+//                Weight   : Target time normalized to 0/1 at the beginning/end of the step
+//                EtaDt, C : Kick by exp( -i*EtaDt*( Phi - C*Corr ) )
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][ CUBE(PS1) ],
+                                                const real g_Old[][2][ CUBE(PS1) ], const real g_New[][2][ CUBE(PS1) ],
+                                                const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int g_List[][8],
+                                                const real H0, const real H1, const real DK0, const real DK1, const real Weight,
+                                                const real EtaDt, const real C )
+{
+
+   const int G    = 3;
+   const int N    = PS1 + 2*G;
+   const int B    = blockIdx.x;
+   const int PID  = g_List[B][0];
+   const int Type = g_List[B][7];
+
+   __shared__ real s_F[2][ (PS1+6)*(PS1+6)*(PS1+6) ];
+
+   if ( Type == 2 )
+   {
+      for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+         g_Dens[PID][t] = ( (real)1.0 - Weight )*( SQR( g_Old[PID][0][t] ) + SQR( g_Old[PID][1][t] ) )
+                        +              Weight  *( SQR( g_New[PID][0][t] ) + SQR( g_New[PID][1][t] ) );
+      return;
+   }
+
+// 1. collect the data; edges and corners are not required
+   for (int v=0; v<2; v++)
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const int i = t%PS1, j = t/PS1%PS1, k = t/SQR(PS1);
+
+      s_F[v][ ( (k+G)*N + j+G )*N + i+G ] = DK0*g_Old[PID][v][t] + DK1*g_New[PID][v][t];
+   }
+
+   if ( Type == 0 )
+   for (int s=0; s<6; s++)
+   {
+      const int SibPID = g_List[B][1+s];
+
+      for (int v=0; v<2; v++)
+      for (int t=threadIdx.x; t<G*SQR(PS1); t+=blockDim.x)
+      {
+         const int n = t%G, a = t/G%PS1, b = t/(G*PS1);
+         const int In  = ( s%2 ) ? n : PS1-G+n;             // position along the target direction in the sibling patch
+         const int Out = ( s%2 ) ? G+PS1+n : n;
+         int CellI, CellO;
+
+         if      ( s/2 == 0 ) {  CellI = ( b*PS1 + a )*PS1 + In;   CellO = ( (b+G)*N + a+G )*N + Out;  }
+         else if ( s/2 == 1 ) {  CellI = ( b*PS1 + In )*PS1 + a;   CellO = ( (b+G)*N + Out )*N + a+G;  }
+         else                 {  CellI = ( In*PS1 + b )*PS1 + a;   CellO = ( Out*N + b+G )*N + a+G;    }
+
+         s_F[v][CellO] = DK0*g_Old[SibPID][v][CellI] + DK1*g_New[SibPID][v][CellI];
+      }
+   }
+
+   __syncthreads();
+
+
+// 2. results
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const int i = t%PS1, j = t/PS1%PS1, k = t/SQR(PS1);
+      const int c = ( (k+G)*N + j+G )*N + i+G;
+      real Lap[2];
+
+      for (int v=0; v<2; v++)
+         Lap[v] = GB_MidD2( s_F[v]+c, 1, i, Type==1 ) + GB_MidD2( s_F[v]+c, N, j, Type==1 ) + GB_MidD2( s_F[v]+c, N*N, k, Type==1 );
+
+      const real Re = H0*g_Old[PID][0][t] + H1*g_New[PID][0][t] - Lap[1];
+      const real Im = H0*g_Old[PID][1][t] + H1*g_New[PID][1][t] + Lap[0];
+
+      if ( g_Dens != NULL )   g_Dens[PID][t] = SQR( Re ) + SQR( Im );
+      else
+      {
+         const real Phase = EtaDt*( g_Phi[PID][t] - C*g_Corr[PID][t] );
+         const real Cos   = COS( Phase );
+         const real Sin   = SIN( Phase );
+         const real Re1   = Cos*Re + Sin*Im;
+         const real Im1   = Cos*Im - Sin*Re;
+
+         for (int m=0; m<2; m++)
+         {
+            g_Crs[B][m][0][t] = Re1;
+            g_Crs[B][m][1][t] = Im1;
+         }
+      }
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_MidWave
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_MidRestrict
+// Description :  Replace the density of the refined patches by the average density of the finer level
+//
+// Parameter   :  g_List : [0]/[1-8] --> target patch/its sons sorted by their positions
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_MidRestrict( real g_Dens[][ CUBE(PS1) ], const real g_Son[][ CUBE(PS1) ], const int g_List[][9] )
+{
+
+   const int H   = PS1/2;
+   const int B   = blockIdx.x;
+   const int PID = g_List[B][0];
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const int i = t%PS1, j = t/PS1%PS1, k = t/SQR(PS1);
+      const int SonPID = g_List[B][ 1 + i/H + 2*( j/H ) + 4*( k/H ) ];
+      const int n      = ( 2*( k%H )*PS1 + 2*( j%H ) )*PS1 + 2*( i%H );
+      real Sum = (real)0.0;
+
+      for (int c=0; c<8; c++)    Sum += g_Son[SonPID][ n + ( ( c>>2 )*PS1 + ((c>>1)&1) )*PS1 + (c&1) ];
+
+      g_Dens[PID][t] = (real)0.125*Sum;
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_MidRestrict
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_Average
 // Description :  Average the density over 2^3 cells: same as AverageDensity() in ELBDM_PotSync.cpp
 //
