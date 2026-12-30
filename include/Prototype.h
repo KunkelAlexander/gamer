@@ -756,7 +756,7 @@ void   ELBDM_SyncLeafDensity();
 void   ELBDM_RefineMass_Init();
 void   ELBDM_RefineMass_Begin( const int FaLv );
 bool   ELBDM_RefineMass_Active();
-void   ELBDM_RefineMass_NewSons( const int FaLv, const double FaDensSum, real *FData );
+void   ELBDM_RefineMass_NewSons( const int FaLv, const int SonPID0, const double FaDensSum, real *FData );
 void   ELBDM_RefineMass_RemoveSons( const int FaLv, const int FaPID, const int SonPID0 );
 void   ELBDM_RefineMass_End( const int FaLv );
 #ifdef GRAVITY

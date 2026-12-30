@@ -13,7 +13,7 @@ void LB_Refine_AllocateBufferPatch_Sibling( const int SonLv );
 static int AllocateSonPatch( const int FaLv, const int *Cr, const int PScale, const int FaPID, real *CData,
                              const int CGhost_Flu, const int NSide_Flu, const int CGhost_Pot, const int NSide_Pot, const int CGhost_Mag,
                              const int BC_Face[], const int FluVarIdxList[],
-                             const real *CFB_BFieldEachRank[], const int CFB_SibRank[], long CFB_OffsetEachRank[] );
+                             const real *CFB_BFieldEachRank[], const int CFB_SibRank[], long CFB_OffsetEachRank[], const int Stage );
 static void DeallocateSonPatch( const int FaLv, const int FaPID, const int NNew_Real0, int NewSonPID0_Real[],
                                 int SwitchIdx, int &RefineS2F_Send_NPatchTotal, int *&RefineS2F_Send_PIDList );
 
@@ -351,16 +351,27 @@ void LB_Refine_AllocateNewPatch( const int FaLv, int NNew_Home, int *NewPID_Home
 
 
 // 3.1 home patches
-   for (int t=0; t<NNew_Home; t++)
-   {
-      FaPID    = NewPID_Home[t];
-      Cr3D_Ptr = amr->patch[0][FaLv][FaPID]->corner;
+//     --> ELBDM: allocate all patches first and then assign data in parallel
+#  if ( MODEL == ELBDM  &&  !defined PARTICLE )
+   const int NStage = 2;
+#  else
+   const int NStage = 1;
+#  endif
 
-      NewSonPID0_All[t] = AllocateSonPatch( FaLv, Cr3D_Ptr, PScale, FaPID,
-                                            NULL,
-                                            CGhost_Flu, NSide_Flu, CGhost_Pot, NSide_Pot, CGhost_Mag,
-                                            BC_Face, FluVarIdxList,
-                                            CFB_BFieldEachRank, CFB_SibRank_Home[t], CFB_OffsetEachRank );
+   for (int Stage=1; Stage<=NStage; Stage++)
+   {
+#     pragma omp parallel for schedule( dynamic ) if ( Stage == 2 )
+      for (int t=0; t<NNew_Home; t++)
+      {
+         const int FaPID_t = NewPID_Home[t];
+
+         NewSonPID0_All[t] = AllocateSonPatch( FaLv, amr->patch[0][FaLv][FaPID_t]->corner, PScale, FaPID_t,
+                                               NULL,
+                                               CGhost_Flu, NSide_Flu, CGhost_Pot, NSide_Pot, CGhost_Mag,
+                                               BC_Face, FluVarIdxList,
+                                               CFB_BFieldEachRank, CFB_SibRank_Home[t], CFB_OffsetEachRank,
+                                               ( NStage == 1 ) ? 0 : Stage );
+      }
    }
 
 
@@ -378,7 +389,7 @@ void LB_Refine_AllocateNewPatch( const int FaLv, int NNew_Home, int *NewPID_Home
                                                 NewCData_Away+NewCr1D_Away_IdxTable[t]*CSize_Tot,
                                                 CGhost_Flu, NSide_Flu, CGhost_Pot, NSide_Pot, CGhost_Mag,
                                                 NULL, NULL,
-                                                CFB_BFieldEachRank, CFB_SibRank_Away[t], CFB_OffsetEachRank );
+                                                CFB_BFieldEachRank, CFB_SibRank_Away[t], CFB_OffsetEachRank, 0 );
 
 //       record the SonPID (with LocalID == 0 ) with no father at home
 #        ifdef GAMER_DEBUG
@@ -401,7 +412,7 @@ void LB_Refine_AllocateNewPatch( const int FaLv, int NNew_Home, int *NewPID_Home
                                                 NewCData_Away+NewCr1D_Away_IdxTable[t]*CSize_Tot,
                                                 CGhost_Flu, NSide_Flu, CGhost_Pot, NSide_Pot, CGhost_Mag,
                                                 NULL, NULL,
-                                                CFB_BFieldEachRank, CFB_SibRank_Away[t], CFB_OffsetEachRank );
+                                                CFB_BFieldEachRank, CFB_SibRank_Away[t], CFB_OffsetEachRank, 0 );
       } // if ( Match_New[t] == -1 ) ... else ...
    } // for (int t=0; t<NNew_Away; t++)
 
@@ -707,27 +718,31 @@ void LB_Refine_AllocateNewPatch( const int FaLv, int NNew_Home, int *NewPID_Home
 //                CFB_SibRank        : MPI ranks of the target sibling patches
 //                CFB_OffsetEachRank : Array offset of CFB_BFieldEachRank[] for each rank
 //
+//                Stage         : 0/1/2 --> allocate patches and assign data/allocate patches/assign data (thread-safe for ELBDM)
+//
 // Return      :  SonPID with LocalID == 0, CFB_OffsetEachRank
 //-------------------------------------------------------------------------------------------------------
 int AllocateSonPatch( const int FaLv, const int *Cr, const int PScale, const int FaPID, real *CData,
                       const int CGhost_Flu, const int NSide_Flu, const int CGhost_Pot, const int NSide_Pot, const int CGhost_Mag,
                       const int BC_Face[], const int FluVarIdxList[],
-                      const real *CFB_BFieldEachRank[], const int CFB_SibRank[], long CFB_OffsetEachRank[] )
+                      const real *CFB_BFieldEachRank[], const int CFB_SibRank[], long CFB_OffsetEachRank[], const int Stage )
 {
 
    const int SonLv   = FaLv + 1;
-   const int SonPID0 = amr->num[SonLv];
+   const int SonPID0 = ( Stage == 2 ) ? amr->patch[0][FaLv][FaPID]->son : amr->num[SonLv];
    bool FaIsHome     = false;
 
 
 // 0. check : target father patch has no son
 #  ifdef GAMER_DEBUG
-   if ( FaPID != -1  &&  amr->patch[0][FaLv][FaPID]->son != -1 )
+   if ( Stage != 2  &&  FaPID != -1  &&  amr->patch[0][FaLv][FaPID]->son != -1 )
       Aux_Error( ERROR_INFO, "FaLv %d, FaPID (%d) already has sons (SonPID = %d, duplicate SonPID = %d) !!\n",
                  FaLv, FaPID, amr->patch[0][FaLv][FaPID]->son, SonPID0 );
 #  endif
 
 
+   if ( Stage != 2 )
+   {
 // 1. construct relation : father -> child
    if ( FaPID != -1 )   amr->patch[0][FaLv][FaPID]->son = SonPID0;
 
@@ -743,6 +758,9 @@ int AllocateSonPatch( const int FaLv, const int *Cr, const int PScale, const int
    amr->pnew( SonLv, Cr[0]+PScale, Cr[1]+PScale, Cr[2]+PScale, FaPID, true, true, true );
 
    amr->NPatchComma[SonLv][1] += 8;
+   } // if ( Stage != 2 )
+
+   if ( Stage == 1 )    return SonPID0;
 
 
 // 3. assign data to child patches by spatial interpolation
@@ -1215,7 +1233,7 @@ int AllocateSonPatch( const int FaLv, const int *Cr, const int PScale, const int
 
 // 3.2.4 ELBDM: opt-in mass conservation of the newly interpolated patches (GAMER_RESCALE_REFINE_MASS)
 #  if ( MODEL == ELBDM )
-   ELBDM_RefineMass_NewSons( FaLv, FaDensSum, &FData_Flu[0][0][0][0] );
+   ELBDM_RefineMass_NewSons( FaLv, SonPID0, FaDensSum, &FData_Flu[0][0][0][0] );
 #  endif
 
 

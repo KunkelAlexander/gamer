@@ -1046,7 +1046,7 @@ void Refine( const int lv, const UseLBFunc_t UseLBFunc )
             for (int j=0; j<PS1; j++)
             for (int i=0; i<PS1; i++)  FaDensSum += (double)amr->patch[CFluSg][lv][PID]->fluid[DENS][k][j][i];
 
-            ELBDM_RefineMass_NewSons( lv, FaDensSum, &Flu_FData[0][0][0][0] );
+            ELBDM_RefineMass_NewSons( lv, amr->patch[0][lv][PID]->son, FaDensSum, &Flu_FData[0][0][0][0] );
          }
 #        endif
 

@@ -25,6 +25,16 @@ static double RM_MaxDevRef, RM_MaxDevDe;
 static double RM_LeafBefore;
 
 // derefined patch groups of this rank: father position and the mass of the removed sons
+struct NewSon_t
+{
+   int    SonPID0;
+   double FaMass, SonMass, SonMassEnd, MaxDev, NClamp, NSkip;
+
+   bool operator<( const NewSon_t &In ) const   {  return SonPID0 < In.SonPID0;  }
+};
+
+static std::vector<NewSon_t> RM_New;
+
 static std::vector<long>   RM_DeKey;
 static std::vector<double> RM_DeMass;
 
@@ -173,6 +183,7 @@ void ELBDM_RefineMass_Begin( const int FaLv )
    for (int t=0; t<RM_NSTAT; t++)   RM_Stat[t] = 0.0;
    RM_MaxDevRef = 0.0;
    RM_MaxDevDe  = 0.0;
+   RM_New   .clear();
    RM_DeKey .clear();
    RM_DeMass.clear();
 
@@ -209,7 +220,7 @@ bool ELBDM_RefineMass_Active()
 //                FaDensSum: Sum of DENS over the PS1^3 cells of the father patch
 //                FData    : Interpolated data of the eight sons, [NCOMP_TOTAL][PS2][PS2][PS2]
 //-------------------------------------------------------------------------------------------------------
-void ELBDM_RefineMass_NewSons( const int FaLv, const double FaDensSum, real *FData )
+void ELBDM_RefineMass_NewSons( const int FaLv, const int SonPID0, const double FaDensSum, real *FData )
 {
 
    if ( !RM_Armed )  return;
@@ -224,11 +235,11 @@ void ELBDM_RefineMass_NewSons( const int FaLv, const double FaDensSum, real *FDa
    const double FaMass  = FaDensSum *CUBE( amr->dh[FaLv ] );
    const double SonMass = SonDensSum*CUBE( amr->dh[SonLv] );
 
-   const double f = MassFactor( FaMass, SonMass, RM_MaxDevRef, RM_Stat[RM_NCLAMP_REF], RM_Stat[RM_NSKIP_REF] );
+   NewSon_t New = { SonPID0, FaMass, SonMass, SonMass, 0.0, 0.0, 0.0 };
 
-   double SonMassEnd = SonMass;
+   const double f = MassFactor( FaMass, SonMass, New.MaxDev, New.NClamp, New.NSkip );
 
-   if ( RM_Ledger )  ELBDM_MassLedger_Deposit( FaLv, FaMass - SonMass );
+   double &SonMassEnd = New.SonMassEnd;
 
    if ( RM_Rescale  &&  !RM_Ledger  &&  f != 1.0 )
    {
@@ -253,10 +264,9 @@ void ELBDM_RefineMass_NewSons( const int FaLv, const double FaDensSum, real *FDa
       SonMassEnd = Sum*CUBE( amr->dh[SonLv] );
    }
 
-   RM_Stat[RM_N_REF     ] += 1.0;
-   RM_Stat[RM_M_FA_REF  ] += FaMass;
-   RM_Stat[RM_DM_REF_RAW] += SonMass    - FaMass;
-   RM_Stat[RM_DM_REF_END] += SonMassEnd - FaMass;
+// invoked by several threads --> sum up later in a fixed order (see ELBDM_RefineMass_End())
+#  pragma omp critical
+   RM_New.push_back( New );
 
 } // FUNCTION : ELBDM_RefineMass_NewSons
 
@@ -298,6 +308,24 @@ void ELBDM_RefineMass_End( const int FaLv )
    if ( !RM_Armed )  return;
 
    RM_Armed = false;
+
+   std::sort( RM_New.begin(), RM_New.end() );
+
+   for (size_t t=0; t<RM_New.size(); t++)
+   {
+      const NewSon_t &New = RM_New[t];
+
+      if ( RM_Ledger )  ELBDM_MassLedger_Deposit( FaLv, New.FaMass - New.SonMass );
+
+      RM_Stat[RM_N_REF     ] += 1.0;
+      RM_Stat[RM_M_FA_REF  ] += New.FaMass;
+      RM_Stat[RM_DM_REF_RAW] += New.SonMass    - New.FaMass;
+      RM_Stat[RM_DM_REF_END] += New.SonMassEnd - New.FaMass;
+      RM_Stat[RM_NCLAMP_REF] += New.NClamp;
+      RM_Stat[RM_NSKIP_REF ] += New.NSkip;
+
+      RM_MaxDevRef = MAX( RM_MaxDevRef, New.MaxDev );
+   }
 
 
 // 1. collect the removed patch groups of all ranks
