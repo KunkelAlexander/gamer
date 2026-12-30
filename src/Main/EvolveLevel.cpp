@@ -984,10 +984,6 @@ void EvolveLevel( const int lv, const double dTime_FaLv )
 //          13-1. flag
             if ( OPT__VERBOSE  &&  MPI_Rank == 0 )    Aux_Message( stdout, "   Lv %2d: Flag %29s... ", lv_refine, "" );
 
-//          wave function on the parent level required by the ghost zones
-#           if ( MODEL == ELBDM  &&  defined GRAVITY )
-            TIMING_FUNC(   ELBDM_PotSync_FillHost( lv_refine-1 ),   Timer_Flag[lv_refine],   TIMER_ON   );
-#           endif
 
 #           ifdef LOAD_BALANCE
             TIMING_FUNC(   Flag_Real( lv_refine, USELB_YES ),       Timer_Flag[lv_refine],   TIMER_ON   );

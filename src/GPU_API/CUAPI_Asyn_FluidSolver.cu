@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "CUAPI.h"
 #include "CUFLU.h"
 
@@ -156,12 +157,17 @@ int  *GhostBlock_FluPending = NULL;
 real  GhostBlock_FluEta     = 0.0;
 bool  GhostBlock_StoreDens  = false;   // store the density computed by the wave solver for the Poisson solver
 int   GhostBlock_NPsiOut    = -1;      // number of patch groups whose wave function/fluxes are sent back to CPU
+int   GhostBlock_NPlane     = -1;      // number of flux planes sent back to CPU; -1 --> all planes
+int   GhostBlock_PlaneArray = 0;       // batch (0/1)
 int   GhostBlock_NFluxOut   = -1;      // --> < 0: all patch groups; see ELBDM_GhostBlock_SetOutput()
 bool  GhostBlock_StorePsi   = false;   // also store the wave function for the next step
 
 #if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
 extern int *d_GB_Group[2];
 void *CUAPI_GhostBlock_Device( const int ID );
+void *CUAPI_GhostBlock_Host( const int ID );
+__global__ void CUFLU_ELBDM_GhostBlock_PackFlux( real g_Out[][NFLUX_TOTAL][ SQR(PS2) ], const real g_Flux[][9][NFLUX_TOTAL][ SQR(PS2) ],
+                                                 const int g_List[] );
 void  CUAPI_GhostBlock_Free();
 __global__ void CUFLU_ELBDM_GhostBlock_StoreDensity( real g_Dens[][ CUBE(PS1) ], const real g_Fluid[][FLU_NOUT][ CUBE(PS2) ],
                                                      const int g_Group[], const int g_LocalPos[], real g_Psi[][2][ CUBE(PS1) ] );
@@ -843,6 +849,28 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
 
       } // if ( NOut > 0 )
 
+#     if ( MODEL == ELBDM  &&  defined GRAVITY )
+      if ( StoreFlux  &&  GhostBlock_NPlane >= 0 )
+      {
+         const int  *h_Idx = (int*)CUAPI_GhostBlock_Host( GB_PLANEIDX+GhostBlock_PlaneArray );
+         const int   P0    = std::lower_bound( h_Idx, h_Idx+GhostBlock_NPlane, 9*UsedPatch[s]                         ) - h_Idx;
+         const int   P1    = std::lower_bound( h_Idx, h_Idx+GhostBlock_NPlane, 9*( UsedPatch[s]+NPatch_per_Stream[s] ) ) - h_Idx;
+         const size_t Size = NFLUX_TOTAL*SQR(PS2)*sizeof(real);
+
+         if ( P1 > P0 )
+         {
+            int  *d_Idx = (int*)CUAPI_GhostBlock_Device( GB_PLANEIDX+GhostBlock_PlaneArray );
+            real (*d_Out)[NFLUX_TOTAL][ SQR(PS2) ] = (real (*)[NFLUX_TOTAL][ SQR(PS2) ])CUAPI_GhostBlock_Device( GB_PLANE+GhostBlock_PlaneArray );
+            real (*h_Out)[NFLUX_TOTAL][ SQR(PS2) ] = (real (*)[NFLUX_TOTAL][ SQR(PS2) ])CUAPI_GhostBlock_Host  ( GB_PLANE+GhostBlock_PlaneArray );
+
+            CUDA_CHECK_ERROR(  cudaMemcpyAsync( d_Idx+P0, h_Idx+P0, (P1-P0)*sizeof(int), cudaMemcpyHostToDevice, Stream[s] )  );
+            CUFLU_ELBDM_GhostBlock_PackFlux <<< P1-P0, 256, 0, Stream[s] >>> ( d_Out+P0, d_Flux_Array, d_Idx+P0 );
+            CUDA_CHECK_ERROR(  cudaMemcpyAsync( h_Out+P0, d_Out+P0, (P1-P0)*Size, cudaMemcpyDeviceToHost, Stream[s] )  );
+         }
+      }
+
+      else
+#     endif
       if ( StoreFlux  &&  NOut_Flux > 0 )
       CUDA_CHECK_ERROR(  cudaMemcpyAsync( h_Flux_Array    + UsedPatch[s], d_Flux_Array      + UsedPatch[s],
                          Flux_MemSize[s]/NPatch_per_Stream[s]*NOut_Flux, cudaMemcpyDeviceToHost, Stream[s] )  );

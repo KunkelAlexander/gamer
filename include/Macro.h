@@ -946,7 +946,10 @@
 #  define GB_BUFPID       39       // real patches corresponding to the buffer patches (single rank)
 #  define GB_MIDDENS      40       // density in the middle of a step (level below the first level that is solved by GPU only)
 #  define GB_FARPHI       41       // parent-level potential at the beginning of a step
-#  define GB_NARRAY       42
+#  define GB_WAVEERR      42       // predicted error of the wave solver (see ELBDM_GhostBlock_WaveError())
+#  define GB_PLANE        43       // fluxes required by CPU in two batches (see ELBDM_GhostBlock_SetOutput())
+#  define GB_PLANEIDX     45       // ... and their indices
+#  define GB_NARRAY       47
 #  define GB_NPG_BATCH    512      // number of patch groups updated by each launch of the Poisson solver
 #endif
 

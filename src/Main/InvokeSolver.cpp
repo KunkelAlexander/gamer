@@ -256,7 +256,7 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
 //-------------------------------------------------------------------------------------------------------------
    Abl_PID0_Cur = PID0_List;
 #  if ( MODEL == ELBDM  &&  defined GRAVITY )
-   if ( TSolver == FLUID_SOLVER )   ELBDM_GhostBlock_SetOutput( lv, NPG[ArrayID], PID0_List );
+   if ( TSolver == FLUID_SOLVER )   ELBDM_GhostBlock_SetOutput( lv, NPG[ArrayID], PID0_List, ArrayID );
 #  endif
    TIMING_SYNC(   Solver( TSolver, lv, TimeNew, TimeOld, NPG[ArrayID], ArrayID, dt, Poi_Coeff ),
                   Timer_Sol[lv][TSolver]  );
@@ -291,7 +291,7 @@ void InvokeSolver( const Solver_t TSolver, const int lv, const double TimeNew, c
 //-------------------------------------------------------------------------------------------------------------
       Abl_PID0_Cur = PID0_List+Disp;
 #     if ( MODEL == ELBDM  &&  defined GRAVITY )
-      if ( TSolver == FLUID_SOLVER )   ELBDM_GhostBlock_SetOutput( lv, NPG[ArrayID], PID0_List+Disp );
+      if ( TSolver == FLUID_SOLVER )   ELBDM_GhostBlock_SetOutput( lv, NPG[ArrayID], PID0_List+Disp, ArrayID );
 #     endif
       TIMING_SYNC(   Solver( TSolver, lv, TimeNew, TimeOld, NPG[ArrayID], ArrayID, dt, Poi_Coeff ),
                      Timer_Sol[lv][TSolver]  );
@@ -940,6 +940,10 @@ void Closing_Step( const Solver_t TSolver, const int lv, const int SaveSg_Flu, c
    switch ( TSolver )
    {
       case FLUID_SOLVER :
+#        if ( MODEL == ELBDM  &&  defined GRAVITY )
+         ELBDM_GhostBlock_UnpackFlux( ArrayID, h_Flux_Array[ArrayID] );
+#        endif
+
          Flu_Close( lv, SaveSg_Flu, SaveSg_Mag, h_Flux_Array[ArrayID], h_Ele_Array[ArrayID],
                     h_Flu_Array_F_Out[ArrayID], h_Mag_Array_F_Out[ArrayID], h_DE_Array_F_Out[ArrayID],
                     NPG, PID0_List, h_Flu_Array_F_In[ArrayID], h_Mag_Array_F_In[ArrayID], dt );

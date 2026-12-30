@@ -504,6 +504,7 @@ void ELBDM_GhostBlock_Assemble( const int lv, const double PrepTime, const int N
                                 real Psi[][2][ CUBE(PS2+2*PS1) ], real Pot[][ CUBE(PS2+2*PS1) ] );
 void ELBDM_GhostBlock_RecordKick( const int lv, const double Time_t, const double dt, const int PotSg );
 bool ELBDM_GhostBlock_Restrict( const int lv, const double PrepTime, const bool UseDens, const bool FaWave, const real *&Result );
+bool ELBDM_GhostBlock_WaveError( const int lv, const double PrepTime, const int NTap, const double Tap[], const int Buffer, const float (*&Result)[28] );
 void ELBDM_GhostBlock_UpdatePot( const int lv, const int Mode, const long OldVersion, const long NewVersion, const std::vector<int> &Changed );
 void ELBDM_GhostBlock_ResetPsi( const int lv );
 void ELBDM_GhostBlock_BeginStep( const int lv, const double TimeNew );
@@ -511,7 +512,8 @@ void ELBDM_GhostBlock_EndStep( const int lv, const bool Final );
 void ELBDM_GhostBlock_SyncHost( const int lv );
 const char *ELBDM_GhostBlock_HostNeed( const int lv, const int Step );
 int  ELBDM_GhostBlock_GetFluidList( const int lv, int *PID0_List );
-void ELBDM_GhostBlock_SetOutput( const int lv, const int NPG, const int *PID0_List );
+void ELBDM_GhostBlock_SetOutput( const int lv, const int NPG, const int *PID0_List, const int ArrayID );
+void ELBDM_GhostBlock_UnpackFlux( const int ArrayID, real h_Flux_Array[][9][NFLUX_TOTAL][ SQR(PS2) ] );
 const real *ELBDM_GhostBlock_AverageDensity( const int lv, const std::vector<int> &List, const bool Old );
 bool ELBDM_GhostBlock_PrepareFar( const int lv );
 void ELBDM_GhostBlock_UpdateFar( const int lv, const std::vector<int> &Far, const std::vector<int> &FaIdx, const int NFa, const real *Delta );
@@ -707,6 +709,7 @@ void   ELBDM_Aux_Record_Hybrid();
 
 void   ELBDM_WaveError_Prepare( const real *Var, double Error[], double Mass[], double CellError[][PS1][PS1][PS1] );
 double ELBDM_WaveError_Sibling( const double CellError[PS1][PS1][PS1], const int Sib, const int Buffer );
+bool   ELBDM_WaveError_GPU( const int lv, const int Buffer, const float (*&Result)[28] );
 bool   ELBDM_Flag_WaveError( const int lv, const bool HasSon, const double Error, const double Mass );
 bool   ELBDM_Flag_EngyDensity( const int i, const int j, const int k, const real Real_Array[],
                                const real Imag_Array[], const double Angle_2pi, const double Eps );
@@ -840,6 +843,7 @@ void  CUAPI_GhostBlock_CombinePot( const int NSlot, const int Loc[2], const int 
 void  CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew, const bool Dens,
                                   const int ID_Corr );
 void  CUAPI_GhostBlock_Extrapolate( const int ID_New, const int ID_1, const int ID_0, const real Weight, const int NPatch );
+void  CUAPI_GhostBlock_WaveError( const int NPG, const int NTap, const double Tap[], const int Buffer );
 void  CUAPI_GhostBlock_MaxPot( const int ID_Corr, const real Coeff, const int NPatch );
 void  CUAPI_GhostBlock_ReceiveRange( const int ID, const size_t Offset, const size_t NByte, void *Target );
 void  CUAPI_GhostBlock_Average( const int N, const bool Old );

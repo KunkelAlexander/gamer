@@ -1257,6 +1257,122 @@ __global__ void CUFLU_ELBDM_GhostBlock_Extrapolate( real g_New[][ CUBE(PS1) ], c
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_PackFlux
+// Description :  Collect the fluxes at the coarse-fine boundaries
+//
+// Parameter   :  g_List : 9*(patch group) + (index of the flux plane)
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_PackFlux( real g_Out[][NFLUX_TOTAL][ SQR(PS2) ], const real g_Flux[][9][NFLUX_TOTAL][ SQR(PS2) ],
+                                                 const int g_List[] )
+{
+
+   const int B = blockIdx.x;
+
+   for (int v=0; v<NFLUX_TOTAL; v++)
+   for (int t=threadIdx.x; t<SQR(PS2); t+=blockDim.x)    g_Out[B][v][t] = g_Flux[ g_List[B]/9 ][ g_List[B]%9 ][v][t];
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_PackFlux
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_WaveError
+// Description :  Predict the resolution error of the wave function --> same as ELBDM_WaveError_Prepare() and ELBDM_WaveError_Sibling()
+//
+// Note        :  The stencil only requires the nearest blocks along x, y, z
+//
+// Parameter   :  g_Out      : [0/1/2-27] --> error/sum of the density/error in the cells within Buffer cells from each sibling patch
+//                g_Blk      : Wave function of all blocks
+//                g_Table    : Indices of the 4^3 blocks of all patch groups
+//                g_LocalPos : Position of each patch in the patch group
+//                Tap        : Stencil
+//                Buffer     : See ELBDM_WaveError_Sibling()
+//-------------------------------------------------------------------------------------------------------
+struct GB_Tap_t {  double W[9];  };
+
+__global__ void CUFLU_ELBDM_GhostBlock_WaveError( float g_Out[][28], const real g_Blk[][3][ CUBE(PS1) ], const int g_Table[][64],
+                                                  const int g_LocalPos[], const GB_Tap_t Tap, const int NTap, const int Buffer )
+{
+
+   const int NThread = 64;
+   const int B       = blockIdx.x;
+   const int Pos     = g_LocalPos[ B%8 ];
+   const int T0      = 21 + ( Pos&1 ) + 4*( (Pos>>1)&1 ) + 16*( (Pos>>2)&1 );   // target patch in the table
+   const int TStr[3] = { 1, 4, 16 };
+   const int CStr[3] = { 1, PS1, SQR(PS1) };
+
+// sibling directions along each axis: 0/1/2 --> left/center/right
+   const int SibDir[26] = { 12, 14, 10, 16,  4, 22,  9, 11, 15, 17,  1,  7, 19, 25,  3, 21,  5, 23,  0,  2,  6,  8, 18, 20, 24, 26 };
+
+   __shared__ double s_Sum[28][64];
+
+   double Sum[28];
+   for (int m=0; m<28; m++)   Sum[m] = 0.0;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const int c[3] = { t%PS1, t/PS1%PS1, t/SQR(PS1) };
+      double Err = 0.0, Mass = 0.0;
+
+      for (int v=0; v<2; v++)
+      {
+         const double Psi = g_Blk[ g_Table[B/8][T0] ][v][t];
+
+         Mass += Psi*Psi;
+
+         for (int d=0; d<3; d++)
+         {
+            const int Left  = g_Table[B/8][ T0-TStr[d] ];
+            const int Right = g_Table[B/8][ T0+TStr[d] ];
+            const int Self  = g_Table[B/8][ T0 ];
+            double S = Tap.W[0]*Psi;
+
+            for (int n=1; n<NTap; n++)
+            {
+               const int  p = c[d] + n, q = c[d] - n;
+               const real R = ( p <  PS1 ) ? g_Blk[Self][v][ t + n*CStr[d] ] : g_Blk[Right][v][ t + (n-PS1)*CStr[d] ];
+               const real L = ( q >= 0   ) ? g_Blk[Self][v][ t - n*CStr[d] ] : g_Blk[Left ][v][ t - (n-PS1)*CStr[d] ];
+
+               S += Tap.W[n]*( (double)R + (double)L );
+            }
+
+            Err += S*S;
+         }
+      }
+
+      Sum[0] += Err;
+      Sum[1] += Mass;
+
+//    distance to the sibling patches
+      int Near[3][3];
+      for (int d=0; d<3; d++)
+      {
+         Near[d][0] = ( c[d] <  Buffer     );
+         Near[d][1] = 1;
+         Near[d][2] = ( c[d] >= PS1-Buffer );
+      }
+
+      for (int s=0; s<26; s++)
+         if ( Near[0][ SibDir[s]%3 ]  &&  Near[1][ SibDir[s]/3%3 ]  &&  Near[2][ SibDir[s]/9 ] )   Sum[2+s] += Err;
+   } // for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+
+   for (int m=0; m<28; m++)   s_Sum[m][ threadIdx.x ] = Sum[m];
+
+   __syncthreads();
+
+   for (int m=threadIdx.x; m<28; m+=blockDim.x)
+   {
+      double Tot = 0.0;
+      for (int t=0; t<blockDim.x; t++)    Tot += s_Sum[m][t];
+
+      g_Out[B][m] = (float)Tot;
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_WaveError
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_MaxPot
 // Description :  Maximum absolute value of the potential including the correction of the kick in each patch
 //-------------------------------------------------------------------------------------------------------

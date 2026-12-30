@@ -48,6 +48,9 @@ __global__ void CUFLU_ELBDM_GhostBlock_UpdateFar( real g_Phi[][ CUBE(PS1) ], con
                                                   const int g_List[][10] );
 __global__ void CUFLU_ELBDM_GhostBlock_Extrapolate( real g_New[][ CUBE(PS1) ], const real g_1[][ CUBE(PS1) ], const real g_0[][ CUBE(PS1) ],
                                                     const real Weight );
+struct GB_Tap_t {  double W[9];  };
+__global__ void CUFLU_ELBDM_GhostBlock_WaveError( float g_Out[][28], const real g_Blk[][3][ CUBE(PS1) ], const int g_Table[][64],
+                                                  const int g_LocalPos[], const GB_Tap_t Tap, const int NTap, const int Buffer );
 __global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ],
                                                const real Coeff );
 __global__ void CUFLU_ELBDM_GhostBlock_StorePot( real g_Pot[][ CUBE(PS1) ], const real g_NewPot[][ CUBE(PS1) ], const int g_Group[] );
@@ -440,6 +443,31 @@ void CUAPI_GhostBlock_Extrapolate( const int ID_New, const int ID_1, const int I
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
 } // FUNCTION : CUAPI_GhostBlock_Extrapolate
+
+
+
+void CUAPI_GhostBlock_WaveError( const int NPG, const int NTap, const double Tap[], const int Buffer )
+{
+
+   if ( NPG > 0 )
+   {
+      GB_Tap_t Tap_t;
+      for (int n=0; n<9; n++)    Tap_t.W[n] = ( n < NTap ) ? Tap[n] : 0.0;
+
+      CUFLU_ELBDM_GhostBlock_WaveError <<< 8*NPG, 64, 0, Stream[0] >>>
+         ( (float (*)[28]            )GB_Select( GB_WAVEERR  ).d,
+           (real  (*)[3][ CUBE(PS1) ])GB_Select( GB_BLK      ).d,
+           (int   (*)[64]            )GB_Select( GB_TABLE    ).d,
+           (int    *                 )GB_Select( GB_LOCALPOS ).d, Tap_t, NTap, Buffer );
+
+      CUDA_CHECK_ERROR(  cudaGetLastError()  );
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_WAVEERR ).h, GB_Select( GB_WAVEERR ).d, (size_t)8*NPG*28*sizeof(float),
+                                          cudaMemcpyDeviceToHost, Stream[0] )  );
+   }
+
+   CUAPI_Synchronize();
+
+} // FUNCTION : CUAPI_GhostBlock_WaveError
 
 
 

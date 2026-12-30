@@ -954,6 +954,7 @@ struct HostPatch_t
    std::vector< std::pair<int,int> > Range;   // the same patches sorted into ranges, which may include a few additional patches
    std::vector< std::pair<int,int> > Other;   // all other patches (nothing else)
    std::vector<char> Flux;       // patch groups at the coarse-fine boundaries: fluxes are required by the parent level
+   std::vector<short> Plane;     // flux planes of each patch group required by CPU (one bit per plane)
    std::vector<char> Covered;    // patch groups that do not have to be evolved (see ELBDM_GhostBlock_GetFluidList())
    std::vector<char> Unused;     // patches in these groups that are not adjacent to any other group either
 
@@ -961,6 +962,7 @@ struct HostPatch_t
 };
 
 static HostPatch_t HostPatch[NLEVEL];
+static int NPlane[2] = { -1, -1 };   // number of flux planes in the two batches (see ELBDM_GhostBlock_SetOutput())
 
 // interpolation in time on GPU (see ELBDM_GhostBlock_MidBegin())
 static struct GhostBlockMid_t
@@ -977,6 +979,8 @@ static struct GhostBlockMid_t
 
 extern int  GhostBlock_NPsiOut;
 extern int  GhostBlock_NFluxOut;
+extern int  GhostBlock_NPlane;
+extern int  GhostBlock_PlaneArray;
 extern bool GhostBlock_KeepCache;
 bool ELBDM_KickCorr_HostValid( const int lv, const int Sg, const int Mode );
 void ELBDM_KickCorr_SetHostValid( const int lv );
@@ -1387,6 +1391,32 @@ static const HostPatch_t &GetHostPatch( const int lv )
                Need[SibPID] = 1;
          }
       }
+   }
+
+// flux planes --> same as StoreFlux() and CorrectFlux() in Flu_Close.cpp
+   H.Plane.assign( NReal/8, 0 );
+
+#  pragma omp parallel for schedule( static )
+   for (int PID0=0; PID0<NReal; PID0+=8)
+   {
+      const int Mapping  [6] = { 0, 2, 3, 5, 6, 8 };
+      const int MirrorSib[6] = { 1, 0, 3, 2, 5, 4 };
+      const int FaPID        = amr->patch[0][lv][PID0]->father;
+      int Mask = 0;
+
+      for (int LocalID=0; LocalID<8; LocalID++)
+      for (int s=0; s<6; s++)
+         if ( amr->patch[0][lv][ PID0+LocalID ]->flux[s] != NULL )   Mask |= 1<<( TABLE_02( LocalID, 'x'+s/2, s/2, s/2+1 ) + s );
+
+      if ( lv > 0 )
+      for (int s=0; s<6; s++)
+      {
+         const int FaSibPID = amr->patch[0][lv-1][FaPID]->sibling[s];
+
+         if ( FaSibPID >= 0  &&  amr->patch[0][lv-1][FaSibPID]->flux[ MirrorSib[s] ] != NULL )   Mask |= 1<<Mapping[s];
+      }
+
+      H.Plane[PID0/8] = Mask;
    }
 
 // patch groups completely covered by the finer level, including all sibling patches
@@ -3139,7 +3169,8 @@ static void KeepNewDens( const int lv, const double Time )
 //
 // Return      :  false --> use CPU instead, for example, when there is not enough GPU memory
 //-------------------------------------------------------------------------------------------------------
-static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, const double PoiTimeOld, const bool Restrict=false )
+static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, const double PoiTimeOld, const bool Restrict=false,
+                       const bool Flag=false )
 {
 
 #  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
@@ -3374,7 +3405,7 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
             if (  !GatherPsi( lv, t, amr->FluSgTime[FaLv][ CrsFluSg[t] ] )  )    DevCrsPsi = false;
 
 //    the parent level has been changed by the flux correction
-      if ( DevCrsPsi  &&  Restrict )
+      if ( DevCrsPsi  &&  Restrict  &&  !Flag )
       {
          std::vector<int> List;
 
@@ -3847,16 +3878,42 @@ int ELBDM_GhostBlock_GetFluidList( const int lv, int *PID0_List )
 
 
 
-void ELBDM_GhostBlock_SetOutput( const int lv, const int NPG, const int *PID0_List )
+void ELBDM_GhostBlock_SetOutput( const int lv, const int NPG, const int *PID0_List, const int ArrayID )
 {
 
 #  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
    GhostBlock_NPsiOut  = -1;
    GhostBlock_NFluxOut = -1;
+   GhostBlock_NPlane   = -1;
 
-   if ( !SkipNow[lv] )  return;
+   if ( OPT__GHOST_BLOCK < 3 )   return;
 
    const HostPatch_t &H = GetHostPatch( lv );
+
+// fluxes at the coarse-fine boundaries
+   if ( OPT__FIXUP_FLUX )
+   {
+      int N = 0;
+      for (int t=0; t<NPG; t++)
+      for (int f=0; f<9; f++)    if ( H.Plane[ PID0_List[t]/8 ] & (1<<f) )   N ++;
+
+      if (  CUAPI_GhostBlock_Allocate( GB_PLANE+ArrayID, (size_t)MAX( N, 1 )*NFLUX_TOTAL*SQR(PS2)*sizeof(real) )  &&
+            CUAPI_GhostBlock_Allocate( GB_PLANEIDX+ArrayID, MAX( N, 1 )*sizeof(int) )  )
+      {
+         int *h_Idx = (int *)CUAPI_GhostBlock_Host( GB_PLANEIDX+ArrayID );
+
+         N = 0;
+         for (int t=0; t<NPG; t++)
+         for (int f=0; f<9; f++)    if ( H.Plane[ PID0_List[t]/8 ] & (1<<f) )   h_Idx[ N ++ ] = 9*t + f;
+
+         GhostBlock_NPlane = N;
+      }
+   }
+
+   GhostBlock_PlaneArray = ArrayID;
+   NPlane[ArrayID]       = GhostBlock_NPlane;
+
+   if ( !SkipNow[lv] )  return;
 
    GhostBlock_NPsiOut  = 0;
    GhostBlock_NFluxOut = 0;
@@ -3871,6 +3928,25 @@ void ELBDM_GhostBlock_SetOutput( const int lv, const int NPG, const int *PID0_Li
 #  endif
 
 } // FUNCTION : ELBDM_GhostBlock_SetOutput
+
+
+
+// store the fluxes sent back from GPU in the array used by Flu_Close()
+void ELBDM_GhostBlock_UnpackFlux( const int ArrayID, real h_Flux_Array[][9][NFLUX_TOTAL][ SQR(PS2) ] )
+{
+
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+   if ( NPlane[ArrayID] <= 0 )   return;
+
+   const int *h_Idx = (int *)CUAPI_GhostBlock_Host( GB_PLANEIDX+ArrayID );
+   const real (*h_Plane)[NFLUX_TOTAL][ SQR(PS2) ] = (const real (*)[NFLUX_TOTAL][ SQR(PS2) ])CUAPI_GhostBlock_Host( GB_PLANE+ArrayID );
+
+#  pragma omp parallel for schedule( static )
+   for (int t=0; t<NPlane[ArrayID]; t++)
+      memcpy( h_Flux_Array[ h_Idx[t]/9 ][ h_Idx[t]%9 ], h_Plane[t], NFLUX_TOTAL*SQR(PS2)*sizeof(real) );
+#  endif
+
+} // FUNCTION : ELBDM_GhostBlock_UnpackFlux
 
 
 
@@ -4323,6 +4399,68 @@ bool ELBDM_GhostBlock_Restrict( const int lv, const double PrepTime, const bool 
 #  endif
 
 } // FUNCTION : ELBDM_GhostBlock_Restrict
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_WaveError
+// Description :  Predict the resolution error of the wave function in all patches with GPU
+//
+// Note        :  1. Invoked by ELBDM_WaveError_GPU()
+//                2. Prepare the same blocks as ELBDM_GhostBlock_Restrict()
+//
+// Parameter   :  lv       : Target refinement level
+//                PrepTime : Target physical time
+//                NTap/Tap : Stencil
+//                Buffer   : See ELBDM_WaveError_Sibling()
+//                Result   : Results of all real patches (to be returned) --> see CUFLU_ELBDM_GhostBlock_WaveError()
+//
+// Return      :  true/false: success/must use CPU
+//-------------------------------------------------------------------------------------------------------
+bool ELBDM_GhostBlock_WaveError( const int lv, const double PrepTime, const int NTap, const double Tap[], const int Buffer,
+                                 const float (*&Result)[28] )
+{
+
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+   if ( OPT__GHOST_BLOCK < 3  ||  NTap > 9  ||  !ELBDM_GhostBlock_Enabled( lv ) )    return false;
+
+   ELBDM_GhostBlock_Invalidate( lv );
+   ELBDM_GhostBlock_SetTable( lv );
+
+   const int    NPG       = GhostBlock[lv].NPG;
+   const int    NReal     = amr->NPatchComma[lv][1];
+   const size_t BlockSize = CUBE(PS1)*sizeof(real);
+
+   if (  !CUAPI_GhostBlock_Allocate( GB_WAVEERR, (size_t)NReal*28*sizeof(float) )  )     return false;
+   if (  !SendToGPU( lv, PrepTime, false, NULL_REAL, true, true )  )                     return false;
+
+// the wave function now includes all changes on CPU
+   if (  OPT__ELBDM_KICK_CORR  &&  !ELBDM_REMOVE_MOTION_CM  &&
+         CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*(size_t)NReal*BlockSize, false )  )
+   {
+      GhostBlockPsi_t &W = GB_Psi[lv];
+
+      CUAPI_GhostBlock_StorePsi( NReal );
+
+      W.State = 3;
+      W.N     = NReal;
+      W.Hash  = GetFlag( lv ).Hash;
+      W.Cache = CUAPI_GhostBlock_CacheVersion();
+      W.Time  = PrepTime;
+   }
+
+   CUAPI_GhostBlock_WaveError( NPG, NTap, Tap, Buffer );
+
+   Result = (const float (*)[28])CUAPI_GhostBlock_Host( GB_WAVEERR );
+
+   ELBDM_GhostBlock_Invalidate( lv );
+
+   return true;
+#  else
+   return false;
+#  endif
+
+} // FUNCTION : ELBDM_GhostBlock_WaveError
 
 
 

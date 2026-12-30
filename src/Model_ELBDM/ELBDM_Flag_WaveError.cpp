@@ -110,6 +110,32 @@ void ELBDM_WaveError_Prepare( const real *Var, double Error[], double Mass[], do
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_WaveError_GPU
+// Description :  Same as ELBDM_WaveError_Prepare() and ELBDM_WaveError_Sibling() but for all patches on the target level with GPU
+//
+// Note        :  Environment variable GAMER_FLAG_GPU=0 disables it (for tests)
+//
+// Return      :  true/false: success/must use CPU for any rank
+//-------------------------------------------------------------------------------------------------------
+bool ELBDM_WaveError_GPU( const int lv, const int Buffer, const float (*&Result)[28] )
+{
+
+#  ifdef GRAVITY
+   static const bool Disabled = (  getenv( "GAMER_FLAG_GPU" ) != NULL  &&  atoi( getenv( "GAMER_FLAG_GPU" ) ) == 0  );
+
+   if ( Disabled )   return false;
+
+   return ELBDM_GhostBlock_WaveError( lv, Time[lv], ( OPT__FLAG_WAVE_ERROR == 2 ) ? NTap2 : NTap1,
+                                      ( OPT__FLAG_WAVE_ERROR == 2 ) ? Tap2 : Tap1, MIN( MAX( Buffer, 0 ), PS1 ), Result );
+#  else
+   return false;
+#  endif
+
+} // FUNCTION : ELBDM_WaveError_GPU
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_Flag_WaveError
 // Description :  Flag a patch if its predicted error exceeds the threshold
 //

@@ -88,6 +88,7 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
    const int  WaveErr_NCell             = PS2 + 2*WAVE_ERROR_NGHOST; // size of the input array
    double WaveErr_AllErr=0.0, WaveErr_LeafErr=0.0, WaveErr_Mass=0.0; // error and mass on this level for Record__FlagWaveError
    long   WaveErr_NFlag=0, WaveErr_NNew=0, WaveErr_NDel=0;
+   const float (*WaveErr_GPU)[28] = NULL;                            // results of GPU
    const double WaveErr_Thr[5]          = { 1.0e-1, 3.0e-2, 1.0e-2, 3.0e-3, 1.0e-3 };  // thresholds for the statistics in the record file
    long   WaveErr_N0=0, WaveErr_N1=0, WaveErr_N2=0, WaveErr_N3=0, WaveErr_N4=0;        // number of patches above these thresholds
 
@@ -228,6 +229,18 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 #  endif
 
 
+// predicted error of the wave solver: use GPU if possible
+#  if ( MODEL == ELBDM )
+   if (  FlagWaveErr  &&  !ELBDM_WaveError_GPU( lv, (int)FlagTable_WaveError[lv][3], WaveErr_GPU )  )   WaveErr_GPU = NULL;
+
+// wave function on the parent level required by the ghost zones, which may only be stored on GPU
+#  ifdef GRAVITY
+   if ( ( FlagWaveErr && WaveErr_GPU == NULL )  ||  Lohner_NVar > 0  ||  Spectral_NVar > 0  ||  Interf_Stride > 0 )
+      ELBDM_PotSync_FillHost( lv-1 );
+#  endif
+#  endif
+
+
 //###ISSUE: use atomic ??
 #  if ( MODEL == ELBDM )
 #  pragma omp parallel reduction( +:WaveErr_AllErr, WaveErr_LeafErr, WaveErr_Mass, WaveErr_NFlag, WaveErr_NNew, WaveErr_NDel, \
@@ -334,7 +347,16 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 
 //       1-2. prepare the ghost-zone data for interference criterion
 #        if ( MODEL == ELBDM )
-         if ( FlagWaveErr )
+         if ( WaveErr_GPU != NULL )
+         {
+            for (int LocalID=0; LocalID<8; LocalID++)
+            {
+               WaveErr_Err[LocalID] = WaveErr_GPU[ PID0+LocalID ][0];
+               WaveErr_M  [LocalID] = WaveErr_GPU[ PID0+LocalID ][1];
+            }
+         }
+
+         else if ( FlagWaveErr )
          {
 //          the stencil only requires the ghost zones along x, y, z
             Prepare_PatchData( lv, Time[lv], WaveErr_Var, NULL, WAVE_ERROR_NGHOST, NPG, &PID0, _REAL|_IMAG, _NONE,
@@ -413,6 +435,7 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 //                   sibling patches outside the simulation domain have SibPID <= SIB_OFFSET_NONPERIODIC
                      if (  SibPID >= 0  &&
                            ELBDM_Flag_WaveError( lv, HasSon,
+                                                 ( WaveErr_GPU != NULL ) ? (double)WaveErr_GPU[PID][2+s] :
                                                  ELBDM_WaveError_Sibling( WaveErr_Cell[LocalID], s, (int)FlagTable_WaveError[lv][3] ),
                                                  WaveErr_M[LocalID] )  )
                         amr->patch[0][lv][SibPID]->flag = true;
