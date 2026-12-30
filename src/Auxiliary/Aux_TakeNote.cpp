@@ -1039,6 +1039,7 @@ void Aux_TakeNote()
       fprintf( Note, "OPT__DT_USER                   % d\n",      OPT__DT_USER                );
       fprintf( Note, "OPT__DT_LEVEL                  % d\n",      OPT__DT_LEVEL               );
       fprintf( Note, "OPT__DT_EQUAL_SUBSTEP          % d\n",      OPT__DT_EQUAL_SUBSTEP       );
+      fprintf( Note, "OPT__DT_MIN_COST               % d\n",      OPT__DT_MIN_COST            );
       fprintf( Note, "OPT__DT_SYNC_LV                % d\n",      OPT__DT_SYNC_LV             );
       fprintf( Note, "AUTO_REDUCE_DT                 % d\n",      AUTO_REDUCE_DT              );
       fprintf( Note, "AUTO_REDUCE_DT_FACTOR          % 14.7e\n",  AUTO_REDUCE_DT_FACTOR       );

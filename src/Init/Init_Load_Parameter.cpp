@@ -144,6 +144,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__DT_USER",               &OPT__DT_USER,                    false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__DT_LEVEL",              &OPT__DT_LEVEL,                   3,               1,             3              );
    ReadPara->Add( "OPT__DT_EQUAL_SUBSTEP",      &OPT__DT_EQUAL_SUBSTEP,           false,           Useless_bool,  Useless_bool   );
+   ReadPara->Add( "OPT__DT_MIN_COST",           &OPT__DT_MIN_COST,                false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__DT_SYNC_LV",            &OPT__DT_SYNC_LV,                 0,               0,             NLEVEL-1       );
    ReadPara->Add( "OPT__RECORD_DT",             &OPT__RECORD_DT,                  true,            Useless_bool,  Useless_bool   );
    ReadPara->Add( "AUTO_REDUCE_DT",             &AUTO_REDUCE_DT,                  true,            Useless_bool,  Useless_bool   );

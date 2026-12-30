@@ -20,6 +20,7 @@ Parameters described on this page:
 [OPT__DT_USER](#OPT__DT_USER), &nbsp;
 [OPT__DT_LEVEL](#OPT__DT_LEVEL), &nbsp;
 [OPT__DT_EQUAL_SUBSTEP](#OPT__DT_EQUAL_SUBSTEP), &nbsp;
+[OPT__DT_MIN_COST](#OPT__DT_MIN_COST), &nbsp;
 [OPT__DT_SYNC_LV](#OPT__DT_SYNC_LV), &nbsp;
 [OPT__RECORD_DT](#OPT__RECORD_DT), &nbsp;
 [AUTO_REDUCE_DT](#AUTO_REDUCE_DT), &nbsp;
@@ -224,6 +225,16 @@ Replaces the synchronization with the children level ([DT__SYNC_CHILDREN_LV](#DT
 Steps vary less in size, which reduces the numerical heating of wave dark matter.
     * **Restriction:**
 For [OPT__DT_LEVEL](#OPT__DT_LEVEL)=3 only.
+
+<a name="OPT__DT_MIN_COST"></a>
+* #### `OPT__DT_MIN_COST` &ensp; (0=off, 1=on) &ensp; [0]
+    * **Description:**
+Choose the base-level timestep and the numbers of sub-steps on all levels with the least work per unit time.
+The number of sub-steps is an integer on each level. A base-level step slightly above a threshold can therefore lead to
+50% more steps on all refinement levels. This option takes a slightly smaller step in this case.
+All timestep criteria are still satisfied.
+    * **Restriction:**
+For [OPT__DT_EQUAL_SUBSTEP](#OPT__DT_EQUAL_SUBSTEP)=1 and [OPT__DT_SYNC_LV](#OPT__DT_SYNC_LV)=0 only.
 
 <a name="OPT__DT_SYNC_LV"></a>
 * #### `OPT__DT_SYNC_LV` &ensp; (0 &#8804; input < NLEVEL) &ensp; [0]

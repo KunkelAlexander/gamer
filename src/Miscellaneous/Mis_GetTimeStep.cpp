@@ -2,6 +2,13 @@
 
 extern double Mis_GetTimeStep_ExactCooling( const int lv, const double dTime_dt );
 
+// OPT__DT_MIN_COST
+static double SubStepPlan( const int lv, const int MaxLv, const double dTime, const double dTime_max[], const double Cost[],
+                           int NSub[] );
+static double MinCostStep( const double dTime_left, const double dTime_max0 );
+
+static double dTime_Plan[NLEVEL];    // planned time-steps on all levels (<= 0.0 --> no plan)
+
 
 
 //-------------------------------------------------------------------------------------------------------
@@ -416,6 +423,21 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
       const double NSubStep  = fmax( 1.0, ceil( dTime_left/( dTime_max*(1.0+Tolerance) ) - 1.0e-9 ) );
 
       dTime_min = ( NSubStep == 1.0 ) ? dTime_left : dTime_left/NSubStep;
+
+//    OPT__DT_MIN_COST: take a smaller step if this reduces the total amount of work on all levels
+//    --> all dt criteria are still evaluated in every sub-step and determine the minimum number of sub-steps
+      if ( OPT__DT_MIN_COST )
+      {
+         if ( lv == 0 )
+            dTime_min = MinCostStep( dTime_left, dTime_max );
+
+         else if ( dTime_Plan[lv] > 0.0 )
+         {
+            const double NPlan = floor( dTime_left/dTime_Plan[lv] + 0.1 );
+
+            if ( NPlan > NSubStep )    dTime_min = dTime_left/NPlan;
+         }
+      }
    } // if ( OPT__DT_EQUAL_SUBSTEP  &&  OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE )
 
 
@@ -506,3 +528,136 @@ double Mis_GetTimeStep( const int lv, const double dTime_SyncFaLv, const double 
    return dTime_min;
 
 } // FUNCTION : Mis_GetTimeStep
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  SubStepPlan
+// Description :  Find the numbers of sub-steps on levels lv ... MaxLv with the least work for a given parent step
+//
+// Note        :  1. For OPT__DT_MIN_COST
+//                2. The number of sub-steps must be an integer on each level. Therefore, a slightly larger number on a coarse
+//                   level can lead to fewer steps on the levels above, which usually hold most of the patches.
+//                   --> Try the minimum number of sub-steps and up to two more on each level
+//
+// Parameter   :  lv        : Target level
+//                MaxLv     : Maximum level with patches
+//                dTime     : Time-step of the parent level
+//                dTime_max : Maximum time-steps allowed on all levels
+//                Cost      : Work of a single step on all levels
+//                NSub      : Number of sub-steps per parent step on all levels (to be returned)
+//
+// Return      :  Work on levels lv ... MaxLv for one parent step, NSub[lv ... MaxLv]
+//-------------------------------------------------------------------------------------------------------
+double SubStepPlan( const int lv, const int MaxLv, const double dTime, const double dTime_max[], const double Cost[], int NSub[] )
+{
+
+   if ( lv > MaxLv )    return 0.0;
+
+   const int NMin = (int)fmax( 1.0, ceil( dTime/dTime_max[lv] - 1.0e-9 ) );
+   double    Best = HUGE_NUMBER;
+   int       NSub_Try[NLEVEL];
+
+   for (int N=NMin; N<=NMin+2; N++)
+   {
+      const double Work = N*(  Cost[lv] + SubStepPlan( lv+1, MaxLv, dTime/N, dTime_max, Cost, NSub_Try )  );
+
+      if ( Work < Best*(1.0-1.0e-6) )
+      {
+         Best     = Work;
+         NSub[lv] = N;
+         for (int l=lv+1; l<=MaxLv; l++)  NSub[l] = NSub_Try[l];
+      }
+   }
+
+   return Best;
+
+} // FUNCTION : SubStepPlan
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  MinCostStep
+// Description :  Find the base-level time-step with the least work per unit time
+//
+// Note        :  1. For OPT__DT_MIN_COST
+//                2. All levels are synchronized when this function is invoked --> collect the dt criteria on all levels
+//                3. Work = number of patch updates + number of Poisson solves
+//                   --> For OPT__POT_SYNC_LV, gravity on all levels below is solved in each step on that level as well
+//                4. Assume that dt on refinement levels may decrease slightly within one base-level step (less than 1% in a cosmological test)
+//                5. Set dTime_Plan[]
+//
+// Parameter   :  dTime_left : Time left until the next data dump or the end of the simulation
+//                dTime_max0 : Maximum base-level step allowed by the dt criteria
+//
+// Return      :  Base-level time-step
+//-------------------------------------------------------------------------------------------------------
+double MinCostStep( const double dTime_left, const double dTime_max0 )
+{
+
+   const double Safety   = 0.99;
+   const double MinRatio = 0.6;     // minimum step in units of the maximum step
+   const int    NTry     = 200;
+
+   int    MaxLv = 0;
+   double dTime_max[NLEVEL], Cost[NLEVEL];
+
+   for (int lv=0; lv<NLEVEL; lv++)
+   {
+      dTime_Plan[lv] = -1.0;
+      Cost      [lv] = 0.0;
+   }
+
+   for (int lv=1; lv<NLEVEL  &&  NPatchTotal[lv]>0; lv++)
+   {
+      dTime_max[lv] = Mis_GetTimeStep( lv, NULL_REAL, 1.0, true )*( 1.0 + DT__SYNC_PARENT_LV )*Safety;
+      MaxLv         = lv;
+   }
+
+   for (int lv=0; lv<=MaxLv; lv++)
+   {
+      Cost[lv] += NPatchTotal[lv];
+
+#     ifdef GRAVITY
+      if ( OPT__SELF_GRAVITY  ||  OPT__EXT_POT )
+         Cost[ ( lv < OPT__POT_SYNC_LV ) ? MIN(OPT__POT_SYNC_LV,MaxLv) : lv ] += NPatchTotal[lv];
+#     endif
+   }
+
+
+// candidates: (i) divide dTime_left into equal steps, (ii) any step when dTime_left is much longer than a single step
+   const double NMin      = fmax( 1.0, ceil( dTime_left/dTime_max0 - 1.0e-9 ) );
+   const bool   AnyStep   = ( NMin >= 10.0 );
+   double       Best_Work = HUGE_NUMBER;
+   double       Best_dt   = dTime_left/NMin;
+   int          NSub[NLEVEL], Best_NSub[NLEVEL];
+
+   for (int t=0; t<NTry; t++)
+   {
+      const double dt = ( AnyStep ) ? dTime_max0*( 1.0 - (1.0-MinRatio)*t/NTry ) : dTime_left/(NMin+t);
+
+      if ( t > 0  &&  dt < MinRatio*Best_dt  &&  dt < MinRatio*dTime_max0 )  break;
+
+//    each base-level step has some additional cost (e.g., FFT, load balancing, and data analysis) --> prefer longer steps
+      const double Work = (  Cost[0] + SubStepPlan( 1, MaxLv, dt, dTime_max, Cost, NSub )  )/dt*
+                          (  1.0 + 0.03*( dTime_max0/dt - 1.0 )  );
+
+      if ( Work < Best_Work*0.999 )
+      {
+         Best_Work = Work;
+         Best_dt   = dt;
+         for (int lv=1; lv<=MaxLv; lv++)  Best_NSub[lv] = NSub[lv];
+      }
+   }
+
+   double dt = Best_dt;
+
+   for (int lv=1; lv<=MaxLv; lv++)
+   {
+      dt            /= Best_NSub[lv];
+      dTime_Plan[lv] = dt;
+   }
+
+   return Best_dt;
+
+} // FUNCTION : MinCostStep

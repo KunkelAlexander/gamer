@@ -2099,6 +2099,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__DtUser",             &RS.Opt__DtUser,             SID, TID, NonFatal, &RT.Opt__DtUser,              1, NonFatal );
    LoadField( "Opt__DtLevel",            &RS.Opt__DtLevel,            SID, TID, NonFatal, &RT.Opt__DtLevel,             1, NonFatal );
    LoadField( "Opt__Dt_EqualSubstep",    &RS.Opt__Dt_EqualSubstep,    SID, TID, NonFatal, &RT.Opt__Dt_EqualSubstep,    1, NonFatal );
+   LoadField( "Opt__Dt_MinCost",         &RS.Opt__Dt_MinCost,         SID, TID, NonFatal, &RT.Opt__Dt_MinCost,         1, NonFatal );
    LoadField( "Opt__Dt_SyncLv",          &RS.Opt__Dt_SyncLv,          SID, TID, NonFatal, &RT.Opt__Dt_SyncLv,          1, NonFatal );
    LoadField( "Opt__RecordDt",           &RS.Opt__RecordDt,           SID, TID, NonFatal, &RT.Opt__RecordDt,            1, NonFatal );
    LoadField( "AutoReduceDt",            &RS.AutoReduceDt,            SID, TID, NonFatal, &RT.AutoReduceDt,             1, NonFatal );

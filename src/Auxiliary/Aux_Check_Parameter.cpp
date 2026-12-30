@@ -209,6 +209,12 @@ void Aux_Check_Parameter()
       Aux_Error( ERROR_INFO, "\"%s\" must work with \"%s\" !!\n",
                  "OPT__DT_EQUAL_SUBSTEP", "OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE" );
 
+   if ( OPT__DT_MIN_COST  &&  !OPT__DT_EQUAL_SUBSTEP )
+      Aux_Error( ERROR_INFO, "\"%s\" must work with \"%s\" !!\n", "OPT__DT_MIN_COST", "OPT__DT_EQUAL_SUBSTEP" );
+
+   if ( OPT__DT_MIN_COST  &&  OPT__DT_SYNC_LV > 0 )
+      Aux_Error( ERROR_INFO, "\"%s\" does not work with \"%s\" !!\n", "OPT__DT_MIN_COST", "OPT__DT_SYNC_LV > 0" );
+
    if ( OPT__DT_SYNC_LV > 0  &&  OPT__DT_LEVEL != DT_LEVEL_FLEXIBLE )
       Aux_Error( ERROR_INFO, "\"%s\" must work with \"%s\" !!\n",
                  "OPT__DT_SYNC_LV > 0", "OPT__DT_LEVEL == DT_LEVEL_FLEXIBLE" );

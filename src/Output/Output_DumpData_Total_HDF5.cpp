@@ -2721,6 +2721,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__DtUser             = OPT__DT_USER;
    InputPara.Opt__DtLevel            = OPT__DT_LEVEL;
    InputPara.Opt__Dt_EqualSubstep        = OPT__DT_EQUAL_SUBSTEP;
+   InputPara.Opt__Dt_MinCost             = OPT__DT_MIN_COST;
    InputPara.Opt__Dt_SyncLv              = OPT__DT_SYNC_LV;
    InputPara.Opt__RecordDt           = OPT__RECORD_DT;
    InputPara.AutoReduceDt            = AUTO_REDUCE_DT;
@@ -3876,6 +3877,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__DtUser",             HOFFSET(InputPara_t,Opt__DtUser            ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__DtLevel",            HOFFSET(InputPara_t,Opt__DtLevel           ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__Dt_EqualSubstep",    HOFFSET(InputPara_t,Opt__Dt_EqualSubstep  ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "Opt__Dt_MinCost",         HOFFSET(InputPara_t,Opt__Dt_MinCost       ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Dt_SyncLv",          HOFFSET(InputPara_t,Opt__Dt_SyncLv        ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__RecordDt",           HOFFSET(InputPara_t,Opt__RecordDt          ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "AutoReduceDt",            HOFFSET(InputPara_t,AutoReduceDt           ), H5T_NATIVE_INT     );
