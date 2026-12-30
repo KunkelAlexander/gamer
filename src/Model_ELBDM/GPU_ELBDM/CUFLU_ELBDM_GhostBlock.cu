@@ -367,9 +367,10 @@ void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1) ], real g
 //                g_Fluid    : Output of the wave solver
 //                g_Group    : Indices of the target patch groups
 //                g_LocalPos : Position of each patch in a patch group
+//                g_Psi      : Wave function of all real patches on the target level; NULL --> skip
 //-------------------------------------------------------------------------------------------------------
 __global__ void CUFLU_ELBDM_GhostBlock_StoreDensity( real g_Dens[][ CUBE(PS1) ], const real g_Fluid[][FLU_NOUT][ CUBE(PS2) ],
-                                                     const int g_Group[], const int g_LocalPos[] )
+                                                     const int g_Group[], const int g_LocalPos[], real g_Psi[][2][ CUBE(PS1) ] )
 {
 
    const int PID0 = 8*g_Group[ blockIdx.x ];
@@ -388,10 +389,90 @@ __global__ void CUFLU_ELBDM_GhostBlock_StoreDensity( real g_Dens[][ CUBE(PS1) ],
          const real Im  = g_Fluid[ blockIdx.x ][IMAG][Idx];
 
          g_Dens[ PID0 + LocalID ][t] = Re*Re + Im*Im;
+
+         if ( g_Psi != NULL )
+         {
+            g_Psi[ PID0 + LocalID ][0][t] = Re;
+            g_Psi[ PID0 + LocalID ][1][t] = Im;
+         }
       }
    }
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_StoreDensity
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_LoadBlock
+// Description :  Set the input data of the wave solver from the results of the previous step
+//
+// Note        :  1. For OPT__GHOST_BLOCK = 3 with OPT__ELBDM_KICK_CORR
+//                2. Wave function: apply the second half-kick of the previous step, which CPU has also done
+//                   --> same as KickPatch() in ELBDM_PotSync.cpp
+//                3. One CUDA block per patch
+//
+// Parameter   :  g_Blk     : Wave function and potential of all blocks
+//                g_WavePsi : Results of the wave solver in the real patches
+//                g_Phi     : Potential without the correction of the kick in all patches
+//                g_Corr    : Correction of the kick
+//                NReal     : Number of real patches
+//                EtaDt     : ELBDM_ETA*time interval of the kick
+//                COld/CNew : Coefficients of the correction for the kick and for the next step
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_LoadBlock( real g_Blk[][3][ CUBE(PS1) ], const real g_WavePsi[][2][ CUBE(PS1) ],
+                                                  const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int NReal,
+                                                  const real EtaDt, const real COld, const real CNew )
+{
+
+   const int B = blockIdx.x;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const real Phi  = g_Phi [B][t];
+      const real Corr = g_Corr[B][t];
+
+      if ( B < NReal )
+      {
+         const real Phase = EtaDt*( Phi - COld*Corr );
+         const real Cos   = COS( Phase );
+         const real Sin   = SIN( Phase );
+         const real Re    = g_WavePsi[B][0][t];
+         const real Im    = g_WavePsi[B][1][t];
+
+         g_Blk[B][0][t] = Cos*Re + Sin*Im;
+         g_Blk[B][1][t] = Cos*Im - Sin*Re;
+      }
+
+      g_Blk[B][2][t] = Phi - CNew*Corr;
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_LoadBlock
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_CombinePot
+// Description :  Potential of the coarse patches at the old and new times including the correction of the kick
+//
+// Parameter   :  g_CrsPot  : Array to store the results
+//                g_Phi0/1  : Potential without the correction at the old/new times
+//                g_Corr0/1 : Correction ...
+//                C0/1      : Coefficients of the correction ...
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_CombinePot( real g_CrsPot[][2][ CUBE(PS1) ], const real g_Phi0[][ CUBE(PS1) ],
+                                                   const real g_Phi1[][ CUBE(PS1) ], const real g_Corr0[][ CUBE(PS1) ],
+                                                   const real g_Corr1[][ CUBE(PS1) ], const real C0, const real C1 )
+{
+
+   const int n = blockIdx.x;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      g_CrsPot[n][0][t] = g_Phi0[n][t] - C0*g_Corr0[n][t];
+      g_CrsPot[n][1][t] = g_Phi1[n][t] - C1*g_Corr1[n][t];
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_CombinePot
 
 
 

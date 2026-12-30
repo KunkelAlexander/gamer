@@ -258,6 +258,8 @@ bool ELBDM_GravityKick( const int lv, const double dt, const int SaveSg_Flu )
       KickPatch( lv, amr->patch[SaveSg_Flu][lv][PID]->fluid, amr->patch[PotSg][lv][PID]->pot[0][0], dt );
    }
 
+   ELBDM_GhostBlock_RecordKick( lv, amr->PotSgTime[lv][PotSg], dt, PotSg );
+
    return true;
 
 } // FUNCTION : ELBDM_GravityKick
@@ -1638,6 +1640,8 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
 //    the phase of the parent level is now up to date --> no need to discard the ghost blocks of this level
       if ( Final[lv] )
       {
+         ELBDM_GhostBlock_RecordKick( lv, Time_t, ( Weight[lv]-0.5 )*Dt[lv], PotSg );
+
          Active [lv] = false;
          State_X[lv].clear();
       }

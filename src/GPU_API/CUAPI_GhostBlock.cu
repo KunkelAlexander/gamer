@@ -11,6 +11,12 @@ __global__ void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1
                                                        const real g_CrsPsi[][2][2][ CUBE(PS1) ], const real g_CrsPot[][2][ CUBE(PS1) ],
                                                        const int g_Nbr[][27], const int g_CF[][2], const GB_Matrix_t Matrix,
                                                        const GB_Hermite_t Hermite, const int Block0, const int IntTime );
+__global__ void CUFLU_ELBDM_GhostBlock_CombinePot( real g_CrsPot[][2][ CUBE(PS1) ], const real g_Phi0[][ CUBE(PS1) ],
+                                                   const real g_Phi1[][ CUBE(PS1) ], const real g_Corr0[][ CUBE(PS1) ],
+                                                   const real g_Corr1[][ CUBE(PS1) ], const real C0, const real C1 );
+__global__ void CUFLU_ELBDM_GhostBlock_LoadBlock( real g_Blk[][3][ CUBE(PS1) ], const real g_WavePsi[][2][ CUBE(PS1) ],
+                                                  const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int NReal,
+                                                  const real EtaDt, const real COld, const real CNew );
 __global__ void CUFLU_ELBDM_GhostBlock_InterpolatePot( real g_Blk[][3][ CUBE(PS1) ], const real g_CrsPot[][2][ CUBE(PS1) ],
                                                        const int g_Nbr[][27], const int g_CF[][2], const int Block0,
                                                        const real WO, const real WN, const bool Quad );
@@ -49,7 +55,7 @@ struct GB_Array_t
 };
 
 // arrays that only depend on the distribution of patches are stored separately for each level (OPT__GHOST_BLOCK = 3)
-#define GB_NLVARRAY  10
+#define GB_NLVARRAY  11
 
 static GB_Array_t GB_Memory[ GB_NARRAY + GB_NLVARRAY*NLEVEL ] = { };
 static int        GB_Level = -1;     // -1 --> do not distinguish between different levels
@@ -66,6 +72,7 @@ static GB_Array_t &GB_Select( const int ID )
       case GB_BLKNBR  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 3 ];
       case GB_BLKLIST : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 4 ];
       case GB_WAVEDENS: return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 5 ];
+      case GB_WAVEPSI : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 10 ];
       case GB_CRSPHI   :
       case GB_CRSPHI +1:
       case GB_CRSCORR  :
@@ -82,6 +89,46 @@ void CUAPI_GhostBlock_SetLevel( const int lv )  {  GB_Level = lv;  }
 static int *h_GB_Group[2][2] = { { NULL, NULL }, { NULL, NULL } };   // [0/1: fluid/Poisson solver][ArrayID]
 int        *d_GB_Group[2]    = { NULL, NULL };
 
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  FreeCache / CUAPI_GhostBlock_CacheVersion
+// Description :  Free all device arrays that only avoid transferring the same data again
+//
+// Note        :  CUAPI_GhostBlock_CacheVersion() returns the number of times these data have been lost
+//-------------------------------------------------------------------------------------------------------
+static int CacheVersion = 0;
+
+static void FreeCache()
+{
+
+   const int Level_Backup = GB_Level;
+   const int IDList[7]    = { GB_WAVEDENS, GB_WAVEPSI, GB_CRSPHI, GB_CRSPHI+1, GB_CRSCORR, GB_CRSCORR+1, GB_ALLPHI };
+
+   for (int lv=0; lv<NLEVEL; lv++)
+   {
+      GB_Level = lv;
+
+      for (int t=0; t<8; t++)
+      {
+         GB_Array_t &A = GB_Select( ( t == 7 ) ? GB_ALLCORR : IDList[t] );
+
+         if ( A.d != NULL )   CUDA_CHECK_ERROR(  cudaFree( A.d )  );
+
+         A.d    = NULL;
+         A.Size = 0;
+      }
+   }
+
+   GB_Level = Level_Backup;
+   CacheVersion ++;
+
+   cudaGetLastError();
+
+} // FUNCTION : FreeCache
+
+int CUAPI_GhostBlock_CacheVersion()  {  return CacheVersion;  }
 
 
 
@@ -113,9 +160,15 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Hos
    A.d    = NULL;
    A.Size = 0;
 
-   for (int t=0; t<2; t++)
+// t = 2: free all arrays that only avoid transferring the same data again
+   const bool IsCache = ( ID == GB_WAVEDENS  ||  ID == GB_WAVEPSI  ||  ( ID >= GB_CRSPHI && ID < GB_CRSCORR+2 )  ||
+                          ID == GB_ALLPHI  ||  ID == GB_ALLCORR );
+
+   for (int t=0; t<( (IsCache)?2:3 ); t++)
    {
       const size_t Size = ( t == 0 ) ? NByte + NByte/4 : NByte;
+
+      if ( t == 2 )  FreeCache();
 
       if ( cudaMalloc( &A.d, Size ) == cudaSuccess )
       {
@@ -235,6 +288,53 @@ void CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset,
                                          GB_Select( ID_In ).d, BlockSize, BlockSize, NBlock, cudaMemcpyDeviceToDevice, Stream[0] )  );
 
 } // FUNCTION : CUAPI_GhostBlock_Copy
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_LoadBlock
+// Description :  Launch CUFLU_ELBDM_GhostBlock_LoadBlock() for all patches
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew )
+{
+
+   if ( NPatch > 0 )
+   CUFLU_ELBDM_GhostBlock_LoadBlock <<< NPatch, 256, 0, Stream[0] >>>
+      ( (real (*)[3][ CUBE(PS1) ])GB_Select( GB_BLK     ).d,
+        (real (*)[2][ CUBE(PS1) ])GB_Select( GB_WAVEPSI ).d,
+        (real (*)   [ CUBE(PS1) ])GB_Select( GB_ALLPHI  ).d,
+        (real (*)   [ CUBE(PS1) ])GB_Select( GB_ALLCORR ).d,
+        NReal, EtaDt, COld, CNew );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_LoadBlock
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_CombinePot
+// Description :  Launch CUFLU_ELBDM_GhostBlock_CombinePot() for all coarse patches
+//
+// Parameter   :  NSlot    : Number of coarse patches
+//                Loc/LocC : Locations of Phi/Psi at the old and new times in GB_CRSPHI/CRSCORR
+//                C0/C1    : Coefficients of Psi at the old/new times
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_CombinePot( const int NSlot, const int Loc[2], const int LocC[2], const real C0, const real C1 )
+{
+
+   if ( NSlot > 0 )
+   CUFLU_ELBDM_GhostBlock_CombinePot <<< NSlot, 256, 0, Stream[0] >>>
+      ( (real (*)[2][ CUBE(PS1) ])GB_Select( GB_CRSPOT ).d,
+        (real (*)   [ CUBE(PS1) ])GB_Select( GB_CRSPHI +Loc [0] ).d,
+        (real (*)   [ CUBE(PS1) ])GB_Select( GB_CRSPHI +Loc [1] ).d,
+        (real (*)   [ CUBE(PS1) ])GB_Select( GB_CRSCORR+LocC[0] ).d,
+        (real (*)   [ CUBE(PS1) ])GB_Select( GB_CRSCORR+LocC[1] ).d,
+        C0, C1 );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_CombinePot
 
 
 

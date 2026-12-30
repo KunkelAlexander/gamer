@@ -38,6 +38,7 @@ int ELBDM_KickCorr_Mode = 0;
 real (*ELBDM_KickCorr_Result)[PS1][PS1][PS1] = NULL;
 
 const std::vector<int> *ELBDM_PotSync_GetPatchList( const int lv );
+void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List );
 
 // Psi of the real patches stored before changing the patch indices
 struct Store_t
@@ -374,6 +375,33 @@ long ELBDM_KickCorr_GetEpoch( const int lv, const int Sg, const int Mode )
    return ( Mode < 1  ||  Table[lv][Sg] == NULL  ||  BufferIsPhi[lv][Sg] ) ? 0 : Epoch[Mode-1][lv][Sg];
 
 } // FUNCTION : ELBDM_KickCorr_GetEpoch
+
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_KickCorr_GetCoeff / ELBDM_KickCorr_EnsurePhi
+// Description :  Return the coefficient of Psi in pot[] / Compute Phi from pot[] if it is not stored
+//
+// Return      :  ELBDM_KickCorr_EnsurePhi() : false --> Psi is not available
+//-------------------------------------------------------------------------------------------------------
+double ELBDM_KickCorr_GetCoeff( const int lv, const int Sg )  {  return Coeff[lv][Sg];  }
+
+bool ELBDM_KickCorr_EnsurePhi( const int lv, const int Sg )
+{
+
+   if ( Table[lv][Sg] == NULL  ||  BufferIsPhi[lv][Sg] )    return false;
+   if ( PhiTab[lv][Sg] != NULL )                            return true;
+
+   PhiTab[lv][Sg] = Pool_New( amr->num[lv] );
+
+   ELBDM_KickCorr_UpdatePhi( lv, Sg, std::vector<int>() );
+
+   Epoch[0][lv][Sg] = ++ EpochNow;
+
+   return true;
+
+} // FUNCTION : ELBDM_KickCorr_EnsurePhi
 
 
 

@@ -155,13 +155,14 @@ static real *d_PreKick_Pot = NULL;
 int  *GhostBlock_FluPending = NULL;
 real  GhostBlock_FluEta     = 0.0;
 bool  GhostBlock_StoreDens  = false;   // store the density computed by the wave solver for the Poisson solver
+bool  GhostBlock_StorePsi   = false;   // also store the wave function for the next step
 
 #if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
 extern int *d_GB_Group[2];
 void *CUAPI_GhostBlock_Device( const int ID );
 void  CUAPI_GhostBlock_Free();
 __global__ void CUFLU_ELBDM_GhostBlock_StoreDensity( real g_Dens[][ CUBE(PS1) ], const real g_Fluid[][FLU_NOUT][ CUBE(PS2) ],
-                                                     const int g_Group[], const int g_LocalPos[] );
+                                                     const int g_Group[], const int g_LocalPos[], real g_Psi[][2][ CUBE(PS1) ] );
 __global__ void CUFLU_ELBDM_GhostBlock_Assemble( real g_Fluid[][FLU_NIN][ CUBE(FLU_NXT) ], const int g_Group[], const int g_Table[][64],
                                                  const real g_Blk[][3][ CUBE(PS1) ], const real EtaPreKick );
 #endif
@@ -765,7 +766,8 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
             ( (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_WAVEDENS ),
               d_Flu_Array_F_Out + UsedPatch[s],
               d_GB_Group[0]     + UsedPatch[s],
-              (const int *)CUAPI_GhostBlock_Device( GB_LOCALPOS ) );
+              (const int *)CUAPI_GhostBlock_Device( GB_LOCALPOS ),
+              ( GhostBlock_StorePsi ) ? (real (*)[2][ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_WAVEPSI ) : NULL );
 #     endif
 
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID )
