@@ -3341,7 +3341,12 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
    real WO, WN;
    const int IntTime = GetWeight( PrepTime, WO, WN );
 
-   if ( IntTime < 0  ||  ( Restrict && IntTime == 2 ) )  return false;
+   if ( IntTime < 0 )   return false;
+
+// refinement criterion in the middle of a step on the parent level: also interpolate in time
+   const bool TwoTime = ( Restrict  &&  IntTime == 2 );
+
+   if (  TwoTime  &&  ( !Flag || !GB_Dev.FaWave || CrsPotSg[0] < 0 || CrsPotSg[1] < 0 )  )  return false;
 
    if ( GB_Dev.CrsTime[0] == GB_Dev.CrsTime[1] )
       GB_Dev.EtaDt = 0.0;
@@ -3507,7 +3512,7 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
                               CrsPsi_Time[lv][0] == GB_Dev.CrsTime[0]  &&  CrsPsi_Time[lv][1] == GB_Dev.CrsTime[1]  );
 
 // only send one of the two times if the other is the same (synchronized levels) or not required (restriction)
-   const bool OneCrsPsi  = (  CrsFluSg[0] == CrsFluSg[1]  ||  Restrict  );
+   const bool OneCrsPsi  = (  CrsFluSg[0] == CrsFluSg[1]  ||  ( Restrict && !TwoTime )  );
 
 // data collected by GPU
    bool DevCrsPsi = false;
@@ -3540,7 +3545,9 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
       }
 
       if ( !DevCrsPsi  &&  ELBDM_GhostBlock_HostNeed( FaLv, 2 ) != NULL  &&  !HostSlotValid( lv )  )
-         Aux_Error( ERROR_INFO, "wave function on GPU has been lost (lv %d) !!\n", FaLv );
+         Aux_Error( ERROR_INFO, "wave function on GPU has been lost (lv %d; restrict %d, flag %d, time %20.14e, parent %20.14e %20.14e, stored %20.14e %20.14e, state %d, versions %d %d) !!\n",
+                    FaLv, Restrict, Flag, PrepTime, amr->FluSgTime[FaLv][ CrsFluSg[0] ], amr->FluSgTime[FaLv][ CrsFluSg[1] ],
+                    SL.PsiTime[0], SL.PsiTime[1], GB_Psi[FaLv].State, SL.DevVersion, SL.SlotVersion );
    }
 
    const bool SendCrsPsi = ( !NoPsi  &&  !SameCrsPsi  &&  !DevCrsPsi );
@@ -3634,7 +3641,7 @@ static bool SendToGPU( const int lv, const double PrepTime, const bool UsePot, c
 
 // the potential is only required by the ghost blocks computed on GPU
 // --> the potential without the correction of the kick will be sent separately
-   if ( !PoiOnly  &&  ( GB_Dev.FaWave || GB_Dev.FaFluid )  &&  !Restrict )  SendCoarsePot( lv, 0 );
+   if ( !PoiOnly  &&  ( GB_Dev.FaWave || GB_Dev.FaFluid )  &&  ( !Restrict || TwoTime )  )  SendCoarsePot( lv, 0 );
 
    CUAPI_GhostBlock_Send( GB_LOCALPOS, 0, 8*sizeof(int) );
 

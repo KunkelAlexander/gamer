@@ -1835,6 +1835,11 @@ void ELBDM_PotSync_FillHost( const int lv )
 
    if ( !Middle  &&  !End )   return;
 
+// CPU would also need the data at the beginning of the step on this level, which are only stored on GPU
+   if ( End  &&  !ELBDM_PotSync_IsCoarse( lv )  &&  Time[lv+1] < Time[lv]  &&
+        !Mis_CompareRealValue( Time[lv+1], Time[lv], NULL, false )  )
+      Aux_Error( ERROR_INFO, "wave function on lv %d is only stored on GPU --> set the environment variable GAMER_SKIP_HOST to 1 !!\n", lv );
+
    const int  Sg        = amr->FluSg[lv];
    const long BlockSize = CUBE(PS1)*sizeof(real);
    int        N;
