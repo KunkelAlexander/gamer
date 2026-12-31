@@ -6,6 +6,9 @@
 
 static void LB_RedistributeRealPatch( const int lv, real_par **ParAttFlt_Old, long_par **ParAttInt_Old, const bool RemoveParFromRepo, const bool SendGridData );
 static void LB_SortRealPatch( const int lv );
+#ifndef PARTICLE
+static void LB_KeepRealPatch( const int lv );
+#endif
 #ifdef PARTICLE
 static void LB_RedistributeParticle_Init( real_par **ParAttFlt_Old, long_par **ParAttInt_Old );
 static void LB_RedistributeParticle_End ( real_par **ParAttFlt_Old, long_par **ParAttInt_Old );
@@ -154,6 +157,13 @@ void LB_Init_LoadBalance( const bool Redistribute, const bool SendGridData, cons
       if ( OPT__VERBOSE  &&  MPI_Rank == 0 )    Aux_Message( stdout, "      Re-distributing patches at Lv %2d ... ", lv );
 
 //    3.1 re-distribute real patches (and particles)
+//    a single MPI process keeps all patches --> do not copy them
+#     ifndef PARTICLE
+      if ( Redistribute  &&  SendGridData  &&  MPI_NRank == 1 )
+      LB_KeepRealPatch( lv );
+
+      else
+#     endif
       if ( Redistribute )
       LB_RedistributeRealPatch( lv, ParAttFlt_Old, ParAttInt_Old, (TLv<0)?RemoveParFromRepo_No:RemoveParFromRepo_Yes, SendGridData );
 
@@ -989,6 +999,95 @@ void LB_RedistributeRealPatch( const int lv, real_par **ParAttFlt_Old, long_par 
 #  endif
 
 } // FUNCTION : LB_RedistributeRealPatch
+
+
+
+#ifndef PARTICLE
+//-------------------------------------------------------------------------------------------------------
+// Function    :  LB_KeepRealPatch
+// Description :  Same as LB_RedistributeRealPatch() but for a single MPI process
+//
+// Note        :  1. Keep all real patches in memory instead of copying them to the MPI buffers and back
+//                   --> LB_RedistributeRealPatch() temporarily requires two more copies of all patches on a level
+//                2. Reset the patch relation and delete all buffer patches as in LB_RedistributeRealPatch()
+//
+// Parameter   :  lv : Target refinement level
+//-------------------------------------------------------------------------------------------------------
+void LB_KeepRealPatch( const int lv )
+{
+
+   const int NReal = amr->NPatchComma[lv][1];
+
+
+// 1. back up the correction of the kick
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   real *KickCorr = ELBDM_KickCorr_PrepareRedistribute( lv );
+
+   if ( KickCorr != NULL )
+   {
+      long Count = (long)NReal*CUBE(PS1), Disp = 0;
+
+#     pragma omp parallel for schedule( static )
+      for (int PID=0; PID<NReal; PID++)
+         memcpy( KickCorr + (long)PID*CUBE(PS1), ELBDM_KickCorr_GetTable( lv, PID ), CUBE(PS1)*sizeof(real) );
+
+      ELBDM_KickCorr_Redistribute( lv, KickCorr, &Count, &Disp, &Count, &Disp, NReal );
+   }
+#  endif
+
+
+// 2. delete all buffer patches
+   for (int PID=amr->num[lv]-1; PID>=NReal; PID--)
+   {
+//    reset son=-1 to skip the check in pdelete
+      amr->patch[0][lv][PID]->son = -1;
+
+      amr->pdelete( lv, PID, OPT__REUSE_MEMORY==2 );
+   }
+
+
+// 3. reset the patch relation and deallocate the flux arrays as for newly allocated patches
+#  pragma omp parallel for schedule( static )
+   for (int PID=0; PID<NReal; PID++)
+   {
+      patch_t *Patch = amr->patch[0][lv][PID];
+
+      Patch->father = -1;
+      Patch->son    = -1;
+      Patch->flag   = false;
+
+      for (int s=0; s<26; s++)   Patch->sibling[s] = -1;
+
+#     if ( ELBDM_SCHEME == ELBDM_HYBRID )
+      Patch->switch_to_wave_flag = false;
+#     endif
+
+      Patch->fdelete();
+#     ifdef MHD
+      Patch->edelete();
+#     endif
+   }
+
+   for (int m=1; m<28; m++)   amr->NPatchComma[lv][m] = NReal;
+
+#  if ( MODEL == ELBDM  &&  defined GRAVITY )
+   ELBDM_KickCorr_RecordPosition( lv );
+#  endif
+
+
+// 4. record LB_IdxList_Real
+   delete [] amr->LB->IdxList_Real         [lv];
+   delete [] amr->LB->IdxList_Real_IdxTable[lv];
+
+   amr->LB->IdxList_Real         [lv] = new long [NReal];
+   amr->LB->IdxList_Real_IdxTable[lv] = new int  [NReal];
+
+   for (int PID=0; PID<NReal; PID++)   amr->LB->IdxList_Real[lv][PID] = amr->patch[0][lv][PID]->LB_Idx;
+
+   Mis_Heapsort( NReal, amr->LB->IdxList_Real[lv], amr->LB->IdxList_Real_IdxTable[lv] );
+
+} // FUNCTION : LB_KeepRealPatch
+#endif // #ifndef PARTICLE
 
 
 
