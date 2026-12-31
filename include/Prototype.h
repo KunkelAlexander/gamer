@@ -850,7 +850,7 @@ void CUAPI_SetConstMemory();
 void CUAPI_SetConstMemory_EoS();
 void CUAPI_Synchronize();
 #if ( MODEL == ELBDM )
-bool  CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Host=true );
+bool  CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte );
 bool  CUAPI_GhostBlock_Grow( const int ID, const size_t NByte );
 void  CUAPI_GhostBlock_Move( const int N, const int ID, const int NField );
 void  CUAPI_GhostBlock_SetLevel( const int lv );
@@ -890,7 +890,10 @@ void  CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset
 void  CUAPI_GhostBlock_KickSource( const int NBlock, const int NPatch, const real WO, const real WN, const real AveDens,
                                    const double Const, const double dh );
 void *CUAPI_GhostBlock_Host( const int ID );
-void  CUAPI_GhostBlock_SendStride( const int ID, const size_t Offset, const size_t NByte, const size_t Stride, const int N );
+void *CUAPI_GhostBlock_GetBuffer();
+bool  CUAPI_GhostBlock_LowMemory();
+void  CUAPI_GhostBlock_FreeMemory();
+void  CUAPI_GhostBlock_SendBuffer( const int ID, const size_t Offset, const size_t BlockSize, const size_t Stride, const int N );
 void  CUAPI_GhostBlock_Receive( const int ID, const size_t NByte, void *Target );
 void  CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByte, const void *Source = NULL );
 int  *CUAPI_GhostBlock_GetGroupArray( const int Solver, const int ArrayID );

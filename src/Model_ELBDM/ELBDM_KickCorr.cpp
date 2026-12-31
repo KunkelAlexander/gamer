@@ -105,7 +105,13 @@ const real* ELBDM_KickCorr_GetPot( const int lv, const int Sg, const int PID, re
 //-------------------------------------------------------------------------------------------------------
 typedef real (*Field_t)[PS1][PS1][PS1];
 
-struct Pool_t { Field_t Ptr; long Size; int Used; };    // Used: number of references
+struct Pool_t
+{
+   Field_t Ptr;
+   long    Size;
+   int     Used;     // number of references
+   long    Step;     // last base-level step in which the array was used
+};
 
 static std::vector<Pool_t> Pool;
 
@@ -152,6 +158,14 @@ static Field_t Pool_New( const int NPatch )
    const long Size = MAX( NPatch, 1 );
    int Best = -1;
 
+// free the arrays that have not been used for a while
+   for (int t=(int)Pool.size()-1; t>=0; t--)
+      if ( !Pool[t].Used  &&  Step > Pool[t].Step + 1 )
+      {
+         Pool_Free( Pool[t].Ptr );
+         Pool.erase( Pool.begin() + t );
+      }
+
    for (size_t t=0; t<Pool.size(); t++)
       if ( !Pool[t].Used  &&  Pool[t].Size >= Size  &&  Pool[t].Size <= 2*Size+64  &&  ( Best < 0 || Pool[t].Size < Pool[Best].Size ) )
          Best = t;
@@ -163,7 +177,7 @@ static Field_t Pool_New( const int NPatch )
 
       if ( Best < 0  ||  Pool.size() < 8 )
       {
-         const Pool_t New = { NULL, 0, 0 };
+         const Pool_t New = { NULL, 0, 0, 0 };
          Best = Pool.size();
          Pool.push_back( New );
       }
@@ -174,6 +188,7 @@ static Field_t Pool_New( const int NPatch )
    }
 
    Pool[Best].Used = 1;
+   Pool[Best].Step = Step;
 
    return Pool[Best].Ptr;
 
@@ -221,7 +236,7 @@ static void Pool_Delete( Field_t Ptr )
    if ( Ptr == NULL )   return;
 
    for (size_t t=0; t<Pool.size(); t++)
-      if ( Pool[t].Ptr == Ptr )  {  Pool[t].Used --;  return;  }
+      if ( Pool[t].Ptr == Ptr )  {  Pool[t].Used --;  Pool[t].Step = Step;  return;  }
 
    delete [] Ptr;
 

@@ -312,31 +312,37 @@ static inline void GB_AddRange( std::vector< std::pair<int,int> > &Range, const 
 
 //-------------------------------------------------------------------------------------------------------
 // Function    :  GB_PackAndSend
-// Description :  Fill a host array block by block and send it to GPU
+// Description :  Collect data block by block and send them to GPU
 //
-// Note        :  1. Send the data in chunks of ~4 MB while filling the next chunks
+// Note        :  1. Send the data in chunks of GB_BUFFER_SIZE while filling the next chunks
 //                   --> The transfer overlaps with the work on CPU
 //                2. The order of all operations on the stream is the same as when sending all data at once
 //
 // Parameter   :  ID         : Target array
 //                BlockSize  : Size of one block in bytes
 //                Begin, End : Range of the blocks
-//                Pack       : Function to fill the target block
+//                Pack       : Function storing the data of the target block
+//                Offset     : Location of the first block (Begin = 0) in bytes
+//                Stride     : Distance between two blocks in the target array in bytes; 0 --> BlockSize
 //-------------------------------------------------------------------------------------------------------
 template <typename Pack_t>
-static void GB_PackAndSend( const int ID, const size_t BlockSize, const int Begin, const int End, const Pack_t &Pack )
+static void GB_PackAndSend( const int ID, const size_t BlockSize, const int Begin, const int End, const Pack_t &Pack,
+                            const size_t Offset=0, size_t Stride=0 )
 {
 
-   const int Chunk = MAX( 1, (int)( ( (size_t)4 << 20 )/BlockSize ) );
+   const int Chunk = GB_BUFFER_SIZE/BlockSize;
+
+   if ( Stride == 0 )   Stride = BlockSize;
 
    for (int B0=Begin; B0<End; B0+=Chunk)
    {
-      const int B1 = MIN( B0+Chunk, End );
+      const int B1  = MIN( B0+Chunk, End );
+      char *Buffer = (char *)CUAPI_GhostBlock_GetBuffer();
 
 #     pragma omp parallel for schedule( static )
-      for (int B=B0; B<B1; B++)  Pack( B );
+      for (int B=B0; B<B1; B++)  Pack( B, (real *)( Buffer + (size_t)( B - B0 )*BlockSize ) );
 
-      CUAPI_GhostBlock_Send( ID, B0*BlockSize, ( B1 - B0 )*BlockSize );
+      CUAPI_GhostBlock_SendBuffer( ID, Offset + B0*Stride, BlockSize, Stride, B1-B0 );
    }
 
 } // FUNCTION : GB_PackAndSend

@@ -346,7 +346,7 @@ Adjacent patch groups then use identical ghost cells, so that mass is conserved 
 Results differ slightly from `OPT__GHOST_BLOCK=0` since a block is always interpolated from 12^3 coarse cells.
 2: send each patch to GPU only once per step, and collect and interpolate the ghost zones there. This also applies to
 the source term of the Poisson solver for [[POT_STENCIL_ORDER | [Runtime-Parameters]-Gravity#POT_STENCIL_ORDER]]=6 with
-[OPT__UNFOLD_DENS](#OPT__UNFOLD_DENS)=0. It requires GPU and pinned CPU memory for about 4 cell-centered fields of the largest wave level.
+[OPT__UNFOLD_DENS](#OPT__UNFOLD_DENS)=0. It requires GPU memory for about 4 cell-centered fields of the largest wave level.
 CPU is used instead if there is not enough GPU memory and for ghost blocks next to fluid levels.
 3 (recommended with GPU): same as 2, and prepare all input data of the Poisson solver for
 [[POT_STENCIL_ORDER | [Runtime-Parameters]-Gravity#POT_STENCIL_ORDER]]=6 on the GPU on all refined levels including fluid levels,
@@ -355,6 +355,8 @@ largest refined level in each MPI process. Falls back to 2 if there is not enoug
 Results agree with 2 to ~1e-6 (round-off errors in single precision).
 With a single MPI process, 3 also keeps the wave function and the potential on the GPU between the steps.
 Only the patches required by CPU are then copied back. The data on CPU are complete again whenever they are written to disk.
+When less than 1/16 of the GPU memory is left at the beginning of a base-level step, all data are also stored on CPU from then on,
+which is slower but requires less GPU memory.
     * **Environment variables:**
 Set the following variables to 0 to switch off individual parts of 3 for debugging. Results should agree to round-off errors,
 except for `GAMER_FLUID_GPU`, which changes the interpolation of the ghost zones on fluid levels.

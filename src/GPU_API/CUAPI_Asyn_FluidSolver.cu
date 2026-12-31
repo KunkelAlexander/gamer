@@ -170,7 +170,7 @@ void *CUAPI_GhostBlock_Device( const int ID );
 void *CUAPI_GhostBlock_Host( const int ID );
 __global__ void CUFLU_ELBDM_GhostBlock_PackFlux( real g_Out[][NFLUX_TOTAL][ SQR(PS2) ], const real g_Flux[][9][NFLUX_TOTAL][ SQR(PS2) ],
                                                  const int g_List[] );
-void  CUAPI_GhostBlock_Free();
+void  CUAPI_GhostBlock_FreeMemory();
 #if ( ELBDM_SCHEME == ELBDM_HYBRID )
 __global__ void CUFLU_ELBDM_GhostBlock_AssembleFluid( real g_Fluid[][FLU_NIN][ CUBE(HYB_NXT) ], const int g_Group[], const int g_Table[][64],
                                                       const real g_Blk[][3][ CUBE(PS1) ], const real EtaPreKick, const real MinDens );
@@ -195,12 +195,12 @@ real *PreKick_GetHostBuffer( const int ArrayID )
 
       cudaError_t Status = cudaMalloc( (void**) &d_PreKick_Pot, Size );
 
-//    release the memory of the ghost blocks, which are not on GPU when this function is invoked on a wave level
+//    release some memory of the ghost blocks, which are not on GPU when this function is invoked on a wave level
 #     if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
       if ( Status == cudaErrorMemoryAllocation )
       {
          cudaGetLastError();   // reset the error status
-         CUAPI_GhostBlock_Free();
+         CUAPI_GhostBlock_FreeMemory();
          Status = cudaMalloc( (void**) &d_PreKick_Pot, Size );
       }
 #     endif

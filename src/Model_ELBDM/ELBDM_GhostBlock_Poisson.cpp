@@ -197,12 +197,10 @@ static bool SendCoarseDens( const int lv, const double Time_t, const bool FluidL
         !Mis_CompareRealValue( Time_t, amr->FluSgTime[FaLv][FluSg], NULL, false )  ||  GB_Mid[FaLv].State == 1  ||
         !CUAPI_GhostBlock_Allocate( GB_CRSDENS, SL.NSlot*BlockSize )  )    return false;
 
-   real (*h_CrsDens)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSDENS );
-
-   GB_PackAndSend( GB_CRSDENS, BlockSize, 0, SL.NSlotPsi, [&]( const int n )
+   GB_PackAndSend( GB_CRSDENS, BlockSize, 0, SL.NSlotPsi, [&]( const int n, real *Data )
       {
          if ( amr->patch[FluSg][FaLv][ SL.PID[n] ]->fluid != NULL )
-            memcpy( h_CrsDens[n], amr->patch[FluSg][FaLv][ SL.PID[n] ]->fluid[DENS], BlockSize );
+            memcpy( Data, amr->patch[FluSg][FaLv][ SL.PID[n] ]->fluid[DENS], BlockSize );
       } );
 
    CUAPI_GhostBlock_InterpolateDens( GB.NCF, GB.NPatch, (real)INT_MONO_COEFF );
@@ -457,8 +455,6 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
       return false;
    }
 
-   real (*h_Dens)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_DENS );
-
 // only send the required patches when updating a part of all patch groups
    static std::vector<char> Required;
    static std::vector< std::pair<int,int> > Range;
@@ -474,7 +470,15 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
 
    const bool DensGPU = ( DensOnly  &&  !Correct  &&  SendCoarseDens( lv, TimeNew, FluidLv ) );
 
-   if ( DensOnly  &&  !Correct  &&  !DensGPU )     PrepareDensity( lv, TimeNew, FluidLv, h_Dens + GB.NPatch );
+// density of the ghost blocks computed by CPU
+   std::vector<real> CFDens;
+
+   if ( DensOnly  &&  !Correct  &&  !DensGPU )
+   {
+      CFDens.resize( (size_t)MAX( GB.NCF, 1 )*CUBE(PS1) );
+
+      PrepareDensity( lv, TimeNew, FluidLv, (real (*)[ CUBE(PS1) ])CFDens.data() );
+   }
 
 // --> density of the ghost blocks next to a wave level will be computed by GPU
    const int NBlockSend = ( ( OnGPU || DensGPU ) && !Correct ) ? GB.NPatch : GB.NPatch+GB.NCF;
@@ -528,23 +532,26 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
 
    for (size_t t=0; t<DensRange.size(); t++)
       GB_PackAndSend( GB_DENS, BlockSize, MIN( MAX( DensRange[t].first, DensSkip ), NBlockSend ),
-                      MIN( DensRange[t].second, NBlockSend ), [&]( const int B )
+                      MIN( DensRange[t].second, NBlockSend ), [&]( const int B, real *Data )
          {
             if ( Correct )
-               memcpy( h_Dens[B], ELBDM_KickCorr_Block[B], BlockSize );
+               memcpy( Data, ELBDM_KickCorr_Block[B], BlockSize );
 
             else if ( B < GB.NPatch )
             {
                if (  amr->patch[FluSg][lv][B]->fluid != NULL  &&  ( !UseSubset || Required[B] )  )
-                  memcpy( h_Dens[B], amr->patch[FluSg][lv][B]->fluid[DENS], BlockSize );
+                  memcpy( Data, amr->patch[FluSg][lv][B]->fluid[DENS], BlockSize );
             }
 
-            else if ( !DensOnly )
+            else if ( DensOnly )
+               memcpy( Data, &CFDens[ (size_t)( B - GB.NPatch )*CUBE(PS1) ], BlockSize );
+
+            else
             {
                const real *R = GB.Psi[ B-GB.NPatch ][0];
                const real *I = GB.Psi[ B-GB.NPatch ][1];
 
-               for (int n=0; n<CUBE(PS1); n++)  h_Dens[B][n] = SQR( R[n] ) + SQR( I[n] );
+               for (int n=0; n<CUBE(PS1); n++)  Data[n] = SQR( R[n] ) + SQR( I[n] );
             }
          } );
 
@@ -559,20 +566,19 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    if ( KickCorr )
    {
 //    --> must be done after CUAPI_GhostBlock_Interpolate(), which has finished using the original potential
-      real (*h_OldPot)   [ CUBE(PS1) ] = (real (*)   [ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_OLDPOT );
-
       const int PotSg = (  Mis_CompareRealValue( TimeOld, amr->PotSgTime[lv][ amr->PotSg[lv] ], NULL, false )  )
                         ? amr->PotSg[lv] : 1-amr->PotSg[lv];
 
 //    --> transfer the data directly if they are stored in a single array
       if (  ELBDM_KickCorr_Mode == 0  ||  !GB_SendOldPot( lv, PotSg, ELBDM_KickCorr_Mode, Range )  )
       for (size_t t=0; t<Range.size(); t++)
-         GB_PackAndSend( GB_OLDPOT, BlockSize, MIN( Range[t].first, GB.NPatch ), MIN( Range[t].second, GB.NPatch ), [&]( const int PID )
+         GB_PackAndSend( GB_OLDPOT, BlockSize, MIN( Range[t].first, GB.NPatch ), MIN( Range[t].second, GB.NPatch ),
+                         [&]( const int PID, real *Data )
             {
                real Work[ CUBE(PS1) ];
 
                if (  amr->patch[PotSg][lv][PID]->pot != NULL  &&  ( !UseSubset || Required[PID] )  )
-                  memcpy( h_OldPot[PID], ELBDM_KickCorr_GetPot( lv, PotSg, PID, Work ), BlockSize );
+                  memcpy( Data, ELBDM_KickCorr_GetPot( lv, PotSg, PID, Work ), BlockSize );
             } );
 
       GB_SendCoarsePot( lv, ELBDM_KickCorr_Mode );
@@ -652,7 +658,7 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
    Success = Success  &&  CUAPI_GhostBlock_Allocate( GB_GROUP,  (size_t)NPG*sizeof(int) )
                       &&  CUAPI_GhostBlock_Allocate( GB_NEWPOT, GB.NPatch*BlockSize );
    if ( KickCorr )
-   Success = Success  &&  CUAPI_GhostBlock_Allocate( GB_KICKSRC, ( GB.NPatch + GB.NCF )*BlockSize, false )
+   Success = Success  &&  CUAPI_GhostBlock_Allocate( GB_KICKSRC, ( GB.NPatch + GB.NCF )*BlockSize )
                       &&  CUAPI_GhostBlock_Allocate( GB_CRSDENS, SL.NSlot*BlockSize )
                       &&  CUAPI_GhostBlock_Allocate( GB_BLKNBR,  (size_t)GB.NPatch*27*sizeof(int) )
                       &&  CUAPI_GhostBlock_Allocate( GB_BLKLIST, (size_t)( GB.NPatch + GB.NCF )*sizeof(int) );
@@ -726,9 +732,6 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
 
 
 //    2-2. potential of the buffer patches and density of the coarse patches
-      real (*h_CrsDens)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSDENS );
-      real (*h_OldPot )[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_OLDPOT  );
-
       const int Sg0 = amr->FluSg[FaLv];
       const int Sg1 = 1 - Sg0;
       const double T0 = amr->FluSgTime[FaLv][Sg0];
@@ -743,34 +746,30 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
       if ( !DevDens  &&  ELBDM_GhostBlock_HostNeed( FaLv, 2 ) != NULL  &&  !GB_HostSlotValid( lv ) )
          Aux_Error( ERROR_INFO, "density on GPU has been lost (lv %d) !!\n", FaLv );
 
-      if ( !DevDens )
-#     pragma omp parallel
-      {
-#        pragma omp for schedule( static )
-         for (int n=0; n<SL.NSlot; n++)
-         {
-            const int PID = SL.PID[n];
-
-            if ( amr->patch[Sg0][FaLv][PID]->fluid == NULL )  continue;
-
-            const real *D0 = amr->patch[Sg0][FaLv][PID]->fluid[DENS][0][0];
-
-            if ( !IntTime  ||  amr->patch[Sg1][FaLv][PID]->fluid == NULL )
-               memcpy( h_CrsDens[n], D0, BlockSize );
-            else
-            {
-               const real *D1 = amr->patch[Sg1][FaLv][PID]->fluid[DENS][0][0];
-               for (int c=0; c<CUBE(PS1); c++)  h_CrsDens[n][c] = W0*D0[c] + W1*D1[c];
-            }
-         }
-      } // OpenMP parallel region
-
-      CUAPI_GhostBlock_Send( GB_NEWPOT,  NReal*BlockSize, ( GB.NPatch - NReal )*BlockSize,
-                             ELBDM_KickCorr_GetArray( lv, SaveSg_Pot, 1 ) );
       if ( DevDens )
-      CUAPI_GhostBlock_CombineDens( SL.NSlot, W1, W0 );
+         CUAPI_GhostBlock_CombineDens( SL.NSlot, W1, W0 );
+
       else
-      CUAPI_GhostBlock_Send( GB_CRSDENS, 0, SL.NSlot*BlockSize );
+         GB_PackAndSend( GB_CRSDENS, BlockSize, 0, SL.NSlot, [&]( const int n, real *Data )
+            {
+               const patch_t *P0 = amr->patch[Sg0][FaLv][ SL.PID[n] ];
+               const patch_t *P1 = amr->patch[Sg1][FaLv][ SL.PID[n] ];
+
+               if ( P0->fluid == NULL )   return;
+
+               const real *D0 = P0->fluid[DENS][0][0];
+
+               if ( !IntTime  ||  P1->fluid == NULL )
+                  memcpy( Data, D0, BlockSize );
+               else
+               {
+                  const real *D1 = P1->fluid[DENS][0][0];
+                  for (int c=0; c<CUBE(PS1); c++)  Data[c] = W0*D0[c] + W1*D1[c];
+               }
+            } );
+
+      CUAPI_GhostBlock_Send( GB_NEWPOT, NReal*BlockSize, ( GB.NPatch - NReal )*BlockSize,
+                             ELBDM_KickCorr_GetArray( lv, SaveSg_Pot, 1 ) );
 
       CUAPI_GhostBlock_KickSource( SL.NBlkList, GB.NPatch, GhostBlock_PotPara[0], GhostBlock_PotPara[1], (real)AveDensity_Init,
                                    Const, amr->dh[lv] );
@@ -783,12 +782,12 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
       const std::vector< std::pair<int,int> > AllPatch( 1, std::make_pair( 0, GB.NPatch ) );
 
       if (  !GB_SendOldPot( lv, PotSg, 2, AllPatch )  )
-      GB_PackAndSend( GB_OLDPOT, BlockSize, 0, GB.NPatch, [&]( const int PID )
+      GB_PackAndSend( GB_OLDPOT, BlockSize, 0, GB.NPatch, [&]( const int PID, real *Data )
          {
             real Work[ CUBE(PS1) ];
 
             if ( amr->patch[PotSg][lv][PID]->pot != NULL )
-               memcpy( h_OldPot[PID], ELBDM_KickCorr_GetPot( lv, PotSg, PID, Work ), BlockSize );
+               memcpy( Data, ELBDM_KickCorr_GetPot( lv, PotSg, PID, Work ), BlockSize );
          } );
 
       GB_SendCoarsePot( lv, 2 );
@@ -838,16 +837,17 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
       return true;
    }
 
-   const real (*Result)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_NEWPOT );
-
    if ( Direct == NULL )
-
-#  pragma omp parallel for schedule( static )
-   for (int t=0; t<8*NPG; t++)
    {
-      const int PID = 8*h_Group[t/8] + t%8;
+      const real (*Result)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_NEWPOT );
 
-      memcpy( amr->patch[SaveSg_Pot][lv][PID]->pot, Result[t], BlockSize );
+#     pragma omp parallel for schedule( static )
+      for (int t=0; t<8*NPG; t++)
+      {
+         const int PID = 8*h_Group[t/8] + t%8;
+
+         memcpy( amr->patch[SaveSg_Pot][lv][PID]->pot, Result[t], BlockSize );
+      }
    }
 
    GB_Dev.NewPotLv   = ( KickCorr  ||  Subset != NULL ) ? -1 : lv;

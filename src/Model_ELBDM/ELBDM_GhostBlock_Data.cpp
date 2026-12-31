@@ -112,7 +112,7 @@ static bool AllocatePot( const int lv, const int Slot )
 
    GhostBlockPot_t &P     = GB_Pot[lv];
    const int AllocVersion = CUAPI_GhostBlock_AllocVersion();
-   const bool Success     = CUAPI_GhostBlock_Allocate( GB_LVPHI + Slot, GhostBlock[lv].NPatch*CUBE(PS1)*sizeof(real), false );
+   const bool Success     = CUAPI_GhostBlock_Allocate( GB_LVPHI + Slot, GhostBlock[lv].NPatch*CUBE(PS1)*sizeof(real) );
    const bool Lost        = ( P.Cache != CUAPI_GhostBlock_CacheVersion() );
    const bool LostSlot    = ( !Success  ||  CUAPI_GhostBlock_AllocVersion() != AllocVersion );
 
@@ -769,8 +769,8 @@ bool GB_LoadCoarse( const int lv, const int Mode, int Loc[2] )
                             ELBDM_KickCorr_GetEpoch( FaLv, GB_Dev.CrsPotSg[1], Mode ) };
 
    if (  OPT__GHOST_BLOCK < 3  ||  Target[0] == 0  ||  Target[1] == 0  ||
-         !CUAPI_GhostBlock_Allocate( ID,   NSlot*BlockSize, false )  ||
-         !CUAPI_GhostBlock_Allocate( ID+1, NSlot*BlockSize, false )  )   return false;
+         !CUAPI_GhostBlock_Allocate( ID,   NSlot*BlockSize )  ||
+         !CUAPI_GhostBlock_Allocate( ID+1, NSlot*BlockSize )  )   return false;
 
 
    if ( SL.CrsVersion != SL.SlotVersion  ||  SL.CrsCache != CUAPI_GhostBlock_CacheVersion() )
@@ -827,24 +827,19 @@ bool GB_LoadCoarse( const int lv, const int Mode, int Loc[2] )
       if (  !ELBDM_KickCorr_HostValid( FaLv, GB_Dev.CrsPotSg[t], Mode )  &&  !GB_HostSlotValid( lv )  )
          Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d) !!\n", FaLv );
 
-      real (*h_Buf)[ CUBE(PS1) ] = (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSPOT ) + (size_t)t*NSlot;
-      const int Mode_Backup      = ELBDM_KickCorr_Mode;
+      const int Mode_Backup = ELBDM_KickCorr_Mode;
 
       ELBDM_KickCorr_Mode = Mode;
 
-#     pragma omp parallel
-      {
-         real Work[ CUBE(PS1) ];
+      GB_PackAndSend( ID+Loc[t], BlockSize, 0, NSlot, [&]( const int n, real *Data )
+         {
+            real Work[ CUBE(PS1) ];
 
-#        pragma omp for schedule( static )
-         for (int n=0; n<NSlot; n++)
             if ( amr->patch[ GB_Dev.CrsPotSg[t] ][FaLv][ SL.PID[n] ]->pot != NULL )
-               memcpy( h_Buf[n], ELBDM_KickCorr_GetPot( FaLv, GB_Dev.CrsPotSg[t], SL.PID[n], Work ), BlockSize );
-      }
+               memcpy( Data, ELBDM_KickCorr_GetPot( FaLv, GB_Dev.CrsPotSg[t], SL.PID[n], Work ), BlockSize );
+         } );
 
       ELBDM_KickCorr_Mode = Mode_Backup;
-
-      CUAPI_GhostBlock_Send( ID+Loc[t], 0, NSlot*BlockSize, h_Buf );
 
       Stored[ Loc[t] ] = Target[t];
 
@@ -886,37 +881,26 @@ void GB_SendCoarsePot( const int lv, const int Mode )
    }
 
 // pot[] = Phi - Coeff*Psi
-   if ( Mode == 0  &&  OPT__ELBDM_KICK_CORR  &&  GB_LoadCoarse( lv, 1, Loc ) )
+   if ( Mode == 0  &&  OPT__ELBDM_KICK_CORR  &&  GB_LoadCoarse( lv, 1, Loc )  &&  GB_LoadCoarse( lv, 2, LocC ) )
    {
-//    both share the same host array
-      CUAPI_Synchronize();
-
-      if ( GB_LoadCoarse( lv, 2, LocC ) )
-      {
-         CUAPI_GhostBlock_CombinePot( NSlot, Loc, LocC, (real)ELBDM_KickCorr_GetCoeff( FaLv, GB_Dev.CrsPotSg[0] ),
-                                      (real)ELBDM_KickCorr_GetCoeff( FaLv, GB_Dev.CrsPotSg[1] ) );
-         return;
-      }
+      CUAPI_GhostBlock_CombinePot( NSlot, Loc, LocC, (real)ELBDM_KickCorr_GetCoeff( FaLv, GB_Dev.CrsPotSg[0] ),
+                                   (real)ELBDM_KickCorr_GetCoeff( FaLv, GB_Dev.CrsPotSg[1] ) );
+      return;
    }
 
-   real (*h_CrsPot)[2][ CUBE(PS1) ] = (real (*)[2][ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSPOT );
-   const int Mode_Backup            = ELBDM_KickCorr_Mode;
+   const int Mode_Backup = ELBDM_KickCorr_Mode;
 
    ELBDM_KickCorr_Mode = Mode;
 
-#  pragma omp parallel
-   {
-      real Work[ CUBE(PS1) ];
+   GB_PackAndSend( GB_CRSPOT, 2*BlockSize, 0, NSlot, [&]( const int n, real *Data )
+      {
+         real Work[ CUBE(PS1) ];
 
-#     pragma omp for schedule( static )
-      for (int n=0; n<NSlot; n++)
-      for (int t=0; t<2; t++)
-         memcpy( h_CrsPot[n][t], ELBDM_KickCorr_GetPot( FaLv, GB_Dev.CrsPotSg[t], SL.PID[n], Work ), BlockSize );
-   }
+         for (int t=0; t<2; t++)
+            memcpy( Data + t*CUBE(PS1), ELBDM_KickCorr_GetPot( FaLv, GB_Dev.CrsPotSg[t], SL.PID[n], Work ), BlockSize );
+      } );
 
    ELBDM_KickCorr_Mode = Mode_Backup;
-
-   CUAPI_GhostBlock_Send( GB_CRSPOT, 0, 2*(size_t)NSlot*BlockSize );
 
 } // FUNCTION : GB_SendCoarsePot
 
@@ -944,7 +928,7 @@ bool GB_PrepareSlot( const int lv )
 
    const bool Success = (  SendSlotPID( lv )  &&
                            CUAPI_GhostBlock_Allocate( GB_CRSPSI,  4*SL.NSlotPsi*BlockSize )  &&
-                           CUAPI_GhostBlock_Allocate( GB_DEVDENS, 2*SL.NSlot*BlockSize, false )  );
+                           CUAPI_GhostBlock_Allocate( GB_DEVDENS, 2*SL.NSlot*BlockSize )  );
 
    CUAPI_GhostBlock_SetLevel( lv-1 );
 
@@ -1036,7 +1020,7 @@ void GB_KeepOldCoarse( const int lv, const double Time, const int FluSg )
 
    if (  SendSlotPID( SonLv )  &&
          CUAPI_GhostBlock_Allocate( GB_CRSPSI,  4*SL.NSlotPsi*BlockSize )  &&
-         CUAPI_GhostBlock_Allocate( GB_DEVDENS, 2*SL.NSlot*BlockSize, false )  )
+         CUAPI_GhostBlock_Allocate( GB_DEVDENS, 2*SL.NSlot*BlockSize )  )
    {
       SL.DevVersion = SL.SlotVersion;
 

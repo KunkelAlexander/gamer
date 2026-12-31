@@ -277,9 +277,9 @@ bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector
    CUAPI_GhostBlock_SetLevel( lv );
 
 // allocate all arrays in advance since it is not possible to go back afterwards
-   if (  !CUAPI_GhostBlock_Allocate( GB_MIDPSI,  2*NReal*BlockSize, !Wave )  ||
+   if (  !CUAPI_GhostBlock_Allocate( GB_MIDPSI,  2*NReal*BlockSize )  ||
          ( !Wave  &&  !CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*NReal*BlockSize ) )  ||
-         ( !Wave  &&  !CUAPI_GhostBlock_Allocate( GB_MIDDENS, NReal*BlockSize, false ) )  ||
+         ( !Wave  &&  !CUAPI_GhostBlock_Allocate( GB_MIDDENS, NReal*BlockSize ) )  ||
          !CUAPI_GhostBlock_Allocate( GB_AVERAGE, (size_t)NReal*2*CUBE(PS1/2)*sizeof(real) )  ||
          !CUAPI_GhostBlock_Allocate( GB_LIST,    (size_t)NReal*10*sizeof(int) )  ||
          !CUAPI_GhostBlock_Allocate( GB_DELTA,   amr->num[lv-1]*BlockSize )  ||
@@ -305,7 +305,7 @@ bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector
    for (int t=0; t<2; t++)    GB_Dev.CrsPotSg[t] = amr->PotSg[lv-1];
 
    if (  !CUAPI_GhostBlock_Allocate( GB_CRSPOT, 2*GB_Slot[lv].NSlot*BlockSize )  ||
-         !CUAPI_GhostBlock_Allocate( GB_FARPHI, GB_Slot[lv].NSlot*BlockSize, false )  ||
+         !CUAPI_GhostBlock_Allocate( GB_FARPHI, GB_Slot[lv].NSlot*BlockSize )  ||
          !GB_LoadCoarse( lv, 1, Loc )  )    return false;
 
    CUAPI_GhostBlock_Copy( GB_FARPHI, GB_CRSPHI+Loc[0], 0, 1, GB_Slot[lv].NSlot, BlockSize );
@@ -321,8 +321,6 @@ bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector
       const int  FluSg = amr->FluSg[lv];
       const int  PotSg = amr->PotSg[lv];
       const real EtaDt = (real)( ELBDM_ETA*0.5*dt );
-      real *h_Old      = (real *)CUAPI_GhostBlock_Host( GB_MIDPSI  );
-      real *h_New      = (real *)CUAPI_GhostBlock_Host( GB_WAVEPSI );
 
 //    not required if the fluid solver has adopted the data on GPU
       const bool OldOnGPU = ( GB_Dev.Ready  &&  GB_Dev.PotReady  &&  !GB_Dev.PoiOnly  &&  GB_Dev.lv == lv );
@@ -333,19 +331,18 @@ bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector
       if ( OldOnGPU )   CUAPI_GhostBlock_MidStore( NReal, lv, EtaDt, true );
 
       if ( !NewOnGPU )
-      GB_PackAndSend( GB_WAVEPSI, 2*BlockSize, 0, NReal, [&]( const int PID )
+      GB_PackAndSend( GB_WAVEPSI, 2*BlockSize, 0, NReal, [&]( const int PID, real *Data )
          {
-            memcpy( h_New + (size_t)PID*2*CUBE(PS1), amr->patch[FluSg][lv][PID]->fluid[DENS], 2*BlockSize );    // assuming PHAS = DENS + 1
+            memcpy( Data, amr->patch[FluSg][lv][PID]->fluid[DENS], 2*BlockSize );    // assuming PHAS = DENS + 1
          } );
 
       if ( !OldOnGPU )
-      GB_PackAndSend( GB_MIDPSI, 2*BlockSize, 0, NReal, [&]( const int PID )
+      GB_PackAndSend( GB_MIDPSI, 2*BlockSize, 0, NReal, [&]( const int PID, real *Data )
          {
-            real       *Dens  = h_Old + (size_t)PID*2*CUBE(PS1);
-            real       *Phase = Dens + CUBE(PS1);
+            real       *Phase = Data + CUBE(PS1);
             const real *Pot   = amr->patch[PotSg][lv][PID]->pot[0][0];
 
-            memcpy( Dens, amr->patch[1-FluSg][lv][PID]->fluid[DENS], 2*BlockSize );
+            memcpy( Data, amr->patch[1-FluSg][lv][PID]->fluid[DENS], 2*BlockSize );
 
             for (int t=0; t<CUBE(PS1); t++)  Phase[t] -= EtaDt*Pot[t];
          } );
@@ -392,7 +389,7 @@ void ELBDM_GhostBlock_MidUpdate( const int lv, const double Weight, const double
 
    for (int PID=0; PID<NSon; PID++)    if ( !OnGPU  ||  Son[PID] )   List.push_back( PID );
 
-   if (  !CUAPI_GhostBlock_Allocate( GB_WAVEDENS, NSon*CUBE(PS1)*sizeof(real), false )  ||
+   if (  !CUAPI_GhostBlock_Allocate( GB_WAVEDENS, NSon*CUBE(PS1)*sizeof(real) )  ||
          !GB_SendBlock( GB_WAVEDENS, List, 0, 1, 1, [&]( const int PID, real *Data )
                         {  memcpy( Data, amr->patch[SonSg][SonLv][PID]->fluid[DENS], CUBE(PS1)*sizeof(real) );  }  )  )
       Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", SonLv );

@@ -80,19 +80,17 @@ void GB_FixBadBlock( const int lv, const int CrsFluSg[2], const real WO, const r
 
       if ( Dens )
       {
-         real *h_Dens = (real *)CUAPI_GhostBlock_Host( GB_DENS ) + (size_t)B*CUBE(PS1);
-
-         for (int n=0; n<CUBE(PS1); n++)  h_Dens[n] = SQR( Out[n] ) + SQR( Out[ n + CUBE(PS1) ] );
-
-         CUAPI_GhostBlock_Send( GB_DENS, B*BlockSize, BlockSize );
+         GB_PackAndSend( GB_DENS, BlockSize, B, B+1, [&]( const int, real *Data )
+            {
+               for (int n=0; n<CUBE(PS1); n++)  Data[n] = SQR( Out[n] ) + SQR( Out[ n + CUBE(PS1) ] );
+            } );
       }
 
       else
-      {
-         memcpy( (char *)CUAPI_GhostBlock_Host( GB_BLK ) + 3*B*BlockSize, Out, 2*BlockSize );
-
-         CUAPI_GhostBlock_Send( GB_BLK, 3*B*BlockSize, 2*BlockSize );
-      }
+         GB_PackAndSend( GB_BLK, 2*BlockSize, B, B+1, [&]( const int, real *Data )
+            {
+               memcpy( Data, Out, 2*BlockSize );
+            }, 0, 3*BlockSize );
 
       Any = true;
    }
@@ -387,13 +385,11 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
       return false;
    }
 
-   real (*h_Blk   )[3]   [ CUBE(PS1) ] = (real (*)[3]   [ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_BLK      );
-   int   *h_Table                      = (int   *                    )CUAPI_GhostBlock_Host( GB_TABLE    );
-   real (*h_CrsPsi)[2][2][ CUBE(PS1) ] = (real (*)[2][2][ CUBE(PS1) ])CUAPI_GhostBlock_Host( GB_CRSPSI   );
-   int  (*h_Nbr   )[27]                = (int  (*)[27]               )CUAPI_GhostBlock_Host( GB_NBR      );
-   int  (*h_CF    )[2]                 = (int  (*)[2]                )CUAPI_GhostBlock_Host( GB_CF       );
-   real  *h_Matrix                     = (real  *                    )CUAPI_GhostBlock_Host( GB_MATRIX   );
-   int   *h_LocalPos                   = (int   *                    )CUAPI_GhostBlock_Host( GB_LOCALPOS );
+   int   *h_Table    = (int  *     )CUAPI_GhostBlock_Host( GB_TABLE    );
+   int  (*h_Nbr)[27] = (int (*)[27])CUAPI_GhostBlock_Host( GB_NBR      );
+   int  (*h_CF )[2]  = (int (*)[2] )CUAPI_GhostBlock_Host( GB_CF       );
+   real  *h_Matrix   = (real *     )CUAPI_GhostBlock_Host( GB_MATRIX   );
+   int   *h_LocalPos = (int  *     )CUAPI_GhostBlock_Host( GB_LOCALPOS );
 
 
 // 5. ghost blocks next to a fluid level
@@ -426,26 +422,26 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
 
    if ( !PoiOnly )
    for (size_t r=0; r<BlkRange.size(); r++)
-   GB_PackAndSend( GB_BLK, 3*BlockSize, BlkRange[r].first, BlkRange[r].second, [&]( const int B )
+   GB_PackAndSend( GB_BLK, 3*BlockSize, BlkRange[r].first, BlkRange[r].second, [&]( const int B, real *Data )
       {
          if ( B < GB.NPatch )
          {
             if ( amr->patch[FluSg][lv][B]->fluid != NULL )
-               memcpy( h_Blk[B][0], amr->patch[FluSg][lv][B]->fluid[Field0], 2*BlockSize );
+               memcpy( Data, amr->patch[FluSg][lv][B]->fluid[Field0], 2*BlockSize );
 
             if ( UsePot  &&  amr->patch[PotSg][lv][B]->pot != NULL )
-               memcpy( h_Blk[B][2], amr->patch[PotSg][lv][B]->pot, BlockSize );
+               memcpy( Data + 2*CUBE(PS1), amr->patch[PotSg][lv][B]->pot, BlockSize );
 
             if ( Restrict  &&  amr->patch[FluSg][lv][B]->fluid != NULL )
-               memcpy( h_Blk[B][2], amr->patch[FluSg][lv][B]->fluid[DENS], BlockSize );
+               memcpy( Data + 2*CUBE(PS1), amr->patch[FluSg][lv][B]->fluid[DENS], BlockSize );
          }
 
          else
          {
-            memcpy( h_Blk[B][0], GB.Psi[ B-GB.NPatch ], 2*BlockSize );
+            memcpy( Data, GB.Psi[ B-GB.NPatch ], 2*BlockSize );
 
             if ( UsePot )
-            memcpy( h_Blk[B][2], GB.Pot[ B-GB.NPatch ],   BlockSize );
+            memcpy( Data + 2*CUBE(PS1), GB.Pot[ B-GB.NPatch ],   BlockSize );
          }
       } );
 
@@ -500,23 +496,21 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
 
    const bool SendCrsPsi = ( !NoPsi  &&  !SameCrsPsi  &&  !DevCrsPsi );
 
-   if ( SendCrsPsi )   SL.PsiTime[0] = SL.PsiTime[1] = NULL_REAL;
+   if ( SendCrsPsi )
+   {
+      SL.PsiTime[0] = SL.PsiTime[1] = NULL_REAL;
 
+      for (int t=0; t<2; t++)
+         if ( !OneCrsPsi  ||  t == IntTime )
+         GB_PackAndSend( GB_CRSPSI, 2*BlockSize, 0, NSlotPsi, [&]( const int n, real *Data )
+            {
+               memcpy( Data, amr->patch[ CrsFluSg[t] ][FaLv][ SL.PID[n] ]->fluid[FaField0], 2*BlockSize );
+            }, 2*t*BlockSize, 4*BlockSize );
+   }
+
+   if ( NewSlot )
 #  pragma omp parallel
    {
-#     pragma omp for schedule( static ) nowait
-      for (int n=0; n<NSlot; n++)
-      {
-         const int PID = SL.PID[n];
-
-         if ( n < NSlotPsi  &&  SendCrsPsi )
-         for (int t=0; t<2; t++)
-            if ( !OneCrsPsi  ||  t == IntTime )
-            memcpy( h_CrsPsi[n][t], amr->patch[ CrsFluSg[t] ][FaLv][PID]->fluid[FaField0], 2*BlockSize );
-      }
-
-      if ( NewSlot )
-      {
 #     pragma omp for schedule( static ) nowait
       for (int t=0; t<GB.NPG; t++)
       {
@@ -554,7 +548,6 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
             h_Nbr[ Center[PID] ][s] = ( SibPID < 0 ) ? -1 : Slot[SibPID];   // unnecessary siblings may not exist
          }
       }
-      } // if ( NewSlot )
    } // OpenMP parallel region
 
    if ( Matrix != NULL )
@@ -568,11 +561,7 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
    for (int t=0; t<2; t++)    GB_Dev.CrsPotSg[t] = CrsPotSg[t];
 
 
-// 7. send data and compute the ghost blocks on GPU
-   if ( SendCrsPsi  &&  !OneCrsPsi )
-   CUAPI_GhostBlock_Send( GB_CRSPSI,   0, 4*NSlotPsi*BlockSize );
-   if ( SendCrsPsi  &&   OneCrsPsi )
-   CUAPI_GhostBlock_SendStride( GB_CRSPSI, 2*IntTime*BlockSize, 2*BlockSize, 4*BlockSize, NSlotPsi );
+// 7. send tables and compute the ghost blocks on GPU
    if ( NewSlot )
    {
       CUAPI_GhostBlock_Send( GB_TABLE, 0, (size_t)GB.NPG*GB_NTABLE*sizeof(int) );
@@ -611,13 +600,13 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
    if ( !PoiOnly )
    {
       GhostBlock_StoreDens = (  Wave  &&  OPT__GHOST_BLOCK >= 3  &&  OPT__SELF_GRAVITY  &&
-                                CUAPI_GhostBlock_Allocate( GB_WAVEDENS, amr->NPatchComma[lv][1]*BlockSize, false )  );
+                                CUAPI_GhostBlock_Allocate( GB_WAVEDENS, amr->NPatchComma[lv][1]*BlockSize )  );
       SL.NWaveDens         = ( GhostBlock_StoreDens ) ? amr->NPatchComma[lv][1] : -1;
       SL.DensCache         = CUAPI_GhostBlock_CacheVersion();
 
 //    also keep the wave function for the next step
       GhostBlock_StorePsi  = (  GhostBlock_StoreDens  &&  UsePot  &&  OPT__ELBDM_KICK_CORR  &&  !ELBDM_REMOVE_MOTION_CM  &&
-                                CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*(size_t)amr->NPatchComma[lv][1]*BlockSize, false )  );
+                                CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*(size_t)amr->NPatchComma[lv][1]*BlockSize )  );
 
       if ( GhostBlock_StorePsi )
       {
@@ -697,7 +686,7 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
             !CUAPI_GhostBlock_Allocate( GB_LIST,    NReal*10*sizeof(int)             )  ||
             !CUAPI_GhostBlock_Allocate( GB_MAXPOT,  NReal*sizeof(real)               )  ||
             !CUAPI_GhostBlock_Allocate( GB_DELTA,   NFar*CUBE(PS1)*sizeof(real)      )  ||
-            !CUAPI_GhostBlock_Allocate( GB_MIDPSI,  2*NMid*CUBE(PS1)*sizeof(real), false )  ||
+            !CUAPI_GhostBlock_Allocate( GB_MIDPSI,  2*NMid*CUBE(PS1)*sizeof(real) )  ||
             !CUAPI_GhostBlock_Allocate( GB_OLDPOT,  NMid*CUBE(PS1)*sizeof(real)      )  ||
             !CUAPI_GhostBlock_Allocate( GB_NEWPOT,  NMid*CUBE(PS1)*sizeof(real)      )  )
       {
@@ -769,7 +758,7 @@ bool ELBDM_GhostBlock_Restrict( const int lv, const double PrepTime, const bool 
    if (  !GB_SendToGPU( lv, PrepTime, false, NULL_REAL, true )  )                      return false;
 
    if (  OPT__ELBDM_KICK_CORR  &&  !ELBDM_REMOVE_MOTION_CM  &&
-         CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*(size_t)NReal*BlockSize, false )  )
+         CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*(size_t)NReal*BlockSize )  )
    {
       GhostBlockPsi_t &W = GB_Psi[lv];
 
@@ -832,7 +821,7 @@ bool ELBDM_GhostBlock_WaveError( const int lv, const double PrepTime, const int 
 
 // the wave function now includes all changes on CPU
    if (  OPT__ELBDM_KICK_CORR  &&  !ELBDM_REMOVE_MOTION_CM  &&
-         CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*(size_t)NReal*BlockSize, false )  )
+         CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*(size_t)NReal*BlockSize )  )
    {
       GhostBlockPsi_t &W = GB_Psi[lv];
 

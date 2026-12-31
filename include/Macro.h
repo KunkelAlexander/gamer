@@ -950,6 +950,8 @@
 #  define GB_PLANE        43       // fluxes required by CPU in two batches (see ELBDM_GhostBlock_SetOutput())
 #  define GB_PLANEIDX     45       // ... and their indices
 #  define GB_NARRAY       47
+
+#  define GB_BUFFER_SIZE  ( (size_t)4 << 20 )     // size of each buffer for sending data to GPU in bytes
 #endif
 
 

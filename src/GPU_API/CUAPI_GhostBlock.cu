@@ -98,7 +98,7 @@ extern real GhostBlock_PotPara[5];
 struct GB_Array_t
 {
    void  *h, *d;
-   size_t Size;
+   size_t Size, Used;     // allocated and required size in bytes
 };
 
 // arrays that only depend on the distribution of patches are stored separately for each level (OPT__GHOST_BLOCK = 3)
@@ -188,6 +188,7 @@ static void FreeCache()
 
          A.d    = NULL;
          A.Size = 0;
+         A.Used = 0;
       }
    }
 
@@ -208,6 +209,169 @@ int CUAPI_GhostBlock_AllocVersion()  {  return AllocVersion;  }
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_Host
+// Description :  Return the pointer to the host array with the same size as the target device array
+//
+// Note        :  Only allocated when it is used for the first time
+//                --> Use CUAPI_GhostBlock_GetBuffer() instead for sending large arrays
+//-------------------------------------------------------------------------------------------------------
+void *CUAPI_GhostBlock_Host( const int ID )
+{
+
+   GB_Array_t &A = GB_Select( ID );
+
+   if ( A.h == NULL  &&  A.d != NULL )    CUDA_CHECK_ERROR(  cudaMallocHost( &A.h, A.Size )  );
+
+   return A.h;
+
+} // FUNCTION : CUAPI_GhostBlock_Host
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  AddSpare
+// Description :  Add some spare room to an array so that it does not have to be allocated again whenever the grid grows
+//
+// Note        :  25%, or 6% when more than about 3/4 of the GPU memory is in use
+//-------------------------------------------------------------------------------------------------------
+static size_t AddSpare( const size_t NByte )
+{
+
+   size_t Free, Total;
+
+   CUDA_CHECK_ERROR(  cudaMemGetInfo( &Free, &Total )  );
+
+   return NByte + (  ( Free > Total/4 + NByte ) ? NByte/4 : NByte/16  );
+
+} // FUNCTION : AddSpare
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  Resize
+// Description :  Change the size of a device array and keep its data
+//
+// Return      :  true/false: success/failure (nothing is changed)
+//-------------------------------------------------------------------------------------------------------
+static bool Resize( GB_Array_t &A, const size_t Size )
+{
+
+   void *d = NULL;
+
+   if ( cudaMalloc( &d, Size ) != cudaSuccess )
+   {
+      cudaGetLastError();   // reset the error status
+      return false;
+   }
+
+   if ( A.d != NULL )
+   {
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( d, A.d, MIN( A.Size, Size ), cudaMemcpyDeviceToDevice, Stream[0] )  );
+
+      CUAPI_Synchronize();
+
+      CUDA_CHECK_ERROR(  cudaFree( A.d )  );
+   }
+
+   A.d    = d;
+   A.Size = Size;
+
+   return true;
+
+} // FUNCTION : Resize
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  RemoveSpare
+// Description :  Remove the spare room of all arrays (see AddSpare()) when running out of GPU memory
+//
+// Note        :  1. Copy the data to CPU and back since there may not be enough GPU memory for a second array
+//                2. Keep the host arrays since they may still be in use
+//-------------------------------------------------------------------------------------------------------
+static void RemoveSpare()
+{
+
+   const size_t MinSpare = (size_t)1 << 20;
+
+   CUAPI_Synchronize();
+
+   for (int t=0; t<GB_NARRAY+GB_NLVARRAY*NLEVEL; t++)
+   {
+      GB_Array_t &A = GB_Memory[t];
+
+      if ( A.Size <= A.Used + MinSpare )  continue;
+
+      char *Data = new char [A.Used];
+
+      CUDA_CHECK_ERROR(  cudaMemcpy( Data, A.d, A.Used, cudaMemcpyDeviceToHost )  );
+      CUDA_CHECK_ERROR(  cudaFree  ( A.d )  );
+      CUDA_CHECK_ERROR(  cudaMalloc( &A.d, A.Used )  );
+      CUDA_CHECK_ERROR(  cudaMemcpy( A.d, Data, A.Used, cudaMemcpyHostToDevice )  );
+
+      A.Size = A.Used;
+
+      delete [] Data;
+   }
+
+} // FUNCTION : RemoveSpare
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_LowMemory
+// Description :  Whether there is only little GPU memory left (less than 1/16)
+//-------------------------------------------------------------------------------------------------------
+bool CUAPI_GhostBlock_LowMemory()
+{
+
+   size_t Free, Total;
+
+   CUDA_CHECK_ERROR(  cudaMemGetInfo( &Free, &Total )  );
+
+   for (int t=0; t<GB_NARRAY+GB_NLVARRAY*NLEVEL; t++)    Free += GB_Memory[t].Size - GB_Memory[t].Used;
+
+   return ( Free < Total/16 );
+
+} // FUNCTION : CUAPI_GhostBlock_LowMemory
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_FreeMemory
+// Description :  Free as much memory as possible without losing any data only stored on GPU
+//
+// Note        :  Must not be invoked when the input data of the solvers are in use
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_FreeMemory()
+{
+
+   const int IDList[7] = { GB_BLK, GB_DENS, GB_CRSPOT, GB_OLDPOT, GB_NEWPOT, GB_CRSDENS, GB_KICKSRC };
+
+   CUAPI_Synchronize();
+
+   for (int t=0; t<7; t++)
+   {
+      GB_Array_t &A = GB_Select( IDList[t] );
+
+      if ( A.h != NULL )   CUDA_CHECK_ERROR(  cudaFreeHost( A.h )  );
+      if ( A.d != NULL )   CUDA_CHECK_ERROR(  cudaFree    ( A.d )  );
+
+      A.h    = NULL;
+      A.d    = NULL;
+      A.Size = 0;
+      A.Used = 0;
+   }
+
+   RemoveSpare();
+
+   if ( !GhostBlock_KeepCache )  FreeCache();
+
+} // FUNCTION : CUAPI_GhostBlock_FreeMemory
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUAPI_GhostBlock_Allocate
 // Description :  Make sure that the host and device arrays are large enough
 //
@@ -219,12 +383,16 @@ int CUAPI_GhostBlock_AllocVersion()  {  return AllocVersion;  }
 //
 // Return      :  true/false : success/not enough memory
 //-------------------------------------------------------------------------------------------------------
-bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Host )
+bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte )
 {
 
    GB_Array_t &A = GB_Select( ID );
 
-   if ( NByte <= A.Size )  return true;
+   if ( NByte <= A.Size )
+   {
+      A.Used = MAX( A.Used, NByte );
+      return true;
+   }
 
    AllocVersion ++;
 
@@ -236,33 +404,44 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte, const bool Hos
    A.h    = NULL;
    A.d    = NULL;
    A.Size = 0;
+   A.Used = 0;
 
-// t = 2: free all arrays that only avoid transferring the same data again
-//          --> not allowed if some of the data are not stored on CPU (see ELBDM_GhostBlock_BeginStep())
-   const bool IsCache = ( ID == GB_WAVEDENS  ||  ID == GB_WAVEPSI  ||  ( ID >= GB_CRSPHI && ID < GB_CRSCORR+2 )  ||
-                          ( ID >= GB_LVPHI && ID < GB_LVCORR+3 ) );
+// t = 2: free the spare room of the other arrays
+// t = 3: free all arrays that only avoid transferring the same data again
+//        --> not allowed if some of the data are not stored on CPU (see ELBDM_GhostBlock_BeginStep())
+//        --> only for the input data of the solvers, which are allocated before checking which data are on GPU
+//            --> other operations are done by CPU instead if there is not enough memory
+   const bool IsInput = ( ID == GB_BLK     ||  ID == GB_DENS     ||  ID == GB_CRSPSI  ||  ID == GB_CRSPOT  ||
+                          ID == GB_NEWPOT  ||  ID == GB_CRSDENS  ||  ID == GB_KICKSRC  );
+   const int  NTry    = ( IsInput  &&  !GhostBlock_KeepCache ) ? 4 : 3;
 
-   for (int t=0; t<( (IsCache || GhostBlock_KeepCache)?2:3 ); t++)
+   for (int t=0; t<NTry; t++)
    {
-      const size_t Size = ( t == 0 ) ? NByte + NByte/4 : NByte;
+      const size_t Size = ( t == 0 ) ? AddSpare( NByte ) : NByte;
 
-      if ( t == 2 )  FreeCache();
+      if ( t == 2 )  RemoveSpare();
+      if ( t == 3 )  FreeCache();
 
       if ( cudaMalloc( &A.d, Size ) == cudaSuccess )
       {
-         if ( !Host  ||  cudaMallocHost( &A.h, Size ) == cudaSuccess )
-         {
-            A.Size = Size;
-            cudaGetLastError();
-            return true;
-         }
-
-         cudaFree( A.d );
+         A.Size = Size;
+         A.Used = NByte;
+         cudaGetLastError();
+         return true;
       }
 
-      A.h = NULL;
       A.d = NULL;
       cudaGetLastError();   // reset the error status
+   }
+
+// some data are only stored on GPU --> it may not be possible to continue
+   static bool FirstTime = true;
+
+   if ( GhostBlock_KeepCache  &&  FirstTime )
+   {
+      Aux_Message( stderr, "WARNING : GPU memory is full (Rank %d) !! If the program stops, restart it from the last dump with the "
+                           "environment variable GAMER_SKIP_HOST=0\n", MPI_Rank );
+      FirstTime = false;
    }
 
    return false;
@@ -282,40 +461,28 @@ bool CUAPI_GhostBlock_Grow( const int ID, const size_t NByte )
 
    GB_Array_t &A = GB_Select( ID );
 
-   if ( NByte <= A.Size )  return true;
-
-   CUAPI_Synchronize();
-
-   for (int t=0; t<2; t++)
+   if ( NByte > A.Size )
    {
-      const size_t Size = ( t == 0 ) ? NByte + NByte/4 : NByte;
-      void *d = NULL, *h = NULL;
+      CUAPI_Synchronize();
 
-      if ( cudaMalloc( &d, Size ) == cudaSuccess )
+      bool Success = (  Resize( A, AddSpare( NByte ) )  ||  Resize( A, NByte )  );
+
+      if ( !Success )
       {
-         if ( A.h == NULL  ||  cudaMallocHost( &h, Size ) == cudaSuccess )
-         {
-            if ( A.Size > 0 )    CUDA_CHECK_ERROR(  cudaMemcpyAsync( d, A.d, A.Size, cudaMemcpyDeviceToDevice, Stream[0] )  );
-
-            CUAPI_Synchronize();
-
-            if ( A.h != NULL )   CUDA_CHECK_ERROR(  cudaFreeHost( A.h )  );
-            if ( A.d != NULL )   CUDA_CHECK_ERROR(  cudaFree    ( A.d )  );
-
-            A.h    = h;
-            A.d    = d;
-            A.Size = Size;
-
-            return true;
-         }
-
-         cudaFree( d );
+         RemoveSpare();
+         Success = Resize( A, NByte );
       }
 
-      cudaGetLastError();   // reset the error status
+      if ( !Success )   return false;
+
+      if ( A.h != NULL )   CUDA_CHECK_ERROR(  cudaFreeHost( A.h )  );
+
+      A.h = NULL;
    }
 
-   return false;
+   A.Used = MAX( A.Used, NByte );
+
+   return true;
 
 } // FUNCTION : CUAPI_GhostBlock_Grow
 
@@ -370,10 +537,9 @@ bool CUAPI_GhostBlock_HostFree( void *Ptr )
 
 
 //-------------------------------------------------------------------------------------------------------
-// Function    :  CUAPI_GhostBlock_Host/Device
-// Description :  Return the pointers of the host and device arrays
+// Function    :  CUAPI_GhostBlock_Device
+// Description :  Return the pointer to the target device array
 //-------------------------------------------------------------------------------------------------------
-void *CUAPI_GhostBlock_Host  ( const int ID )  {  return GB_Select( ID ).h;  }
 void *CUAPI_GhostBlock_Device( const int ID )  {  return GB_Select( ID ).d;  }
 
 
@@ -391,7 +557,7 @@ void *CUAPI_GhostBlock_Device( const int ID )  {  return GB_Select( ID ).d;  }
 void CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByte, const void *Source )
 {
 
-   const char *h = ( Source == NULL ) ? (char*)GB_Select( ID ).h : (const char*)Source;
+   const char *h = ( Source == NULL ) ? (char*)CUAPI_GhostBlock_Host( ID ) : (const char*)Source;
 
    if ( NByte > 0 )
    CUDA_CHECK_ERROR(  cudaMemcpyAsync( (char*)GB_Select( ID ).d + Offset, h + Offset, NByte,
@@ -402,17 +568,57 @@ void CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByt
 
 
 //-------------------------------------------------------------------------------------------------------
-// Function    :  CUAPI_GhostBlock_SendStride
-// Description :  Copy N segments of NByte bytes from the host array to the device array. Two successive segments are Stride bytes apart
+// Function    :  CUAPI_GhostBlock_GetBuffer / CUAPI_GhostBlock_SendBuffer
+// Description :  Return one of the host buffers for sending data / Send the data in this buffer
+//
+// Note        :  1. Used by GB_PackAndSend() so that large arrays do not require host arrays of the same size
+//                2. The buffers are used in turn. Wait if the previous transfer from the same buffer has not been finished yet
+//
+// Parameter   :  ID        : Target array
+//                Offset    : Location of the first block in bytes
+//                BlockSize : Size of each block in bytes
+//                Stride    : Distance between two blocks in the target array in bytes
+//                N         : Number of blocks, N*BlockSize <= GB_BUFFER_SIZE
 //-------------------------------------------------------------------------------------------------------
-void CUAPI_GhostBlock_SendStride( const int ID, const size_t Offset, const size_t NByte, const size_t Stride, const int N )
+static const int   GB_NBuffer = 16;
+static void       *GB_Buffer     [GB_NBuffer] = { NULL };
+static cudaEvent_t GB_BufferEvent[GB_NBuffer];
+static int         GB_BufferID = 0;
+
+void *CUAPI_GhostBlock_GetBuffer()
 {
 
-   if ( N > 0 )
-   CUDA_CHECK_ERROR(  cudaMemcpy2DAsync( (char*)GB_Select( ID ).d + Offset, Stride, (char*)GB_Select( ID ).h + Offset, Stride,
-                                         NByte, N, cudaMemcpyHostToDevice, Stream[0] )  );
+   if ( GB_Buffer[GB_BufferID] == NULL )
+   {
+      CUDA_CHECK_ERROR(  cudaMallocHost( &GB_Buffer[GB_BufferID], GB_BUFFER_SIZE )  );
+      CUDA_CHECK_ERROR(  cudaEventCreateWithFlags( &GB_BufferEvent[GB_BufferID], cudaEventBlockingSync | cudaEventDisableTiming )  );
+   }
 
-} // FUNCTION : CUAPI_GhostBlock_SendStride
+   else
+      CUDA_CHECK_ERROR(  cudaEventSynchronize( GB_BufferEvent[GB_BufferID] )  );
+
+   return GB_Buffer[GB_BufferID];
+
+} // FUNCTION : CUAPI_GhostBlock_GetBuffer
+
+
+
+void CUAPI_GhostBlock_SendBuffer( const int ID, const size_t Offset, const size_t BlockSize, const size_t Stride, const int N )
+{
+
+   char       *d = (char*)GB_Select( ID ).d + Offset;
+   const void *h = GB_Buffer[GB_BufferID];
+
+   if ( Stride == BlockSize )
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( d, h, N*BlockSize, cudaMemcpyHostToDevice, Stream[0] )  );
+   else
+      CUDA_CHECK_ERROR(  cudaMemcpy2DAsync( d, Stride, h, BlockSize, BlockSize, N, cudaMemcpyHostToDevice, Stream[0] )  );
+
+   CUDA_CHECK_ERROR(  cudaEventRecord( GB_BufferEvent[GB_BufferID], Stream[0] )  );
+
+   GB_BufferID = ( GB_BufferID + 1 ) % GB_NBuffer;
+
+} // FUNCTION : CUAPI_GhostBlock_SendBuffer
 
 
 
@@ -535,7 +741,7 @@ void CUAPI_GhostBlock_WaveError( const int NPG, const int NTap, const double Tap
            (int    *                 )GB_Select( GB_LOCALPOS ).d, Tap_t, NTap, Buffer );
 
       CUDA_CHECK_ERROR(  cudaGetLastError()  );
-      CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_WAVEERR ).h, GB_Select( GB_WAVEERR ).d, (size_t)8*NPG*28*sizeof(float),
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( CUAPI_GhostBlock_Host( GB_WAVEERR ), GB_Select( GB_WAVEERR ).d, (size_t)8*NPG*28*sizeof(float),
                                           cudaMemcpyDeviceToHost, Stream[0] )  );
    }
 
@@ -576,7 +782,7 @@ void CUAPI_GhostBlock_MaxPot( const int ID_Corr, const real Coeff, const int NPa
            (real (*)[ CUBE(PS1) ])GB_Select( ID_Corr   ).d,
            (int   *              )GB_Select( GB_MAXMASK).d, Coeff );
 
-      CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_MAXPOT ).h, GB_Select( GB_MAXPOT ).d, NPatch*sizeof(real),
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( CUAPI_GhostBlock_Host( GB_MAXPOT ), GB_Select( GB_MAXPOT ).d, NPatch*sizeof(real),
                                           cudaMemcpyDeviceToHost, Stream[0] )  );
    }
 
@@ -764,7 +970,7 @@ void CUAPI_GhostBlock_AverageDens( const int N )
            (int   *              )GB_Select( GB_LIST ).d );
 
       CUDA_CHECK_ERROR(  cudaGetLastError()  );
-      CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_AVERAGE ).h, GB_Select( GB_AVERAGE ).d, (size_t)N*2*CUBE(PS1/2)*sizeof(real),
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( CUAPI_GhostBlock_Host( GB_AVERAGE ), GB_Select( GB_AVERAGE ).d, (size_t)N*2*CUBE(PS1/2)*sizeof(real),
                                           cudaMemcpyDeviceToHost, Stream[0] )  );
    }
 
@@ -829,7 +1035,7 @@ void CUAPI_GhostBlock_Average( const int N, const bool Old )
            (int   *              )GB_Select( GB_LIST     ).d );
 
       CUDA_CHECK_ERROR(  cudaGetLastError()  );
-      CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_AVERAGE ).h, GB_Select( GB_AVERAGE ).d, (size_t)N*2*CUBE(PS1/2)*sizeof(real),
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( CUAPI_GhostBlock_Host( GB_AVERAGE ), GB_Select( GB_AVERAGE ).d, (size_t)N*2*CUBE(PS1/2)*sizeof(real),
                                           cudaMemcpyDeviceToHost, Stream[0] )  );
    }
 
@@ -905,7 +1111,7 @@ void CUAPI_GhostBlock_Restrict( const int NPG, const int NPatch, const bool UseD
 
       CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
-      CUDA_CHECK_ERROR(  cudaMemcpyAsync( Out.h, Out.d, (size_t)3*NPG*CUBE(PS1)*sizeof(real), cudaMemcpyDeviceToHost, Stream[0] )  );
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( CUAPI_GhostBlock_Host( GB_RESTRICT ), Out.d, (size_t)3*NPG*CUBE(PS1)*sizeof(real), cudaMemcpyDeviceToHost, Stream[0] )  );
    }
 
    CUAPI_Synchronize();
@@ -997,12 +1203,12 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
    {
       GB_Matrix_t Matrix;
 
-      memcpy( Matrix.M, GB_Select( GB_MATRIX ).h, sizeof(Matrix.M) );
+      memcpy( Matrix.M, CUAPI_GhostBlock_Host( GB_MATRIX ), sizeof(Matrix.M) );
 
       CUFLU_ELBDM_GhostBlock_InterpolateFluid <<< NCF, 144, 0, Stream[0] >>>
          ( ( Psi )?d_Blk:NULL, ( Dens )?d_Dens:NULL, (int*)GB_Select( GB_BAD ).d, d_CrsPsi, d_Nbr, d_CF, Matrix, Block0, WO, WN, GhostBlock_BlkWave );
 
-      CUDA_CHECK_ERROR(  cudaMemcpyAsync( GB_Select( GB_BAD ).h, GB_Select( GB_BAD ).d, NCF*sizeof(int),
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( CUAPI_GhostBlock_Host( GB_BAD ), GB_Select( GB_BAD ).d, NCF*sizeof(int),
                                           cudaMemcpyDeviceToHost, Stream[0] )  );
    }
 
@@ -1011,7 +1217,7 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
       GB_Matrix_t  Matrix;
       GB_Hermite_t Hermite;
 
-      memcpy( Matrix.M, GB_Select( GB_MATRIX ).h, sizeof(Matrix.M) );
+      memcpy( Matrix.M, CUAPI_GhostBlock_Host( GB_MATRIX ), sizeof(Matrix.M) );
 
 //    see ELBDM_HermiteInTime()
       const double h      = Weight;
@@ -1081,7 +1287,7 @@ void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickC
         GhostBlock_PotPara[3], GhostBlock_PotPara[4], Const );
 
    if ( NPG > 0  &&  Download )
-   CUDA_CHECK_ERROR(  cudaMemcpyAsync( ( Result == NULL ) ? GB_Select( GB_NEWPOT ).h : Result, d_NewPot, (size_t)8*NPG*CUBE(PS1)*sizeof(real),
+   CUDA_CHECK_ERROR(  cudaMemcpyAsync( ( Result == NULL ) ? CUAPI_GhostBlock_Host( GB_NEWPOT ) : Result, d_NewPot, (size_t)8*NPG*CUBE(PS1)*sizeof(real),
                                        cudaMemcpyDeviceToHost, Stream[0] )  );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
@@ -1147,6 +1353,17 @@ void CUAPI_GhostBlock_Free()
       GB_Memory[t].h    = NULL;
       GB_Memory[t].d    = NULL;
       GB_Memory[t].Size = 0;
+      GB_Memory[t].Used = 0;
+   }
+
+   for (int t=0; t<GB_NBuffer; t++)
+   {
+      if ( GB_Buffer[t] == NULL )   continue;
+
+      CUDA_CHECK_ERROR(  cudaFreeHost    ( GB_Buffer     [t] )  );
+      CUDA_CHECK_ERROR(  cudaEventDestroy( GB_BufferEvent[t] )  );
+
+      GB_Buffer[t] = NULL;
    }
 
    for (int s=0; s<2; s++)

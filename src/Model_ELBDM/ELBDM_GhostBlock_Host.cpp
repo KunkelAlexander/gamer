@@ -375,6 +375,20 @@ void ELBDM_GhostBlock_BeginStep( const int lv, const double TimeNew )
    GB_SkipNow[lv] = false;
    GB_SetKeepCache();
 
+// not enough GPU memory --> store all data on CPU from now on
+//    --> must be done at the beginning of a base-level step since it is not always possible in the middle of a step
+   if ( lv == 0  &&  !GB_SkipDisabled  &&  MPI_NRank == 1  &&  OPT__GHOST_BLOCK >= 3  &&  CUAPI_GhostBlock_LowMemory() )
+   {
+      Aux_Message( stderr, "WARNING : GPU memory is almost full (step %ld) --> also store all data on CPU from now on (slower) !!\n",
+                   Step );
+
+      ELBDM_GhostBlock_SyncAll();
+
+      GB_SkipDisabled = true;
+
+      CUAPI_GhostBlock_FreeMemory();
+   }
+
    if ( Option == 0  ||  GB_SkipDisabled  ||  lv == 0  ||  MPI_NRank != 1  ||  OPT__GHOST_BLOCK < 3  ||  !OPT__ELBDM_KICK_CORR  ||
         !OPT__ELBDM_KDK  ||  !OPT__SELF_GRAVITY  ||  !ELBDM_GhostBlock_Enabled( lv )  ||  ELBDM_REMOVE_MOTION_CM  ||  OPT__RESET_FLUID  ||
         ELBDM_POT_OFFSET != 0.0  ||  OPT__EXT_POT  ||  Poi_UserWorkBeforePoisson_Ptr != NULL  ||  CUAPI_GhostBlock_CacheVersion() != 0  ||
