@@ -353,6 +353,29 @@ CPU is used instead if there is not enough GPU memory and for ghost blocks next 
 both for the potential and for the correction computed by `OPT__ELBDM_KICK_CORR`. It requires about 40 KB of GPU memory per patch on the
 largest refined level in each MPI process. Falls back to 2 if there is not enough GPU memory.
 Results agree with 2 to ~1e-6 (round-off errors in single precision).
+With a single MPI process, 3 also keeps the wave function and the potential on the GPU between the steps.
+Only the patches required by CPU are then copied back. The data on CPU are complete again whenever they are written to disk.
+    * **Environment variables:**
+Set the following variables to 0 to switch off individual parts of 3 for debugging. Results should agree to round-off errors,
+except for `GAMER_FLUID_GPU`, which changes the interpolation of the ghost zones on fluid levels.
+With several MPI processes, pass them on with `mpirun -x NAME=0`.
+
+      | Variable              | Operations on GPU to be switched off                                          |
+      |:---                   |:---                                                                           |
+      | `GAMER_SKIP_HOST`     | keep the data on the GPU between the steps (1: only on the finest wave level) |
+      | `GAMER_SKIP_COVERED`  | skip refined patches that are not adjacent to any evolved patch               |
+      | `GAMER_DEV_COARSE`    | collect the data of the coarser level                                         |
+      | `GAMER_DEV_MID`       | synchronized gravity in the middle of a step                                  |
+      | `GAMER_REGRID_GPU`    | move patches when the grid changes                                            |
+      | `GAMER_ROOT_GPU`      | keep the data on the GPU at the end of a base-level step                      |
+      | `GAMER_FLUID_GPU`     | prepare the ghost zones of fluid levels                                       |
+      | `GAMER_FLAG_GPU`      | evaluate `OPT__FLAG_WAVE_ERROR`                                               |
+
+      `GAMER_CHECK_GHOST_BLOCK=1` compares all input data on the GPU with those prepared by CPU and prints the largest differences (slow).
+      `GAMER_GPU_BLOCKING_WAIT=1` lets CPU threads sleep instead of spin while waiting for the GPU.
+    * **Source files:**
+`src/Model_ELBDM/ELBDM_GhostBlock*.cpp`, shared definitions in `include/ELBDM_GhostBlock.h`, GPU arrays in `src/GPU_API/CUAPI_GhostBlock.cu`,
+and kernels in `src/Model_ELBDM/GPU_ELBDM/CUFLU_ELBDM_GhostBlock.cu`.
     * **Restriction:**
 Only for wave levels with `--wave_scheme=GRAMFE`, periodic boundary conditions, self-gravity,
 [OPT__INT_TIME_HERMITE](#OPT__INT_TIME_HERMITE)=1, [OPT__INT_PHASE](#OPT__INT_PHASE)=0,
