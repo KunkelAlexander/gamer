@@ -155,10 +155,6 @@ static void Matrix_Solve( real s_Pot[], const real Const )
 
 // only the functions above are required by CUFLU_ELBDM_GhostBlock.cu
 #ifndef MATRIX_SOLVE_ONLY
-
-
-
-
 //-------------------------------------------------------------------------------------------------------
 // Function    :  CPU/CUPOT_PoissonSolver_Matrix
 // Description :  Direct Poisson solver for the compact 6th-order Laplacian (POT_STENCIL_ORDER = 6)
@@ -222,42 +218,6 @@ void CPU_PoissonSolver_Matrix  ( const real g_Rho_Array    [][ CUBE(RHO_NXT) ],
 #  endif
 
 } // FUNCTION : CPU/CUPOT_PoissonSolver_Matrix
-
-
-
-
-#ifdef __CUDACC__
-//-------------------------------------------------------------------------------------------------------
-// Function    :  CUPOT_PoissonSolver_MatrixBlock
-// Description :  Same as CUPOT_PoissonSolver_Matrix() but only store the potential inside the patches
-//
-// Note        :  1. For OPT__GHOST_BLOCK = 3 (see CUAPI_GhostBlock_Poisson)
-//-------------------------------------------------------------------------------------------------------
-__global__
-void CUPOT_PoissonSolver_MatrixBlock( const real g_Rho_Array[][ CUBE(RHO_NXT) ], real g_Pot_Array_Out[][ CUBE(PS1) ],
-                                      const real Const )
-{
-
-   __shared__ real s_Pot[ CUBE(PMS_N) ];
-   const int P = blockIdx.x;
-
-   CGPU_LOOP( t, CUBE(PMS_N) )   s_Pot[t] = g_Rho_Array[P][t];
-   __syncthreads();
-
-   Matrix_Solve( s_Pot, Const );
-
-   CGPU_LOOP( t, CUBE(PS1) )
-   {
-      const int i = t % PS1       + RHO_GHOST_SIZE;
-      const int j = t / PS1 % PS1 + RHO_GHOST_SIZE;
-      const int k = t / SQR(PS1)  + RHO_GHOST_SIZE;
-
-      g_Pot_Array_Out[P][t] = s_Pot[ ( k*PMS_N + j )*PMS_N + i ];
-   }
-
-} // FUNCTION : CUPOT_PoissonSolver_MatrixBlock
-#endif // #ifdef __CUDACC__
-
 #endif // #ifndef MATRIX_SOLVE_ONLY
 
 
