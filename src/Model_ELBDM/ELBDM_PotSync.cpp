@@ -33,7 +33,6 @@
 //                       --> do nothing until the end of the step, at which the Poisson equation is solved in all patches
 //                       --> no snapshot; the parent level only requires their density averaged over 2^3 cells (see FarDens[])
 //                       --> move the potential between the two sandglasses by swapping the pointers
-void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List, const char *HostNeed=NULL );
 
 extern int ELBDM_KickCorr_Mode;                    // potential returned by ELBDM_KickCorr_GetPot(): 0/1 --> with/without the correction
 

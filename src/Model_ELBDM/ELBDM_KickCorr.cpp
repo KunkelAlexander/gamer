@@ -44,7 +44,6 @@ real (*ELBDM_KickCorr_Result)[PS1][PS1][PS1] = NULL;
 
 const std::vector<int> *ELBDM_PotSync_GetPatchList( const int lv );
 const std::vector<int> *ELBDM_PotSync_GetEstimated( const int lv );
-void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List, const char *HostNeed=NULL );
 
 // Psi of the real patches stored before changing the patch indices
 struct Store_t
@@ -129,6 +128,10 @@ static Field_t Pool_Malloc( const long Size )
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  Pool_Free
+// Description :  Free an array allocated by Pool_Malloc()
+//-------------------------------------------------------------------------------------------------------
 static void Pool_Free( Field_t Ptr )
 {
 
@@ -193,6 +196,10 @@ static Field_t Pool_Share( Field_t Ptr )
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  Pool_Size
+// Description :  Return the number of patches in the target array; 0 --> not in the pool
+//-------------------------------------------------------------------------------------------------------
 static long Pool_Size( const Field_t Ptr )
 {
 
@@ -204,6 +211,10 @@ static long Pool_Size( const Field_t Ptr )
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  Pool_Delete
+// Description :  Release an array so that Pool_New() can use it again
+//-------------------------------------------------------------------------------------------------------
 static void Pool_Delete( Field_t Ptr )
 {
 
@@ -1776,6 +1787,10 @@ real* ELBDM_KickCorr_PrepareRedistribute( const int lv )
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_KickCorr_GetTable
+// Description :  Return Psi of the target real patch at the current time
+//-------------------------------------------------------------------------------------------------------
 const real* ELBDM_KickCorr_GetTable( const int lv, const int PID )
 {
 

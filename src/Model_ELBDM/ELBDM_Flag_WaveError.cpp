@@ -121,9 +121,9 @@ bool ELBDM_WaveError_GPU( const int lv, const int Buffer, const float (*&Result)
 {
 
 #  ifdef GRAVITY
-   static const bool Disabled = (  getenv( "GAMER_FLAG_GPU" ) != NULL  &&  atoi( getenv( "GAMER_FLAG_GPU" ) ) == 0  );
+   static const bool Enabled = ELBDM_EnvSwitch( "GAMER_FLAG_GPU", true );
 
-   if ( Disabled )   return false;
+   if ( !Enabled )   return false;
 
    return ELBDM_GhostBlock_WaveError( lv, Time[lv], ( OPT__FLAG_WAVE_ERROR == 2 ) ? NTap2 : NTap1,
                                       ( OPT__FLAG_WAVE_ERROR == 2 ) ? Tap2 : Tap1, MIN( MAX( Buffer, 0 ), PS1 ), Result );

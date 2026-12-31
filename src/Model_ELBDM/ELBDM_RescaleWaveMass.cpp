@@ -16,15 +16,16 @@ static long   WM_DumpStep  = -1;             // GAMER_RESCALE_WAVE_MASS_DUMP: st
 
 //-------------------------------------------------------------------------------------------------------
 // Function    :  ELBDM_EnvSwitch
-// Description :  Read an on/off environment variable ("1" = on; unset, empty, or "0" = off; anything else aborts)
+// Description :  Read an on/off environment variable ("1" = on; "0" = off; unset or empty = Default; anything else aborts)
 //-------------------------------------------------------------------------------------------------------
-bool ELBDM_EnvSwitch( const char *Name )
+bool ELBDM_EnvSwitch( const char *Name, const bool Default )
 {
 
    const char *Str = getenv( Name );
 
-   if ( Str == NULL  ||  Str[0] == '\0'  ||  strcmp( Str, "0" ) == 0 )   return false;
-   if ( strcmp( Str, "1" ) == 0 )                                        return true;
+   if ( Str == NULL  ||  Str[0] == '\0' )    return Default;
+   if ( strcmp( Str, "0" ) == 0 )            return false;
+   if ( strcmp( Str, "1" ) == 0 )            return true;
 
    Aux_Error( ERROR_INFO, "environment variable %s = \"%s\" (must be 0 or 1) !!\n", Name, Str );
    return false;
@@ -192,7 +193,7 @@ static double TotalLeafMass()
 void ELBDM_RescaleWaveMass_Init()
 {
 
-   WM_Enabled = ELBDM_EnvSwitch( "GAMER_RESCALE_WAVE_MASS" );
+   WM_Enabled = ELBDM_EnvSwitch( "GAMER_RESCALE_WAVE_MASS", false );
 
    if ( !WM_Enabled )   return;
 

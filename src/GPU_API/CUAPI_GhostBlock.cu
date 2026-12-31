@@ -77,8 +77,6 @@ __global__ void CUPOT_ELBDM_GhostBlock_Solve( real g_PotOut[][ CUBE(PS1) ], cons
                                                const real g_CrsPot[][2][ CUBE(PS1) ], const int g_Nbr[][27], const int NPatch,
                                                const real WO0, const real WN0, const real WO1, const real WN1,
                                                const real RhoSubtract, const real Const );
-__global__ void CUPOT_PoissonSolver_MatrixBlock( const real g_Rho_Array[][ CUBE(RHO_NXT) ], real g_Pot_Array_Out[][ CUBE(PS1) ],
-                                                 const real Const );
 #endif
 __global__ void CUPOT_ELBDM_GhostBlock_KickSource( real g_Src[][ CUBE(PS1) ], const int g_List[], const real g_Pot[][ CUBE(PS1) ],
                                                    const real g_Dens[][ CUBE(PS1) ], const real g_CrsPot[][2][ CUBE(PS1) ],
@@ -109,6 +107,10 @@ struct GB_Array_t
 static GB_Array_t GB_Memory[ GB_NARRAY + GB_NLVARRAY*NLEVEL ] = { };
 static int        GB_Level = -1;     // -1 --> do not distinguish between different levels
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  GB_Select
+// Description :  Return the target array; arrays with the tables of the grid exist once per level
+//-------------------------------------------------------------------------------------------------------
 static GB_Array_t &GB_Select( const int ID )
 {
 
@@ -347,6 +349,11 @@ void *CUAPI_GhostBlock_HostMalloc( const size_t NByte )
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_HostFree
+// Description :  Free an array allocated by CUAPI_GhostBlock_HostMalloc()
+//                --> Return false if it has been allocated in a different way
+//-------------------------------------------------------------------------------------------------------
 bool CUAPI_GhostBlock_HostFree( void *Ptr )
 {
 
@@ -508,6 +515,11 @@ void CUAPI_GhostBlock_Extrapolate( const int ID_New, const int ID_1, const int I
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_WaveError
+// Description :  Predict the error of the wave solver in all patches and copy the results to host
+//                --> See ELBDM_GhostBlock_WaveError()
+//-------------------------------------------------------------------------------------------------------
 void CUAPI_GhostBlock_WaveError( const int NPG, const int NTap, const double Tap[], const int Buffer )
 {
 
@@ -533,6 +545,10 @@ void CUAPI_GhostBlock_WaveError( const int NPG, const int NTap, const double Tap
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_InterpolateDens
+// Description :  Interpolate the density of the parent level for the blocks across coarse-fine boundaries
+//-------------------------------------------------------------------------------------------------------
 void CUAPI_GhostBlock_InterpolateDens( const int NCF, const int Block0, const real MonoCoeff )
 {
 
@@ -657,6 +673,10 @@ void CUAPI_GhostBlock_CombineDens( const int N, const real WO, const real WN )
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_MidStore
+// Description :  Store the wave function at the beginning of a step after the first half-kick
+//-------------------------------------------------------------------------------------------------------
 void CUAPI_GhostBlock_MidStore( const int N, const int lv, const real EtaDt, const bool Fluid )
 {
 
@@ -713,6 +733,10 @@ void CUAPI_GhostBlock_MidFluid( const int N, const int lv, const int Offset, con
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_MidRestrict
+// Description :  Average the density of the son patches in the middle of a step
+//-------------------------------------------------------------------------------------------------------
 void CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset, const int ID_Out, const int ID_Son )
 {
 

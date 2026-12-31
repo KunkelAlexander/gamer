@@ -919,7 +919,7 @@
 #  define GB_LOCALPOS     8
 #  define GB_OLDPOT       9
 #  define GB_GROUP        10       // the following arrays are only for OPT__GHOST_BLOCK = 3
-#  define GB_RHO          11
+#  define GB_MAXMASK      11       // cells to be considered by ELBDM_GhostBlock_MaxPot()
 #  define GB_NEWPOT       12
 #  define GB_KICKSRC      13
 #  define GB_CRSDENS      14
@@ -949,9 +949,7 @@
 #  define GB_WAVEERR      42       // predicted error of the wave solver (see ELBDM_GhostBlock_WaveError())
 #  define GB_PLANE        43       // fluxes required by CPU in two batches (see ELBDM_GhostBlock_SetOutput())
 #  define GB_PLANEIDX     45       // ... and their indices
-#  define GB_MAXMASK      47       // cells to be considered by ELBDM_GhostBlock_MaxPot()
-#  define GB_NARRAY       48
-#  define GB_NPG_BATCH    512      // number of patch groups updated by each launch of the Poisson solver
+#  define GB_NARRAY       47
 #endif
 
 

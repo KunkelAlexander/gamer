@@ -130,8 +130,8 @@ static double MassFactor( const double Target, const double Current, double &Max
 void ELBDM_RefineMass_Init()
 {
 
-   RM_Rescale = OPT__RESCALE_REFINE_MASS  ||  ELBDM_EnvSwitch( "GAMER_RESCALE_REFINE_MASS" );
-   RM_Log     = ELBDM_EnvSwitch( "GAMER_REFINE_MASS_LOG" );
+   RM_Rescale = OPT__RESCALE_REFINE_MASS  ||  ELBDM_EnvSwitch( "GAMER_RESCALE_REFINE_MASS", false );
+   RM_Log     = ELBDM_EnvSwitch( "GAMER_REFINE_MASS_LOG", false );
 
    if ( !RM_Rescale  &&  !RM_Log  &&  !OPT__MASS_LEDGER )  return;
 

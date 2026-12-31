@@ -900,6 +900,12 @@ __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[][ CUBE(PS1) ], const
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_Move
+// Description :  Copy patches from g_List[][1] to g_List[][0] within the same array
+//
+// Note        :  A target must not be the source of any other pair
+//-------------------------------------------------------------------------------------------------------
 __global__ void CUFLU_ELBDM_GhostBlock_Move( real g_Data[][ CUBE(PS1) ], const int g_List[][2], const int NField )
 {
 
@@ -1926,7 +1932,7 @@ void CUPOT_ELBDM_GhostBlock_Source( real g_Rho[][ CUBE(RHO_NXT) ], const int g_G
 
 //-------------------------------------------------------------------------------------------------------
 // Function    :  CUPOT_ELBDM_GhostBlock_Solve
-// Description :  CUPOT_ELBDM_GhostBlock_Source() + CUPOT_PoissonSolver_MatrixBlock()
+// Description :  CUPOT_ELBDM_GhostBlock_Source() + CUPOT_PoissonSolver_Matrix()
 //
 // Note        :  The source term is only stored in shared memory, which avoids writing it to and loading it from the global memory
 //

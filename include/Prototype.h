@@ -742,7 +742,7 @@ real   ELBDM_SetTaylor3Coeff( const real dt, const real dh, const real Eta );
 void   ELBDM_RemoveMotionCM();
 void   ELBDM_DerivedField( real Out[], const real In[], const int FieldID, const int Dir, const int NGhost, const real dh );
 void   ELBDM_RescaleMassError();
-bool   ELBDM_EnvSwitch( const char *Name );
+bool   ELBDM_EnvSwitch( const char *Name, const bool Default );
 double ELBDM_EnvDouble( const char *Name, const double Default );
 bool   ELBDM_IsWaveLevel( const int lv );
 void   ELBDM_RescaleWaveMass_Init();
@@ -761,6 +761,14 @@ void   ELBDM_RefineMass_RemoveSons( const int FaLv, const int FaPID, const int S
 void   ELBDM_RefineMass_End( const int FaLv );
 #ifdef GRAVITY
 const real* ELBDM_KickCorr_GetPot( const int lv, const int Sg, const int PID, real *Work );
+const real* ELBDM_KickCorr_GetArray( const int lv, const int Sg, const int Mode );
+long   ELBDM_KickCorr_GetEpoch( const int lv, const int Sg, const int Mode );
+long   ELBDM_KickCorr_GetRealEpoch( const int lv, const int Sg, const int Mode );
+double ELBDM_KickCorr_GetCoeff( const int lv, const int Sg );
+bool   ELBDM_KickCorr_EnsurePhi( const int lv, const int Sg );
+void   ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int> &List, const char *HostNeed=NULL );
+bool   ELBDM_KickCorr_HostValid( const int lv, const int Sg, const int Mode );
+void   ELBDM_KickCorr_SetHostValid( const int lv );
 void   ELBDM_KickCorr_SetTimeStep( const int lv, const double dt );
 void   ELBDM_KickCorr_PrepareSource( const int lv, const double PrepTime, const double Const,
                                      real Src[][RHO_NXT][RHO_NXT][RHO_NXT], const int NPG, const int *PID0_List );
