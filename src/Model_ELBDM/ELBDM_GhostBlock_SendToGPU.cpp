@@ -361,11 +361,14 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
 // --> try again if the memory is occupied by the data that are not stored on CPU
    static int NBlock_Failed = __INT_MAX__;
 
+   const int    CrsPsi  = GB_CrsPsiID( lv );
+   const size_t CrsSize = GB_FIELD_SIZE( CrsPsi )*sizeof(real);
+
    const bool Success = (  NBlock < NBlock_Failed  &&
                            CUAPI_GhostBlock_Allocate( GB_BLK,      ( PoiOnly ) ? 0 : 3*NBlock*BlockSize        )  &&
                            CUAPI_GhostBlock_Allocate( GB_DENS,       NBlock*BlockSize                          )  &&
                            CUAPI_GhostBlock_Allocate( GB_TABLE,    (size_t)GB.NPG*GB_NTABLE*sizeof(int)        )  &&
-                           CUAPI_GhostBlock_Allocate( GB_CRSPSI,   ( NoPsi ) ? 0 : 4*NSlotPsi*BlockSize        )  &&
+                           CUAPI_GhostBlock_Allocate( CrsPsi,      ( NoPsi ) ? 0 : 4*NSlotPsi*CrsSize          )  &&
                            CUAPI_GhostBlock_Allocate( GB_CRSPOT,   2*NSlot*BlockSize                           )  &&
                            CUAPI_GhostBlock_Allocate( GB_NBR,      (size_t)NCenter*27*sizeof(int)              )  &&
                            CUAPI_GhostBlock_Allocate( GB_CF,       (size_t)GB.NCF*2*sizeof(int)                )  &&
@@ -480,7 +483,7 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
                   break;
                }
 
-         DevCrsPsi = GB_SendBlock( GB_CRSPSI, List, 2*IntTime, 4, 2, [&]( const int n, real *Data )
+         DevCrsPsi = GB_SendBlock( CrsPsi, List, 2*IntTime, 4, 2, [&]( const int n, real *Data )
             {
                memcpy( Data, amr->patch[ CrsFluSg[IntTime] ][FaLv][ SL.RealPID[n] ]->fluid[REAL], 2*BlockSize );
             }  );
@@ -501,10 +504,10 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
 
       for (int t=0; t<2; t++)
          if ( !OneCrsPsi  ||  t == IntTime )
-         GB_PackAndSend( GB_CRSPSI, 2*BlockSize, 0, NSlotPsi, [&]( const int n, real *Data )
+         GB_PackAndSend( CrsPsi, 2*BlockSize, 0, NSlotPsi, [&]( const int n, real *Data )
             {
                memcpy( Data, amr->patch[ CrsFluSg[t] ][FaLv][ SL.PID[n] ]->fluid[FaField0], 2*BlockSize );
-            }, 2*t*BlockSize, 4*BlockSize );
+            }, 2*t*CrsSize, 4*CrsSize );
    }
 
    if ( NewSlot )

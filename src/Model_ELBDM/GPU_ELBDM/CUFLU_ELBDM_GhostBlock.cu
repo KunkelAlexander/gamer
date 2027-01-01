@@ -235,7 +235,7 @@ real GB_CoarsePot( const real g_CrsPot[][2][ CUBE(PS1) ], const int i, const int
 //-------------------------------------------------------------------------------------------------------
 __global__
 void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1) ], real g_Dens[][ CUBE(PS1) ],
-                                            const real g_CrsPsi[][2][2][ CUBE(PS1) ], const real g_CrsPot[][2][ CUBE(PS1) ],
+                                            const real g_CrsPsi[][2][2][GB_PACKED_SIZE], const real g_CrsPot[][2][ CUBE(PS1) ],
                                             const int g_Nbr[][27], const int g_CF[][2], const GB_Matrix_t Matrix,
                                             const GB_Hermite_t Hermite, const int Block0, const int IntTime )
 {
@@ -259,8 +259,8 @@ void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1) ], real g
    {
       COARSE_LOOP( n )
       {
-         s_Psi[0][n] = g_CrsPsi[Slot][IntTime][0][Cell];
-         s_Psi[1][n] = g_CrsPsi[Slot][IntTime][1][Cell];
+         s_Psi[0][n] = GB_UNPACK( g_CrsPsi[Slot][IntTime][0], Cell );
+         s_Psi[1][n] = GB_UNPACK( g_CrsPsi[Slot][IntTime][1], Cell );
       }
    }
 
@@ -287,7 +287,7 @@ void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1) ], real g
 
             COARSE_LOOP( n )
             {
-               const real Psi = g_CrsPsi[Slot][t][v][Cell];
+               const real Psi = GB_UNPACK( g_CrsPsi[Slot][t][v], Cell );
 
                s_Crs   [n]  = Psi;
                s_Psi[v][n] += H*Psi;
@@ -322,7 +322,7 @@ void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1) ], real g
 
                if ( !Valid )
                for (int v=0; v<2; v++)
-                  s_Psi[v][n] = ( (real)1.0 - Hermite.Weight )*g_CrsPsi[Slot][0][v][Cell] + Hermite.Weight*g_CrsPsi[Slot][1][v][Cell];
+                  s_Psi[v][n] = ( (real)1.0 - Hermite.Weight )*GB_UNPACK( g_CrsPsi[Slot][0][v], Cell ) + Hermite.Weight*GB_UNPACK( g_CrsPsi[Slot][1][v], Cell );
             }
          }
 
@@ -891,21 +891,28 @@ __global__ void CUFLU_ELBDM_GhostBlock_Gather( real g_Out[], const real g_In[], 
    const long Out = (long)blockIdx.x*Stride_Out + Offset_Out;
    const long In  = (long)( ( g_List == NULL ) ? blockIdx.x : g_List[ blockIdx.x ] )*Stride_In + Offset_In;
 
-// 1/2: unpack/pack a single field (see GB_IS_PACKED() in Macro.h)
+// 1/2: unpack/pack all fields (see GB_IS_PACKED() in Macro.h)
    if ( Mode == 2 )
    {
       __shared__ real s_Data[ CUBE(PS1) ];
       __shared__ real s_Ext [2][256];
 
-      for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   s_Data[t] = g_In[ In*CUBE(PS1) + t ];
+      for (int v=0; v<NField; v++)
+      {
+         for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   s_Data[t] = g_In[ (In+v)*CUBE(PS1) + t ];
 
-      __syncthreads();
+         __syncthreads();
 
-      GB_Pack( g_Out + Out*GB_PACKED_SIZE, s_Data, s_Ext );
+         GB_Pack( g_Out + (Out+v)*GB_PACKED_SIZE, s_Data, s_Ext );
+
+         __syncthreads();
+      }
    }
 
    else if ( Mode == 1 )
-      for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Out[ Out*CUBE(PS1) + t ] = GB_UNPACK( g_In + In*GB_PACKED_SIZE, t );
+      for (int v=0; v<NField; v++)
+      for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+         g_Out[ (Out+v)*CUBE(PS1) + t ] = GB_UNPACK( g_In + (In+v)*GB_PACKED_SIZE, t );
 
    else
       for (int v=0; v<NField; v++)
@@ -915,13 +922,16 @@ __global__ void CUFLU_ELBDM_GhostBlock_Gather( real g_Out[], const real g_In[], 
 
 
 
-__global__ void CUFLU_ELBDM_GhostBlock_GatherPsi( real g_Out[][2][2][ CUBE(PS1) ], const real g_Psi[][2][ CUBE(PS1) ],
+__global__ void CUFLU_ELBDM_GhostBlock_GatherPsi( real g_Out[], const real g_Psi[][2][ CUBE(PS1) ],
                                                   const real g_Phi[][GB_PACKED_SIZE], const real g_Corr[][GB_PACKED_SIZE], const int g_List[],
-                                                  const int Loc, const real EtaDt, const real C )
+                                                  const int Offset, const int Stride, const real EtaDt, const real C, const bool Pack )
 {
 
-   const int B = blockIdx.x;
-   const int P = g_List[B];
+   const long Out = (long)blockIdx.x*Stride + Offset;
+   const int  P   = g_List[ blockIdx.x ];
+
+   __shared__ real s_Psi[2][ CUBE(PS1) ];
+   __shared__ real s_Ext[2][256];
 
    for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
    {
@@ -930,8 +940,8 @@ __global__ void CUFLU_ELBDM_GhostBlock_GatherPsi( real g_Out[][2][2][ CUBE(PS1) 
 
       if ( EtaDt == (real)0.0 )
       {
-         g_Out[B][Loc][0][t] = Re;
-         g_Out[B][Loc][1][t] = Im;
+         s_Psi[0][t] = Re;
+         s_Psi[1][t] = Im;
       }
 
       else
@@ -940,9 +950,22 @@ __global__ void CUFLU_ELBDM_GhostBlock_GatherPsi( real g_Out[][2][2][ CUBE(PS1) 
          const real Cos   = COS( Phase );
          const real Sin   = SIN( Phase );
 
-         g_Out[B][Loc][0][t] = Cos*Re + Sin*Im;
-         g_Out[B][Loc][1][t] = Cos*Im - Sin*Re;
+         s_Psi[0][t] = Cos*Re + Sin*Im;
+         s_Psi[1][t] = Cos*Im - Sin*Re;
       }
+   }
+
+   for (int v=0; v<2; v++)
+   {
+      if ( !Pack )
+      {
+         for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Out[ (Out+v)*CUBE(PS1) + t ] = s_Psi[v][t];
+         continue;
+      }
+
+      __syncthreads();
+
+      GB_Pack( g_Out + (Out+v)*GB_PACKED_SIZE, s_Psi[v], s_Ext );
    }
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_GatherPsi
@@ -1181,7 +1204,7 @@ real GB_MidD2( const real *F, const int s, const int c, const bool OneSided )
 //                Weight   : Target time normalized to 0/1 at the beginning/end of the step
 //                EtaDt, C : Kick by exp( -i*EtaDt*( Phi - C*Corr ) )
 //-------------------------------------------------------------------------------------------------------
-__global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][ CUBE(PS1) ],
+__global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][GB_PACKED_SIZE],
                                                 const real g_Old[][2][GB_PACKED_SIZE], const real g_New[][2][ CUBE(PS1) ],
                                                 const real g_Phi[][GB_PACKED_SIZE], const real g_Corr[][GB_PACKED_SIZE], const int g_List[][8],
                                                 const real H0, const real H1, const real DK0, const real DK1, const real Weight,
@@ -1194,7 +1217,9 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real
    const int PID  = g_List[B][0];
    const int Type = g_List[B][7];
 
-   __shared__ real s_F[2][ (PS1+6)*(PS1+6)*(PS1+6) ];
+   __shared__ real s_F  [2][ (PS1+6)*(PS1+6)*(PS1+6) ];
+   __shared__ real s_Psi[2][ CUBE(PS1) ];
+   __shared__ real s_Ext[2][256];
 
    if ( Type == 2 )
    {
@@ -1256,15 +1281,19 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real
          const real Phase = EtaDt*( GB_UNPACK( g_Phi[PID], t ) - C*GB_UNPACK( g_Corr[PID], t ) );
          const real Cos   = COS( Phase );
          const real Sin   = SIN( Phase );
-         const real Re1   = Cos*Re + Sin*Im;
-         const real Im1   = Cos*Im - Sin*Re;
 
-         for (int m=0; m<2; m++)
-         {
-            g_Crs[B][m][0][t] = Re1;
-            g_Crs[B][m][1][t] = Im1;
-         }
+         s_Psi[0][t] = Cos*Re + Sin*Im;
+         s_Psi[1][t] = Cos*Im - Sin*Re;
       }
+   }
+
+   if ( g_Dens == NULL )
+   for (int m=0; m<2; m++)
+   for (int v=0; v<2; v++)
+   {
+      __syncthreads();
+
+      GB_Pack( g_Crs[B][m][v], s_Psi[v], s_Ext );
    }
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_MidWave

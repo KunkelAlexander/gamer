@@ -1845,46 +1845,51 @@ void ELBDM_PotSync_FillHost( const int lv )
 
    const int  Sg        = amr->FluSg[lv];
    const long BlockSize = CUBE(PS1)*sizeof(real);
-   int        N;
+   int        N, NAll = 1;
    const int *PID, *RealPID;
-   const real (*Data)[4][ CUBE(PS1) ] = (const real (*)[4][ CUBE(PS1) ])ELBDM_GhostBlock_GetSlotPsi( lv+1, amr->FluSgTime[lv][Sg], N, PID, RealPID );
 
-   if ( Data == NULL )
-      Aux_Error( ERROR_INFO, "wave function on GPU has been lost (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", lv );
-
-// do not overwrite the results at the end of the step
-   if ( Middle )
-   for (int m=0; m<2; m++)
-   for (int n=0; n<N; n++)
+   for (int Begin=0; Begin<NAll; Begin+=N)
    {
-      const int P = ( m == 0 ) ? PID[n] : RealPID[n];
+      const real (*Data)[2][ CUBE(PS1) ] = (const real (*)[2][ CUBE(PS1) ])ELBDM_GhostBlock_GetSlotPsi( lv+1, amr->FluSgTime[lv][Sg], Begin, N, NAll,
+                                                                                                        PID, RealPID );
 
-      if ( State_X[lv][P] == NULL  ||  amr->patch[Sg][lv][P]->fluid != State_X[lv][P] )   continue;
+      if ( Data == NULL )
+         Aux_Error( ERROR_INFO, "wave function on GPU has been lost (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", lv );
 
-      amr->patch[Sg][lv][P]->fluid = new real [NCOMP_TOTAL][PS1][PS1][PS1];
-   }
-
-#  pragma omp parallel for schedule( static )
-   for (int n=0; n<N; n++)
-   for (int m=0; m<2; m++)
-   {
-      const int P = ( m == 0 ) ? PID[n] : RealPID[n];
-
-      if ( amr->patch[Sg][lv][P]->fluid == NULL  ||  ( m == 1 && P == PID[n] ) )   continue;
-
-      Fluid_t F = amr->patch[Sg][lv][P]->fluid;
-
-//    fluid level: density and phase
-      if ( !amr->use_wave_flag[lv] )
+//    do not overwrite the results at the end of the step
+      if ( Middle )
+      for (int m=0; m<2; m++)
+      for (int n=0; n<N; n++)
       {
-         memcpy( F[DENS], Data[n][0], 2*BlockSize );
-         continue;
+         const int P = ( m == 0 ) ? PID[n] : RealPID[n];
+
+         if ( State_X[lv][P] == NULL  ||  amr->patch[Sg][lv][P]->fluid != State_X[lv][P] )   continue;
+
+         amr->patch[Sg][lv][P]->fluid = new real [NCOMP_TOTAL][PS1][PS1][PS1];
       }
 
-      memcpy( F[REAL], Data[n][0], 2*BlockSize );
+#     pragma omp parallel for schedule( static )
+      for (int n=0; n<N; n++)
+      for (int m=0; m<2; m++)
+      {
+         const int P = ( m == 0 ) ? PID[n] : RealPID[n];
 
-      for (int t=0; t<CUBE(PS1); t++)  F[DENS][0][0][t] = SQR( Data[n][0][t] ) + SQR( Data[n][1][t] );
-   }
+         if ( amr->patch[Sg][lv][P]->fluid == NULL  ||  ( m == 1 && P == PID[n] ) )   continue;
+
+         Fluid_t F = amr->patch[Sg][lv][P]->fluid;
+
+//       fluid level: density and phase
+         if ( !amr->use_wave_flag[lv] )
+         {
+            memcpy( F[DENS], Data[n][0], 2*BlockSize );
+            continue;
+         }
+
+         memcpy( F[REAL], Data[n][0], 2*BlockSize );
+
+         for (int t=0; t<CUBE(PS1); t++)  F[DENS][0][0][t] = SQR( Data[n][0][t] ) + SQR( Data[n][1][t] );
+      }
+   } // for (int Begin=0; Begin<NAll; Begin+=N)
 
 } // FUNCTION : ELBDM_PotSync_FillHost
 

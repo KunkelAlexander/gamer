@@ -138,6 +138,19 @@ struct GhostBlockPot_t
 extern GhostBlockPot_t GB_Pot[NLEVEL];
 
 
+// array storing the wave function or density and phase of the coarse patches required by level "lv"
+static inline int GB_CrsPsiID( const int lv )
+{
+
+#  if ( ELBDM_SCHEME == ELBDM_HYBRID )
+   return ( amr->use_wave_flag[lv-1] ) ? GB_CRSWAVE : GB_CRSPSI;
+#  else
+   return GB_CRSWAVE;
+#  endif
+
+} // FUNCTION : GB_CrsPsiID
+
+
 // patches stored on CPU (see GB_GetHostPatch())
 struct HostPatch_t
 {
@@ -356,15 +369,16 @@ static inline void GB_Pack( const real In[], real Out[] )
 
 
 template <typename Pack_t>
-static inline void GB_PackBlock( const int ID, const int B, const Pack_t &Pack, real *Data )
+static inline void GB_PackBlock( const int ID, const int NField, const int B, const Pack_t &Pack, real *Data )
 {
 
    if ( GB_IS_PACKED( ID ) )
    {
-      real Corr[ CUBE(PS1) ] = { (real)0.0 };
+      real Work[ 2*CUBE(PS1) ] = { (real)0.0 };    // assuming NField <= 2
 
-      Pack( B, Corr );
-      GB_Pack( Corr, Data );
+      Pack( B, Work );
+
+      for (int v=0; v<NField; v++)  GB_Pack( Work + v*CUBE(PS1), Data + v*GB_PACKED_SIZE );
    }
 
    else
@@ -383,7 +397,7 @@ static inline void GB_PackBlock( const int ID, const int B, const Pack_t &Pack, 
 //                2. The order of all operations on the stream is the same as when sending all data at once
 //
 // Parameter   :  ID         : Target array
-//                BlockSize  : Size of one block in bytes
+//                BlockSize  : Size of one block in bytes before packing (see GB_IS_PACKED() in Macro.h)
 //                Begin, End : Range of the blocks
 //                Pack       : Function storing the data of the target block
 //                Offset     : Location of the first block (Begin = 0) in bytes
@@ -394,7 +408,9 @@ static void GB_PackAndSend( const int ID, size_t BlockSize, const int Begin, con
                             const size_t Offset=0, size_t Stride=0 )
 {
 
-   if ( GB_IS_PACKED( ID ) )    BlockSize = GB_PACKED_SIZE*sizeof(real);
+   const int NField = BlockSize/( CUBE(PS1)*sizeof(real) );
+
+   if ( GB_IS_PACKED( ID ) )    BlockSize = NField*GB_PACKED_SIZE*sizeof(real);
 
    const int Chunk = GB_BUFFER_SIZE/BlockSize;
 
@@ -406,7 +422,7 @@ static void GB_PackAndSend( const int ID, size_t BlockSize, const int Begin, con
       char *Buffer = (char *)CUAPI_GhostBlock_GetBuffer();
 
 #     pragma omp parallel for schedule( static )
-      for (int B=B0; B<B1; B++)  GB_PackBlock( ID, B, Pack, (real *)( Buffer + (size_t)( B - B0 )*BlockSize ) );
+      for (int B=B0; B<B1; B++)  GB_PackBlock( ID, NField, B, Pack, (real *)( Buffer + (size_t)( B - B0 )*BlockSize ) );
 
       CUAPI_GhostBlock_SendBuffer( ID, Offset + B0*Stride, BlockSize, Stride, B1-B0 );
    }
@@ -448,7 +464,7 @@ static void GB_PackAndSendRange( const int ID, const int NField, const std::vect
    if (  (size_t)N >= Range.size()*Chunk/4  ||  !CUAPI_GhostBlock_Allocate( GB_BUFFER, GB_BUFFER_SIZE )  )
    {
       for (size_t t=0; t<Range.size(); t++)
-         GB_PackAndSend( ID, BlockSize, MAX( Range[t].first, Begin ), MIN( Range[t].second, End ), Pack );
+         GB_PackAndSend( ID, NField*CUBE(PS1)*sizeof(real), MAX( Range[t].first, Begin ), MIN( Range[t].second, End ), Pack );
 
       return;
    }
@@ -465,7 +481,7 @@ static void GB_PackAndSendRange( const int ID, const int NField, const std::vect
       {
          Idx[n-N0] = List[n];
 
-         GB_PackBlock( ID, List[n], Pack, (real *)( Buffer + (size_t)( n - N0 )*BlockSize ) );
+         GB_PackBlock( ID, NField, List[n], Pack, (real *)( Buffer + (size_t)( n - N0 )*BlockSize ) );
       }
 
       CUAPI_GhostBlock_ScatterBuffer( ID, NField, N1-N0, DataSize );
@@ -513,7 +529,7 @@ static bool GB_SendBlock( const int ID, const std::vector<int> &List, const int 
    {
       h_Idx[t] = List[t];
 
-      GB_PackBlock( ID, List[t], Pack, h_Data + (size_t)t*Size );
+      GB_PackBlock( ID, NField, List[t], Pack, h_Data + (size_t)t*Size );
    }
 
    CUAPI_GhostBlock_Send( GB_STAGE,    0, N*BlockSize );

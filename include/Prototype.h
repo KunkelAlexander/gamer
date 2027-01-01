@@ -534,7 +534,8 @@ int  ELBDM_GhostBlock_MidState( const int lv );
 bool ELBDM_GhostBlock_DevSlot( const int lv );
 void ELBDM_GhostBlock_MidEnd( const int lv );
 const real *ELBDM_GhostBlock_MidAverage( const int lv, const std::vector<int> &List );
-const real *ELBDM_GhostBlock_GetSlotPsi( const int lv, const double Time, int &NSlot, const int *&PID, const int *&RealPID );
+const real *ELBDM_GhostBlock_GetSlotPsi( const int lv, const double Time, const int Begin, int &NSlot, int &NAll, const int *&PID,
+                                         const int *&RealPID );
 void ELBDM_PotSync_FillHost( const int lv );
 bool ELBDM_GhostBlock_SkipHost( const int lv );
 bool ELBDM_GhostBlock_HostStale( const int lv );
@@ -873,7 +874,8 @@ void  CUAPI_GhostBlock_Average( const int N, const bool Old, const bool UsePsi )
 void  CUAPI_GhostBlock_Gather( const int N, const int ID_List, const int ID_Out, const int lv_Out, const int Offset_Out, const int Stride_Out,
                                const int ID_In, const int lv_In, const int Offset_In, const int Stride_In, const int NField );
 void  CUAPI_GhostBlock_Unpack( const int N, const int ID_Out, const int ID_In, const int First );
-void  CUAPI_GhostBlock_GatherPsi( const int N, const int lv, const int Loc, const int ID_Corr, const real EtaDt, const real C );
+void  CUAPI_GhostBlock_GatherPsi( const int N, const int lv, const int Begin, const int ID_Out, const int Offset, const int Stride,
+                                  const int ID_Corr, const real EtaDt, const real C );
 void  CUAPI_GhostBlock_GatherDens( const int N, const int lv );
 void  CUAPI_GhostBlock_PsiToDens( const int NReal );
 void  CUAPI_GhostBlock_CombineDens( const int N, const real WO, const real WN );

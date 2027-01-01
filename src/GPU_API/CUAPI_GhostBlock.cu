@@ -8,7 +8,7 @@
 
 // data layout: see CUFLU_ELBDM_GhostBlock.cu
 __global__ void CUFLU_ELBDM_GhostBlock_InterpolatePsi( real g_Blk[][3][ CUBE(PS1) ], real g_Dens[][ CUBE(PS1) ],
-                                                       const real g_CrsPsi[][2][2][ CUBE(PS1) ], const real g_CrsPot[][2][ CUBE(PS1) ],
+                                                       const real g_CrsPsi[][2][2][GB_PACKED_SIZE], const real g_CrsPot[][2][ CUBE(PS1) ],
                                                        const int g_Nbr[][27], const int g_CF[][2], const GB_Matrix_t Matrix,
                                                        const GB_Hermite_t Hermite, const int Block0, const int IntTime );
 __global__ void CUFLU_ELBDM_GhostBlock_InterpolateFluid( real g_Blk[][3][ CUBE(PS1) ], real g_Dens[][ CUBE(PS1) ], int g_Bad[],
@@ -24,16 +24,16 @@ __global__ void CUFLU_ELBDM_GhostBlock_LoadBlock( real g_Blk[][3][ CUBE(PS1) ], 
 __global__ void CUFLU_ELBDM_GhostBlock_Gather( real g_Out[], const real g_In[], const int g_List[],
                                                const int Offset_Out, const int Stride_Out, const int Offset_In, const int Stride_In,
                                                const int NField, const int Size, const int Mode );
-__global__ void CUFLU_ELBDM_GhostBlock_GatherPsi( real g_Out[][2][2][ CUBE(PS1) ], const real g_Psi[][2][ CUBE(PS1) ],
+__global__ void CUFLU_ELBDM_GhostBlock_GatherPsi( real g_Out[], const real g_Psi[][2][ CUBE(PS1) ],
                                                   const real g_Phi[][GB_PACKED_SIZE], const real g_Corr[][GB_PACKED_SIZE], const int g_List[],
-                                                  const int Loc, const real EtaDt, const real C );
+                                                  const int Offset, const int Stride, const real EtaDt, const real C, const bool Pack );
 __global__ void CUFLU_ELBDM_GhostBlock_GatherDens( real g_Out[][2][GB_PACKED_SIZE], const real g_Blk[][3][ CUBE(PS1) ], const int g_List[] );
 __global__ void CUFLU_ELBDM_GhostBlock_CombineDens( real g_Out[][ CUBE(PS1) ], const real g_In[][2][GB_PACKED_SIZE], const real WO, const real WN );
 __global__ void CUFLU_ELBDM_GhostBlock_Move( real g_Data[], const int g_List[][2], const int NField, const int Size );
 __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[], const real g_In[], const int g_List[],
                                                 const int Offset, const int Stride, const int NField, const int Size );
 __global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt, const bool Fluid );
-__global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][ CUBE(PS1) ],
+__global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][GB_PACKED_SIZE],
                                                 const real g_Old[][2][GB_PACKED_SIZE], const real g_New[][2][ CUBE(PS1) ],
                                                 const real g_Phi[][GB_PACKED_SIZE], const real g_Corr[][GB_PACKED_SIZE], const int g_List[][8],
                                                 const real H0, const real H1, const real DK0, const real DK1, const real Weight,
@@ -136,6 +136,7 @@ static GB_Array_t &GB_Select( const int ID )
       case GB_FARPHI  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 22 ];
       case GB_MAXMASK : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 23 ];
       case GB_BUFPID  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 20 ];
+      case GB_CRSWAVE :
       case GB_CRSPSI  : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 15 ];
       case GB_SLOTPID : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 16 ];
       case GB_DEVDENS : return GB_Memory[ GB_NARRAY + GB_NLVARRAY*GB_Level + 17 ];
@@ -544,7 +545,7 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte )
 //        --> not allowed if some of the data are not stored on CPU (see ELBDM_GhostBlock_BeginStep())
 //        --> only for the input data of the solvers, which are allocated before checking which data are on GPU
 //            --> other operations are done by CPU instead if there is not enough memory
-   const bool IsInput = ( ID == GB_BLK     ||  ID == GB_DENS     ||  ID == GB_CRSPSI  ||  ID == GB_CRSPOT  ||
+   const bool IsInput = ( ID == GB_BLK     ||  ID == GB_DENS     ||  ID == GB_CRSPSI  ||  ID == GB_CRSWAVE  ||  ID == GB_CRSPOT  ||
                           ID == GB_NEWPOT  ||  ID == GB_CRSDENS  ||  ID == GB_KICKSRC  ||  ID == GB_WORK  );
    const int  NTry    = ( IsInput  &&  !GhostBlock_KeepCache ) ? 4 : 3;
 
@@ -1033,16 +1034,18 @@ void CUAPI_GhostBlock_Unpack( const int N, const int ID_Out, const int ID_In, co
 
 
 
-void CUAPI_GhostBlock_GatherPsi( const int N, const int lv, const int Loc, const int ID_Corr, const real EtaDt, const real C )
+// patches [Begin ... Begin+N-1] in GB_SLOTPID; results are stored in either GB_CRSWAVE or GB_STAGE
+void CUAPI_GhostBlock_GatherPsi( const int N, const int lv, const int Begin, const int ID_Out, const int Offset, const int Stride,
+                                 const int ID_Corr, const real EtaDt, const real C )
 {
 
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_GatherPsi <<< N, 256, 0, Stream[0] >>>
-      ( (real (*)[2][2][ CUBE(PS1) ])GB_DeviceLv( GB_CRSPSI,  lv+1 ),
-        (real (*)   [2][ CUBE(PS1) ])GB_DeviceLv( GB_WAVEPSI, lv   ),
+      ( (real  *                       )GB_DeviceLv( ID_Out,     lv+1 ),
+        (real (*)   [2][ CUBE(PS1) ]   )GB_DeviceLv( GB_WAVEPSI, lv   ),
         (real (*)      [GB_PACKED_SIZE])GB_DeviceLv( GB_LVPHI,   lv   ),
         (real (*)      [GB_PACKED_SIZE])GB_DeviceLv( ID_Corr,    lv   ),
-        (int   *                    )GB_DeviceLv( GB_SLOTPID, lv+1 ), Loc, EtaDt, C );
+        (int   *                       )GB_DeviceLv( GB_SLOTPID, lv+1 ) + Begin, Offset, Stride, EtaDt, C, GB_IS_PACKED( ID_Out ) );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
@@ -1128,7 +1131,7 @@ void CUAPI_GhostBlock_MidWave( const int N, const int lv, const int Offset, cons
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_MidWave <<< N, 256, 0, Stream[0] >>>
       ( ( Psi ) ? NULL : (real (*)[ CUBE(PS1) ])GB_DeviceLv( GB_DENS, lv ),
-        ( Psi ) ? (real (*)[2][2][ CUBE(PS1) ])GB_DeviceLv( GB_CRSPSI, lv+1 ) : NULL,
+        ( Psi ) ? (real (*)[2][2][GB_PACKED_SIZE])GB_DeviceLv( GB_CRSWAVE, lv+1 ) : NULL,
         (real (*)[2][GB_PACKED_SIZE])GB_DeviceLv( GB_MIDPSI,  lv ),
         (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_WAVEPSI, lv ),
         (real (*)   [GB_PACKED_SIZE])GB_DeviceLv( GB_LVPHI,   lv ),
@@ -1479,7 +1482,7 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
       Hermite.Weight    = h;
 
       CUFLU_ELBDM_GhostBlock_InterpolatePsi <<< NCF, 144, 0, Stream[0] >>>
-         ( ( Psi )?d_Blk:NULL, ( Dens )?d_Dens:NULL, d_CrsPsi, d_CrsPot, d_Nbr, d_CF, Matrix, Hermite, Block0, IntTime );
+         ( ( Psi )?d_Blk:NULL, ( Dens )?d_Dens:NULL, (real (*)[2][2][GB_PACKED_SIZE])GB_Select( GB_CRSWAVE ).d, d_CrsPot, d_Nbr, d_CF, Matrix, Hermite, Block0, IntTime );
    }
 
    if ( NCF > 0  &&  Pot )

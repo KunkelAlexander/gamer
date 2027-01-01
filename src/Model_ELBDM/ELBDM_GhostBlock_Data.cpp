@@ -977,7 +977,7 @@ void GB_SendCoarsePot( const int lv, const int Mode )
 bool GB_PrepareSlot( const int lv )
 {
 
-   const size_t BlockSize = CUBE(PS1)*sizeof(real);
+   const int CrsPsi = GB_CrsPsiID( lv );
 
    ELBDM_GhostBlock_SetTable( lv );
    GB_SetSlot( lv );
@@ -987,7 +987,7 @@ bool GB_PrepareSlot( const int lv )
    CUAPI_GhostBlock_SetLevel( lv );
 
    const bool Success = (  SendSlotPID( lv )  &&
-                           CUAPI_GhostBlock_Allocate( GB_CRSPSI,  4*SL.NSlotPsi*BlockSize )  &&
+                           CUAPI_GhostBlock_Allocate( CrsPsi,     (size_t)4*SL.NSlotPsi*GB_FIELD_SIZE( CrsPsi )*sizeof(real) )  &&
                            CUAPI_GhostBlock_Allocate( GB_DEVDENS, (size_t)2*SL.NSlot*GB_FIELD_SIZE( GB_DEVDENS )*sizeof(real) )  );
 
    CUAPI_GhostBlock_SetLevel( lv-1 );
@@ -1020,6 +1020,27 @@ bool GB_PrepareSlot( const int lv )
 //
 // Return      :  GB_GatherPsi() : true/false --> available/not available
 //-------------------------------------------------------------------------------------------------------
+// whether the wave function of the parent level including the kick can be computed from GB_WAVEPSI
+static bool FindKickedPsi( const int lv, const double Time, int &SlotC )
+{
+
+   const int            FaLv = lv - 1;
+   const GhostBlockPsi_t &W  = GB_Psi[FaLv];
+
+   if ( W.State != 2  ||  W.N != amr->NPatchComma[FaLv][1]  ||  W.Cache != CUAPI_GhostBlock_CacheVersion()  ||
+        !Mis_CompareRealValue( Time, W.Time, NULL, false )  ||  W.Hash != GB_GetFlag( FaLv ).Hash  )    return false;
+
+   const int PotSg = amr->PotSg[FaLv];
+   const int SlotP = GB_FindPotSg( FaLv, PotSg, 1 );
+
+   SlotC = GB_FindPotSg( FaLv, PotSg, 2 );
+
+   return !( SlotP < 0  ||  SlotC < 0  ||  IsExtra( lv, SlotP )  ||  IsExtra( lv, SlotC ) );
+
+} // FUNCTION : FindKickedPsi
+
+
+
 bool GB_GatherPsi( const int lv, const int Loc, const double Time )
 {
 
@@ -1041,16 +1062,11 @@ bool GB_GatherPsi( const int lv, const int Loc, const double Time )
 // middle of a step on the parent level
    if ( GB_Mid[FaLv].State == 1 )      return GB_MidPsi( FaLv, Time );
 
-   if ( W.State != 2  ||  W.N != amr->NPatchComma[FaLv][1]  ||  W.Cache != CUAPI_GhostBlock_CacheVersion()  ||
-        !Mis_CompareRealValue( Time, W.Time, NULL, false )  ||  W.Hash != GB_GetFlag( FaLv ).Hash  )    return false;
+   int SlotC;
 
-   const int PotSg  = amr->PotSg[FaLv];
-   const int SlotP  = GB_FindPotSg( FaLv, PotSg, 1 );
-   const int SlotC  = GB_FindPotSg( FaLv, PotSg, 2 );
+   if ( !FindKickedPsi( lv, Time, SlotC ) )  return false;
 
-   if ( SlotP < 0  ||  SlotC < 0  ||  IsExtra( lv, SlotP )  ||  IsExtra( lv, SlotC ) )   return false;
-
-   CUAPI_GhostBlock_GatherPsi( SL.NSlotPsi, FaLv, Loc, GB_LVPHI+SlotC, (real)( ELBDM_ETA*W.KickDt ), (real)W.KickC );
+   CUAPI_GhostBlock_GatherPsi( SL.NSlotPsi, FaLv, 0, GB_CRSWAVE, 2*Loc, 4, GB_LVPHI+SlotC, (real)( ELBDM_ETA*W.KickDt ), (real)W.KickC );
 
    SL.PsiTime[Loc] = Time;
 
@@ -1079,12 +1095,12 @@ void GB_KeepOldCoarse( const int lv, const double Time, const int FluSg )
    for (int t=0; t<2; t++)    SL.PsiTime[t] = SL.DensTime[t] = NULL_REAL;
 
    if (  SendSlotPID( SonLv )  &&
-         CUAPI_GhostBlock_Allocate( GB_CRSPSI,  4*SL.NSlotPsi*BlockSize )  &&
+         CUAPI_GhostBlock_Allocate( GB_CrsPsiID( SonLv ), (size_t)4*SL.NSlotPsi*GB_FIELD_SIZE( GB_CrsPsiID( SonLv ) )*sizeof(real) )  &&
          CUAPI_GhostBlock_Allocate( GB_DEVDENS, (size_t)2*SL.NSlot*GB_FIELD_SIZE( GB_DEVDENS )*sizeof(real) )  )
    {
       SL.DevVersion = SL.SlotVersion;
 
-      CUAPI_GhostBlock_Gather( SL.NSlotPsi, GB_SLOTPID, GB_CRSPSI, SonLv, 0, 4, GB_BLK, lv, 0, 3, 2 );
+      CUAPI_GhostBlock_Gather( SL.NSlotPsi, GB_SLOTPID, GB_CrsPsiID( SonLv ), SonLv, 0, 4, GB_BLK, lv, 0, 3, 2 );
       CUAPI_GhostBlock_GatherDens( SL.NSlot, lv );
 
       std::vector<int> List;
@@ -1163,35 +1179,57 @@ bool ELBDM_GhostBlock_DevSlot( const int lv )
 // Function    :  ELBDM_GhostBlock_GetSlotPsi
 // Description :  Copy the wave function of the parent level around the ghost blocks of a level to CPU
 //
+// Note        :  1. Only return a part of all patches to reduce the memory consumption --> invoke it repeatedly
+//                2. Middle of a step: the data have been stored on GPU as 16-bit integers (see GB_CRSWAVE in Macro.h).
+//                   Otherwise return the original data since CPU keeps them
+//
 // Parameter   :  lv      : Target refinement level
 //                Time    : Target physical time
-//                NSlot   : Number of patches on the parent level
+//                Begin   : Index of the first patch to be returned
+//                NSlot   : Number of patches returned by this call
+//                NAll    : Number of all patches on the parent level
 //                PID     : Patch indices
 //                RealPID : Same as PID[] but replace the buffer patches by the corresponding real patches
 //
-// Return      :  Data in the format [NSlot][2][2][PS1^3], only the first one of the second dimension is set
-//                NULL --> not available
+// Return      :  Data in the format [NSlot][2][PS1^3]; NULL --> not available
 //-------------------------------------------------------------------------------------------------------
-const real *ELBDM_GhostBlock_GetSlotPsi( const int lv, const double Time, int &NSlot, const int *&PID, const int *&RealPID )
+const real *ELBDM_GhostBlock_GetSlotPsi( const int lv, const double Time, const int Begin, int &NSlot, int &NAll, const int *&PID,
+                                         const int *&RealPID )
 {
 
 #  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+   const int NMax = 4096;
+
    if ( !GB_PrepareSlot( lv ) )  return NULL;
 
    CUAPI_GhostBlock_SetLevel( lv );
 
-   if (  !GB_GatherPsi( lv, 0, Time )  )   return NULL;
-
    const GhostBlockSlot_t &SL = GB_Slot[lv];
+   const GhostBlockPsi_t  &W  = GB_Psi [lv-1];
 
-   NSlot   = SL.NSlotPsi;
-   PID     = SL.PID    .data();
-   RealPID = SL.RealPID.data();
+   NAll    = SL.NSlotPsi;
+   NSlot   = MIN( NMax, NAll-Begin );
+   PID     = SL.PID    .data() + Begin;
+   RealPID = SL.RealPID.data() + Begin;
 
-   CUAPI_GhostBlock_ReceiveRange( GB_CRSPSI, 0, (size_t)4*NSlot*CUBE(PS1)*sizeof(real), CUAPI_GhostBlock_Host( GB_CRSPSI ) );
-   CUAPI_Synchronize();
+   const size_t Size = (size_t)MAX( NSlot, 1 )*2*CUBE(PS1)*sizeof(real);
 
-   return (const real *)CUAPI_GhostBlock_Host( GB_CRSPSI );
+   if ( !CUAPI_GhostBlock_Allocate( GB_STAGE, Size ) )   return NULL;
+
+   int SlotC;
+
+   if (  GB_Mid[lv-1].State != 1  &&  GB_CrsPsiID( lv ) == GB_CRSWAVE  &&  SendSlotPID( lv )  &&  FindKickedPsi( lv, Time, SlotC )  )
+      CUAPI_GhostBlock_GatherPsi( NSlot, lv-1, Begin, GB_STAGE, 0, 2, GB_LVPHI+SlotC, (real)( ELBDM_ETA*W.KickDt ), (real)W.KickC );
+
+   else if ( GB_GatherPsi( lv, 0, Time ) )
+      CUAPI_GhostBlock_Gather( NSlot, -1, GB_STAGE, lv, 0, 2, GB_CrsPsiID( lv ), lv, 4*Begin, 4, 2 );
+
+   else
+      return NULL;
+
+   CUAPI_GhostBlock_Receive( GB_STAGE, Size, CUAPI_GhostBlock_Host( GB_STAGE ) );
+
+   return (const real *)CUAPI_GhostBlock_Host( GB_STAGE );
 #  else
    return NULL;
 #  endif
