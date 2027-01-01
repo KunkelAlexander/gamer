@@ -202,20 +202,17 @@ bool GB_UseDevSlot( const int lv )
 
 
 // send the target patches; the indices must be in ascending order
-static void SendPatch( const int ID, const std::vector<int> &List, const real *Data, const int MaxGap )
+static void SendPatch( const int ID, const std::vector<int> &List, const real *Data )
 {
 
-   const size_t BlockSize = CUBE(PS1)*sizeof(real);
+   std::vector< std::pair<int,int> > Range;
 
-   for (size_t t=0; t<List.size(); )
-   {
-      size_t n = t + 1;
-      while ( n < List.size()  &&  List[n] - List[n-1] <= MaxGap )  n ++;
+   for (size_t t=0; t<List.size(); t++)   GB_AddRange( Range, List[t], List[t]+1, 0 );
 
-      CUAPI_GhostBlock_Send( ID, List[t]*BlockSize, ( List[n-1] - List[t] + 1 )*BlockSize, Data );
-
-      t = n;
-   }
+   GB_PackAndSendRange( ID, 1, Range, 0, INT_MAX, [&]( const int PID, real *Block )
+      {
+         memcpy( Block, Data + (size_t)PID*CUBE(PS1), CUBE(PS1)*sizeof(real) );
+      } );
 
 } // FUNCTION : SendPatch
 
@@ -260,7 +257,7 @@ int GB_LoadPot( const int lv, const int Sg, const int Mode )
    const int Begin = ( OnGPU ) ? NReal : 0;
 
    CUAPI_GhostBlock_Send( GB_LVPHI+Slot, Begin*BlockSize, ( NReal - Begin )*BlockSize, Pot );
-   if ( OnGPU )   SendPatch( GB_LVPHI+Slot, P.Extra[Slot], Pot, GB_HostGap( lv ) );
+   if ( OnGPU )   SendPatch( GB_LVPHI+Slot, P.Extra[Slot], Pot );
 
    if (  NPatch > NReal  &&  !GB_FillBuffer( lv, GB_LVPHI+Slot, 0, 1, 1 )  )
       CUAPI_GhostBlock_Send( GB_LVPHI+Slot, NReal*BlockSize, ( NPatch - NReal )*BlockSize, Pot );
@@ -388,7 +385,7 @@ bool GB_SendOldPot( const int lv, const int Sg, const int Mode, const std::vecto
    {
       CUAPI_GhostBlock_Copy( GB_OLDPOT, GB_LVPHI+Slot, 0, 1, NReal, BlockSize );
 
-      SendPatch( GB_OLDPOT, GB_Pot[lv].Extra[Slot], Pot, GB_HostGap( lv ) );
+      SendPatch( GB_OLDPOT, GB_Pot[lv].Extra[Slot], Pot );
 
       if (  NPatch == NReal  ||  !GB_FillBuffer( lv, GB_OLDPOT, 0, 1, 1 )  )
       for (size_t t=0; t<Range.size(); t++)

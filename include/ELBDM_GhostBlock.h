@@ -9,6 +9,7 @@
 // ************************************************************************************************
 
 
+#include <climits>
 #include <vector>
 #include <algorithm>
 #include <iterator>
@@ -285,7 +286,6 @@ bool GB_MidPsi( const int lv, const double Time );
 const HostPatch_t &GB_GetHostPatch( const int lv );
 void GB_SetKeepCache();
 bool GB_SkipCoveredPatch( const int lv );
-int GB_HostGap( const int lv );
 
 // ELBDM_GhostBlock_Regrid.cpp
 bool GB_RegridOnGPU( const int lv );
@@ -346,6 +346,66 @@ static void GB_PackAndSend( const int ID, const size_t BlockSize, const int Begi
    }
 
 } // FUNCTION : GB_PackAndSend
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  GB_PackAndSendRange
+// Description :  Same as GB_PackAndSend() but for a list of ranges
+//
+// Note        :  Short ranges are collected and then distributed by GPU
+//                --> Starting all threads and a transfer for each range takes much longer than sending the data
+//
+// Parameter   :  ID        : Target array
+//                NField    : Number of fields in each block
+//                Range     : Ranges of the blocks
+//                Begin,End : Skip all blocks outside this range
+//                Pack      : Function storing the data of the target block
+//-------------------------------------------------------------------------------------------------------
+template <typename Pack_t>
+static void GB_PackAndSendRange( const int ID, const int NField, const std::vector< std::pair<int,int> > &Range,
+                                 const int Begin, const int End, const Pack_t &Pack )
+{
+
+   const size_t BlockSize = NField*CUBE(PS1)*sizeof(real);
+   const int    Chunk     = GB_BUFFER_SIZE/( BlockSize + sizeof(int) );
+   static std::vector<int> List;
+
+   List.clear();
+
+   for (size_t t=0; t<Range.size(); t++)
+   for (int B=MAX( Range[t].first, Begin ); B<MIN( Range[t].second, End ); B++)    List.push_back( B );
+
+   const int N = List.size();
+
+// long ranges: no need to distribute the data
+   if (  (size_t)N >= Range.size()*Chunk/4  ||  !CUAPI_GhostBlock_Allocate( GB_BUFFER, GB_BUFFER_SIZE )  )
+   {
+      for (size_t t=0; t<Range.size(); t++)
+         GB_PackAndSend( ID, BlockSize, MAX( Range[t].first, Begin ), MIN( Range[t].second, End ), Pack );
+
+      return;
+   }
+
+   for (int N0=0; N0<N; N0+=Chunk)
+   {
+      const int    N1       = MIN( N0+Chunk, N );
+      const size_t DataSize = ( N1 - N0 )*BlockSize;
+      char        *Buffer   = (char *)CUAPI_GhostBlock_GetBuffer();
+      int         *Idx      = (int  *)( Buffer + DataSize );
+
+#     pragma omp parallel for schedule( static ) if( N1-N0 > 16 )
+      for (int n=N0; n<N1; n++)
+      {
+         Idx[n-N0] = List[n];
+
+         Pack( List[n], (real *)( Buffer + (size_t)( n - N0 )*BlockSize ) );
+      }
+
+      CUAPI_GhostBlock_ScatterBuffer( ID, NField, N1-N0, DataSize );
+   }
+
+} // FUNCTION : GB_PackAndSendRange
 
 
 

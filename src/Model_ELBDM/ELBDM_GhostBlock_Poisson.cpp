@@ -530,9 +530,7 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
          Aux_Error( ERROR_INFO, "cannot fill the buffer patches on GPU (lv %d) !!\n", lv );
    }
 
-   for (size_t t=0; t<DensRange.size(); t++)
-      GB_PackAndSend( GB_DENS, BlockSize, MIN( MAX( DensRange[t].first, DensSkip ), NBlockSend ),
-                      MIN( DensRange[t].second, NBlockSend ), [&]( const int B, real *Data )
+   GB_PackAndSendRange( GB_DENS, 1, DensRange, DensSkip, NBlockSend, [&]( const int B, real *Data )
          {
             if ( Correct )
                memcpy( Data, ELBDM_KickCorr_Block[B], BlockSize );
@@ -578,9 +576,7 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
          Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d, Sg %d, Mode %d) !!\n", lv, PotSg, ELBDM_KickCorr_Mode );
 
       if ( !Sent )
-      for (size_t t=0; t<Range.size(); t++)
-         GB_PackAndSend( GB_OLDPOT, BlockSize, MIN( Range[t].first, GB.NPatch ), MIN( Range[t].second, GB.NPatch ),
-                         [&]( const int PID, real *Data )
+      GB_PackAndSendRange( GB_OLDPOT, 1, Range, 0, GB.NPatch, [&]( const int PID, real *Data )
             {
                real Work[ CUBE(PS1) ];
 

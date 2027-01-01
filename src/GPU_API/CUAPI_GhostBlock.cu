@@ -623,6 +623,37 @@ void CUAPI_GhostBlock_SendBuffer( const int ID, const size_t Offset, const size_
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_ScatterBuffer
+// Description :  Send the data returned by CUAPI_GhostBlock_GetBuffer() and store them in separate blocks of the target array
+//
+// Note        :  1. Much faster than one transfer per block
+//                2. GB_BUFFER can be reused immediately since all operations are executed in order
+//
+// Parameter   :  ID       : Target array
+//                NField   : Number of fields in each block
+//                N        : Number of blocks
+//                DataSize : Size of the data in bytes, which are followed by the indices of the target blocks (type: int)
+//-------------------------------------------------------------------------------------------------------
+void CUAPI_GhostBlock_ScatterBuffer( const int ID, const int NField, const int N, const size_t DataSize )
+{
+
+   char *d = (char*)GB_Select( GB_BUFFER ).d;
+
+   CUDA_CHECK_ERROR(  cudaMemcpyAsync( d, GB_Buffer[GB_BufferID], DataSize + N*sizeof(int), cudaMemcpyHostToDevice, Stream[0] )  );
+   CUDA_CHECK_ERROR(  cudaEventRecord( GB_BufferEvent[GB_BufferID], Stream[0] )  );
+
+   CUFLU_ELBDM_GhostBlock_Scatter <<< N, 256, 0, Stream[0] >>>
+      ( (real (*)[ CUBE(PS1) ])GB_Select( ID ).d, (real (*)[ CUBE(PS1) ])d, (int *)( d + DataSize ), 0, NField, NField );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+   GB_BufferID = ( GB_BufferID + 1 ) % GB_NBuffer;
+
+} // FUNCTION : CUAPI_GhostBlock_ScatterBuffer
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUAPI_GhostBlock_Receive
 // Description :  Copy the first NByte bytes of an array from device to host and wait for the results (for debugging only)
 //-------------------------------------------------------------------------------------------------------

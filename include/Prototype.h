@@ -894,6 +894,7 @@ void *CUAPI_GhostBlock_GetBuffer();
 bool  CUAPI_GhostBlock_LowMemory();
 void  CUAPI_GhostBlock_FreeMemory();
 void  CUAPI_GhostBlock_SendBuffer( const int ID, const size_t Offset, const size_t BlockSize, const size_t Stride, const int N );
+void  CUAPI_GhostBlock_ScatterBuffer( const int ID, const int NField, const int N, const size_t DataSize );
 void  CUAPI_GhostBlock_Receive( const int ID, const size_t NByte, void *Target );
 void  CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByte, const void *Source = NULL );
 int  *CUAPI_GhostBlock_GetGroupArray( const int Solver, const int ArrayID );

@@ -421,8 +421,7 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
    }
 
    if ( !PoiOnly )
-   for (size_t r=0; r<BlkRange.size(); r++)
-   GB_PackAndSend( GB_BLK, 3*BlockSize, BlkRange[r].first, BlkRange[r].second, [&]( const int B, real *Data )
+   GB_PackAndSendRange( GB_BLK, 3, BlkRange, 0, INT_MAX, [&]( const int B, real *Data )
       {
          if ( B < GB.NPatch )
          {

@@ -218,16 +218,6 @@ bool GB_SkipCoveredPatch( const int lv )
 
 
 
-// maximum distance between two patches to be sent together --> do not send patches that may be out of date on CPU
-int GB_HostGap( const int lv )
-{
-
-   return ( GB_SkipNow[lv] || GB_SkipStale[lv] ) ? 1 : 4;
-
-} // FUNCTION : GB_HostGap
-
-
-
 //-------------------------------------------------------------------------------------------------------
 // Function    :  RestoreHost
 // Description :  Copy the data only stored on GPU back to CPU

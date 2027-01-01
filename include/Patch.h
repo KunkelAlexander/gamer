@@ -601,6 +601,45 @@ struct patch_t
 
 
 
+   //===================================================================================
+   // Method      :  fupdate
+   // Description :  Same as invoking fdelete() and then fnew() in the required directions, but reuse the existing arrays
+   //
+   // Parameter   :  Need     : Whether flux[] is required in each direction
+   //                AllocTmp : Allocate flux_tmp[]
+   //===================================================================================
+   void fupdate( const bool Need[6], const bool AllocTmp )
+   {
+
+      for (int s=0; s<6; s++)
+      {
+         if ( Need[s]  &&  flux[s] != NULL  &&  ( flux_tmp[s] != NULL ) == AllocTmp )
+         {
+            memset( flux[s], 0, NFLUX_TOTAL*SQR(PS1)*sizeof(real) );
+#           ifdef BIT_REP_FLUX
+            memset( flux_bitrep[s], 0, NFLUX_TOTAL*SQR(PS1)*sizeof(real) );
+#           endif
+            continue;
+         }
+
+         delete [] flux[s];
+         flux[s] = NULL;
+
+         delete [] flux_tmp[s];
+         flux_tmp[s] = NULL;
+
+#        ifdef BIT_REP_FLUX
+         delete [] flux_bitrep[s];
+         flux_bitrep[s] = NULL;
+#        endif
+
+         if ( Need[s] )    fnew( s, AllocTmp );
+      }
+
+   } // METHOD : fupdate
+
+
+
 #  ifdef MHD
    //===================================================================================
    // Method      :  enew

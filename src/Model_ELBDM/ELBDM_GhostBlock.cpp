@@ -404,9 +404,26 @@ void ELBDM_GhostBlock_SetTable( const int lv )
 
 
 // b. list of ghost blocks
-   int NCF = 0;
-   for (long t=0; t<(long)NCoarse*8; t++)
-      if ( Octant[t] )  Index[t] = NCF ++;
+   const int NChunk = 256;    // number of parent patches processed by a thread at a time
+   std::vector<int> First( NCoarse/NChunk+2, 0 );
+
+#  pragma omp parallel for schedule( static )
+   for (int c=0; c<=NCoarse/NChunk; c++)
+   for (long t=(long)c*NChunk*8; t<(long)MIN( (c+1)*NChunk, NCoarse )*8; t++)
+      if ( Octant[t] )  First[c+1] ++;
+
+   for (int c=0; c<=NCoarse/NChunk; c++)  First[c+1] += First[c];
+
+#  pragma omp parallel for schedule( static )
+   for (int c=0; c<=NCoarse/NChunk; c++)
+   {
+      int n = First[c];
+
+      for (long t=(long)c*NChunk*8; t<(long)MIN( (c+1)*NChunk, NCoarse )*8; t++)
+         if ( Octant[t] )  Index[t] = n ++;
+   }
+
+   const int NCF = First.back();
 
    if ( NCF > GB.NCF_Max )
    {

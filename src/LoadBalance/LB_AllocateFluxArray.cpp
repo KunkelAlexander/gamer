@@ -62,8 +62,23 @@ void LB_AllocateFluxArray( const int FaLv )
 
 // 1. deallocate the flux arrays allocated previously
 // ============================================================================================================
+// --> reuse the existing arrays since most patches do not change
 #  pragma omp parallel for schedule( runtime )
-   for (int FaPID=0; FaPID<amr->NPatchComma[FaLv][3]; FaPID++)  amr->patch[0][FaLv][FaPID]->fdelete();
+   for (int FaPID=0; FaPID<amr->NPatchComma[FaLv][3]; FaPID++)
+   {
+      patch_t *Patch = amr->patch[0][FaLv][FaPID];
+      bool Need[6]   = { false, false, false, false, false, false };
+
+      if ( FaPID < FaNReal  &&  NPatchTotal[SonLv] != 0  &&  Patch->son == -1 )
+         for (int s=0; s<6; s++)
+         {
+            const int Sib = Patch->sibling[s];
+
+            if ( Sib >= 0  &&  amr->patch[0][FaLv][Sib]->son != -1 )    Need[s] = true;   // work for the non-periodic B.C. as well
+         }
+
+      Patch->fupdate( Need, AUTO_REDUCE_DT );
+   }
 
 
 // 2. allocate flux arrays for the real patches and record the unsorted recv list
@@ -86,9 +101,6 @@ void LB_AllocateFluxArray( const int FaLv )
 
                   if ( SibSonPID != -1 )
                   {
-//                   allocate flux array
-                     amr->patch[0][FaLv][FaPID]->fnew( Sib, AUTO_REDUCE_DT );
-
 //                   record the MPI recv list
                      if ( SibSonPID < -1 )   // son is not home
                      {

@@ -193,6 +193,11 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
    long *Send_NDisp  = new long [MPI_NRank];
    long *Recv_NDisp  = new long [MPI_NRank];
 
+// location of each patch in the data of each rank so that the patches can be processed by different OpenMP threads
+// --> loops over ranks alone would use a single thread for a single MPI process
+   std::vector<long> *Send_Offset = new std::vector<long> [MPI_NRank];
+   std::vector<long> *Recv_Offset = new std::vector<long> [MPI_NRank];
+
 
 // entire patches are required for ParaBuf == PS1 regardless of the sibling directions
 // --> send each patch only once instead of once per direction (bit 26 represents the entire patch)
@@ -381,6 +386,8 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
             {
                const int SSib = SIB_TO_EXCHANGE( Send_SibList[r][t] );
 
+               Send_Offset[r].push_back( Send_NCount[r] );
+
                if ( SSib != 0 )
                for (int s=0; s<27; s++)
                   if ( SSib & (1<<s) )  Send_NCount[r] += (long)DataUnit_Buf[s];
@@ -389,6 +396,8 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
             for (int t=0; t<Recv_NList[r]; t++)
             {
                const int RSib = SIB_TO_EXCHANGE( Recv_SibList[r][t] );
+
+               Recv_Offset[r].push_back( Recv_NCount[r] );
 
                if ( RSib != 0 )
                for (int s=0; s<27; s++)
@@ -472,21 +481,37 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
 //          for restriction fix-up
             for (int t=0; t<Send_NResList[r]; t++)
-            for (int s=0; s<27; s++)
-               if ( Send_SibList[r][t] & (1<<s) )  Send_NCount[r] += (long)DataUnit_Buf[s];
+            {
+               Send_Offset[r].push_back( Send_NCount[r] );
+
+               for (int s=0; s<27; s++)
+                  if ( Send_SibList[r][t] & (1<<s) )  Send_NCount[r] += (long)DataUnit_Buf[s];
+            }
 
             for (int t=0; t<Recv_NResList[r]; t++)
-            for (int s=0; s<27; s++)
-               if ( Recv_SibList[r][t] & (1<<s) )  Recv_NCount[r] += (long)DataUnit_Buf[s];
+            {
+               Recv_Offset[r].push_back( Recv_NCount[r] );
+
+               for (int s=0; s<27; s++)
+                  if ( Recv_SibList[r][t] & (1<<s) )  Recv_NCount[r] += (long)DataUnit_Buf[s];
+            }
 
 //          for flux fix-up
             for (int t=Send_NResList[r]; t<Send_NList[r]; t++)
-            for (int s=0; s<6; s++)
-               if ( Send_SibList[r][t] & (1<<s) )  Send_NCount[r] += (long)DataUnit_Flux;
+            {
+               Send_Offset[r].push_back( Send_NCount[r] );
+
+               for (int s=0; s<6; s++)
+                  if ( Send_SibList[r][t] & (1<<s) )  Send_NCount[r] += (long)DataUnit_Flux;
+            }
 
             for (int t=Recv_NResList[r]; t<Recv_NList[r]; t++)
-            for (int s=0; s<6; s++)
-               if ( Recv_SibList[r][t] & (1<<s) )  Recv_NCount[r] += (long)DataUnit_Flux;
+            {
+               Recv_Offset[r].push_back( Recv_NCount[r] );
+
+               for (int s=0; s<6; s++)
+                  if ( Recv_SibList[r][t] & (1<<s) )  Recv_NCount[r] += (long)DataUnit_Flux;
+            }
          }
 
 //       for electric field fix-up
@@ -534,12 +559,20 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
          for (int r=0; r<MPI_NRank; r++)
          {
             for (int t=0; t<SendY_NList[r]; t++)
-            for (int s=0; s<27; s++)
-               if ( SendY_SibList[r][t] & (1<<s) )    Send_NCount[r] += (long)DataUnit_Buf[s];
+            {
+               Send_Offset[r].push_back( Send_NCount[r] );
+
+               for (int s=0; s<27; s++)
+                  if ( SendY_SibList[r][t] & (1<<s) )    Send_NCount[r] += (long)DataUnit_Buf[s];
+            }
 
             for (int t=0; t<RecvY_NList[r]; t++)
-            for (int s=0; s<27; s++)
-               if ( RecvY_SibList[r][t] & (1<<s) )    Recv_NCount[r] += (long)DataUnit_Buf[s];
+            {
+               Recv_Offset[r].push_back( Recv_NCount[r] );
+
+               for (int s=0; s<27; s++)
+                  if ( RecvY_SibList[r][t] & (1<<s) )    Recv_NCount[r] += (long)DataUnit_Buf[s];
+            }
          }
 #        endif // #ifdef MHD
          break; // case DATA_AFTER_FIXUP
@@ -601,7 +634,8 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
 // allocate send/recv buffers (only when the current buffer size is not large enough --> improve performance)
    real *SendBuf = (real *)LB_GetBufferData_MemAllocate_Send( NSend_Total*sizeof(real) );
-   real *RecvBuf = (real *)LB_GetBufferData_MemAllocate_Recv( NRecv_Total*sizeof(real) );
+// --> a single MPI process sends data to itself and thus does not need to copy them
+   real *RecvBuf = ( MPI_NRank == 1 ) ? SendBuf : (real *)LB_GetBufferData_MemAllocate_Recv( NRecv_Total*sizeof(real) );
 
 
 
@@ -618,14 +652,16 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
       case POT_FOR_POISSON : case POT_AFTER_REFINE :
 #     endif
 //    ----------------------------------------------
-#        pragma omp parallel for schedule( runtime )
+#        pragma omp parallel
          for (int r=0; r<MPI_NRank; r++)
          {
             real *SendPtr = SendBuf + Send_NDisp[r];
-            int   Counter = 0;
 
+#           pragma omp for schedule( static )
             for (int t=0; t<Send_NList[r]; t++)
             {
+               long Counter = Send_Offset[r][t];
+
                const int SPID = Send_IDList [r][t];   // both SPID and SSib are sorted
                const int SSib = SIB_TO_EXCHANGE( Send_SibList[r][t] );
 
@@ -751,15 +787,17 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case DATA_AFTER_FIXUP :
 //    ----------------------------------------------
-#        pragma omp parallel for schedule( runtime )
+#        pragma omp parallel
          for (int r=0; r<MPI_NRank; r++)
          {
             real *SendPtr = SendBuf + Send_NDisp[r];
-            int   Counter = 0;
 
 //          for restriction fix-up
+#           pragma omp for schedule( static )
             for (int t=0; t<Send_NResList[r]; t++)
             {
+               long Counter = Send_Offset[r][t];
+
                const int SPID = Send_IDList [r][t];
                const int SSib = Send_SibList[r][t];
 
@@ -865,8 +903,11 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
 //          for flux fix-up
             if ( ExchangeFlu )
+#           pragma omp for schedule( static )
             for (int t=Send_NResList[r]; t<Send_NList[r]; t++)
             {
+               long Counter = Send_Offset[r][t];
+
                const int SPID = Send_IDList [r][t];   // both SPID and SSib are sorted
                const int SSib = Send_SibList[r][t];
 
@@ -902,8 +943,11 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 //          for electric field fix-up
 #           ifdef MHD
             if ( ExchangeMag )
+#           pragma omp for schedule( static )
             for (int t=0; t<SendY_NList[r]; t++)
             {
+               long Counter = Send_Offset[r][Send_NList[r]+t];
+
                const int SPID = SendY_IDList [r][t];
                const int SSib = SendY_SibList[r][t];
 
@@ -974,13 +1018,14 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case DATA_RESTRICT :
 //    ----------------------------------------------
-#        pragma omp parallel for schedule( runtime )
+#        pragma omp parallel
          for (int r=0; r<MPI_NRank; r++)
          {
-            real *SendPtr = SendBuf + Send_NDisp[r];
-
+#           pragma omp for schedule( static )
             for (int t=0; t<Send_NList[r]; t++)
             {
+               real *SendPtr = SendBuf + Send_NDisp[r] + t*( Send_NCount[r]/Send_NList[r] );
+
                const int SPID = Send_IDList[r][ Send_IDList_IdxTable[r][t] ];
 
 #              ifdef GAMER_DEBUG
@@ -1043,14 +1088,14 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case COARSE_FINE_FLUX :
 //    ----------------------------------------------
-#        pragma omp parallel for schedule( runtime )
+#        pragma omp parallel
          for (int r=0; r<MPI_NRank; r++)
          {
-            real *SendPtr = SendBuf + Send_NDisp[r];
-            int   Counter = 0;
-
+#           pragma omp for schedule( static )
             for (int t=0; t<Send_NList[r]; t++)
             {
+               real *SendPtr = SendBuf + Send_NDisp[r] + (long)t*DataUnit_Flux;
+
                const int SPID = Send_IDList [r][t];
                const int SSib = Send_SibList[r][t];
                const real (*FluxPtr)[PS1][PS1] = amr->patch[0][lv][SPID]->flux[SSib];
@@ -1127,6 +1172,7 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
    if ( OPT__TIMING_MPI )  Timer_MPI[1]->Start();
 #  endif
 
+   if ( MPI_NRank > 1 )
    MPI_Alltoallv_GAMER( SendBuf, Send_NCount, Send_NDisp, MPI_GAMER_REAL,
                         RecvBuf, Recv_NCount, Recv_NDisp, MPI_GAMER_REAL, MPI_COMM_WORLD );
 
@@ -1149,14 +1195,16 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
       case POT_FOR_POISSON : case POT_AFTER_REFINE :
 #     endif
 //    ----------------------------------------------
-#        pragma omp parallel for schedule( runtime )
+#        pragma omp parallel
          for (int r=0; r<MPI_NRank; r++)
          {
             real *RecvPtr = RecvBuf + Recv_NDisp[r];
-            int   Counter = 0;
 
+#           pragma omp for schedule( static )
             for (int t=0; t<Recv_NList[r]; t++)
             {
+               long Counter = Recv_Offset[r][t];
+
                const int RPID = Recv_IDList [r][ Recv_IDList_IdxTable[r][t] ];   // Recv_IDList is unsorted
                const int RSib = SIB_TO_EXCHANGE( Recv_SibList[r][t] );           // Recv_SibList is sorted
 
@@ -1282,15 +1330,17 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case DATA_AFTER_FIXUP :
 //    ----------------------------------------------
-#        pragma omp parallel for schedule( runtime )
+#        pragma omp parallel
          for (int r=0; r<MPI_NRank; r++)
          {
             real *RecvPtr = RecvBuf + Recv_NDisp[r];
-            int   Counter = 0;
 
 //          for restriction fix-up
+#           pragma omp for schedule( static )
             for (int t=0; t<Recv_NResList[r]; t++)
             {
+               long Counter = Recv_Offset[r][t];
+
                const int RPID = Recv_IDList [r][t];
                const int RSib = Recv_SibList[r][t];
 
@@ -1396,8 +1446,11 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
 //          for flux fix-up
             if ( ExchangeFlu )
+#           pragma omp for schedule( static )
             for (int t=Recv_NResList[r]; t<Recv_NList[r]; t++)
             {
+               long Counter = Recv_Offset[r][t];
+
                const int RPID = Recv_IDList [r][t];
                const int RSib = Recv_SibList[r][t];
 
@@ -1433,8 +1486,11 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 #           ifdef MHD
 //          for electric field fix-up
             if ( ExchangeMag )
+#           pragma omp for schedule( static )
             for (int t=0; t<RecvY_NList[r]; t++)
             {
+               long Counter = Recv_Offset[r][Recv_NList[r]+t];
+
                const int RPID = RecvY_IDList [r][t];
                const int RSib = RecvY_SibList[r][t];
 
@@ -1505,13 +1561,14 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case DATA_RESTRICT :
 //    ----------------------------------------------
-#        pragma omp parallel for schedule( runtime )
+#        pragma omp parallel
          for (int r=0; r<MPI_NRank; r++)
          {
-            real *RecvPtr = RecvBuf + Recv_NDisp[r];
-
+#           pragma omp for schedule( static )
             for (int t=0; t<Recv_NList[r]; t++)
             {
+               real *RecvPtr = RecvBuf + Recv_NDisp[r] + t*( Recv_NCount[r]/Recv_NList[r] );
+
                const int RPID = Recv_IDList[r][t];
 
 #              ifdef GAMER_DEBUG
@@ -1567,14 +1624,15 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case COARSE_FINE_FLUX :
 //    ----------------------------------------------
-#        pragma omp parallel for schedule( runtime )
+#        pragma omp parallel
          for (int r=0; r<MPI_NRank; r++)
          {
-            real *RecvPtr = RecvBuf + Recv_NDisp[r];
-            int   Counter = 0;
-
+#           pragma omp for schedule( static )
             for (int t=0; t<Recv_NList[r]; t++)
             {
+               real *RecvPtr = RecvBuf + Recv_NDisp[r] + (long)t*DataUnit_Flux;
+               int   Counter = 0;
+
                const int RPID = Recv_IDList [r][ Recv_IDList_IdxTable[r][t] ];
                const int RSib = Recv_SibList[r][t];
                real (*FluxPtr)[PS1][PS1] = amr->patch[0][lv][RPID]->flux[RSib];
@@ -1703,6 +1761,8 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
    delete [] Recv_NCount;
    delete [] Send_NDisp;
    delete [] Recv_NDisp;
+   delete [] Send_Offset;
+   delete [] Recv_Offset;
    delete [] TFluVarIdxList;
 #  ifdef MHD
    delete [] TMagVarIdxList;

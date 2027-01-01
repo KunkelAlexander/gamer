@@ -949,7 +949,8 @@
 #  define GB_WAVEERR      42       // predicted error of the wave solver (see ELBDM_GhostBlock_WaveError())
 #  define GB_PLANE        43       // fluxes required by CPU in two batches (see ELBDM_GhostBlock_SetOutput())
 #  define GB_PLANEIDX     45       // ... and their indices
-#  define GB_NARRAY       47
+#  define GB_BUFFER       47       // data and block indices sent by CUAPI_GhostBlock_ScatterBuffer()
+#  define GB_NARRAY       48
 
 #  define GB_BUFFER_SIZE  ( (size_t)4 << 20 )     // size of each buffer for sending data to GPU in bytes
 #endif

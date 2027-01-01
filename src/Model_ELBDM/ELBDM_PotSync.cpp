@@ -495,7 +495,9 @@ static void Exchange( const std::vector<Exchange_t> &Item )
    } // for (int m=0; m<2; m++)
 
    real *SendBuf = (real *)LB_GetBufferData_MemAllocate_Send( MAX( Offset[0].back(), 1L )*sizeof(real) );
-   real *RecvBuf = (real *)LB_GetBufferData_MemAllocate_Recv( MAX( Offset[1].back(), 1L )*sizeof(real) );
+// --> a single MPI process sends data to itself and thus does not need to copy them
+   real *RecvBuf = ( MPI_NRank == 1 ) ? SendBuf
+                                      : (real *)LB_GetBufferData_MemAllocate_Recv( MAX( Offset[1].back(), 1L )*sizeof(real) );
 
 #  pragma omp parallel for schedule( runtime )
    for (long n=0; n<(long)Copy[0].size(); n++)
@@ -507,6 +509,7 @@ static void Exchange( const std::vector<Exchange_t> &Item )
       for (size_t t=0; t<Cell.size(); t++)   Buf[t] = Data[ Cell[t] ];
    }
 
+   if ( MPI_NRank > 1 )
    MPI_Alltoallv_GAMER( SendBuf, Count[0].data(), Disp[0].data(), MPI_GAMER_REAL,
                         RecvBuf, Count[1].data(), Disp[1].data(), MPI_GAMER_REAL, MPI_COMM_WORLD );
 
@@ -1539,7 +1542,8 @@ void ELBDM_PotSync_Begin( const int lv, const double TimeOld, const double TimeN
 
       if ( Ave == NULL )   Aux_Error( ERROR_INFO, "density on GPU has been lost (lv %d) !!\n", lv );
 
-      memcpy( FarDens[lv].data(), Ave, FarDens[lv].size()*sizeof(real) );
+#     pragma omp parallel for schedule( static )
+      for (size_t t=0; t<FarDens[lv].size(); t++)  FarDens[lv][t] = Ave[t];
    }
 
 #  pragma omp parallel for schedule( runtime )
