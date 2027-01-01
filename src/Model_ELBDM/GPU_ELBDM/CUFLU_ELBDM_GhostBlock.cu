@@ -1199,6 +1199,7 @@ real GB_MidD2( const real *F, const int s, const int c, const bool OneSided )
 //                g_Phi    : Potential
 //                g_Corr   : Correction of the potential
 //                g_List   : [0]/[1-6]/[7] --> target patch/six nearest siblings/type
+//                           --> sibling = -1: not available --> use the outermost cells of the target patch instead
 //                           --> type: 0/1/2 --> Hermite/Hermite without using any sibling/linear interpolation of the density
 //                H/DK     : Weights of the wave function and i*Laplacian at the beginning/end of the step
 //                Weight   : Target time normalized to 0/1 at the beginning/end of the step
@@ -1241,13 +1242,15 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real
    if ( Type == 0 )
    for (int s=0; s<6; s++)
    {
-      const int SibPID = g_List[B][1+s];
+      const bool NoSib  = ( g_List[B][1+s] < 0 );
+      const int  SibPID = ( NoSib ) ? PID : g_List[B][1+s];
 
       for (int v=0; v<2; v++)
       for (int t=threadIdx.x; t<G*SQR(PS1); t+=blockDim.x)
       {
          const int n = t%G, a = t/G%PS1, b = t/(G*PS1);
-         const int In  = ( s%2 ) ? n : PS1-G+n;             // position along the target direction in the sibling patch
+         const int In  = ( NoSib ) ? ( s%2 )*(PS1-1) :      // position along the target direction in the sibling patch
+                         ( s%2 ) ? n : PS1-G+n;
          const int Out = ( s%2 ) ? G+PS1+n : n;
          int CellI, CellO;
 

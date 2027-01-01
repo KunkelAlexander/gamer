@@ -21,6 +21,9 @@ GhostBlockMid_t GB_Mid[NLEVEL];
 //                   Far          : linear interpolation of the density; only required if the parent level is also updated by GPU
 //                   Refined      : replace the density by the average density of the finer level
 //                2. Use one-sided derivatives if any sibling patch does not exist --> see Interpolate() in ELBDM_PotSync.cpp
+//                3. Sibling patches that are not evolved: -1 --> see GB_GetHostPatch().Covered
+//                   --> Only adjacent to refined patches. The affected cells are not required but must not affect the range of values in
+//                       the patch, which determines the precision (see GB_IS_PACKED() in Macro.h)
 //-------------------------------------------------------------------------------------------------------
 static bool SendMidList( const int lv )
 {
@@ -61,6 +64,8 @@ static bool SendMidList( const int lv )
    int (*h_Cov )[17] = (int (*)[17])( h_List + Target.size() );
    bool Success     = true;
 
+   const std::vector<char> *Covered = ( GB_SkipCoveredPatch( lv ) ) ? &GB_GetHostPatch( lv ).Covered : NULL;
+
 #  pragma omp parallel for schedule( static ) reduction( &&:Success )
    for (int t=0; t<(int)Target.size(); t++)
    {
@@ -77,6 +82,8 @@ static bool SendMidList( const int lv )
          h_List[t][1+s] = ( h_List[t][7] == 0 ) ? GB_FindReal( lv, amr->patch[0][lv][PID]->sibling[s] ) : -1;
 
          if ( h_List[t][7] == 0  &&  h_List[t][1+s] < 0 )   Success = false;
+
+         else if ( h_List[t][7] == 0  &&  Covered != NULL  &&  (*Covered)[ h_List[t][1+s]/8 ] )   h_List[t][1+s] = -1;
       }
    }
 
