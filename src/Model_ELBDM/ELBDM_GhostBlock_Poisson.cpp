@@ -12,9 +12,26 @@
 void GB_ReceiveRange( const int ID, const size_t BlockSize, const std::vector< std::pair<int,int> > &Range, void *Target )
 {
 
+// correction of the kick: GPU must convert it to the original values first
+   const int NMax = 4096;
+
+   if (  GB_IS_CORR( ID )  &&  !CUAPI_GhostBlock_Allocate( GB_STAGE, NMax*BlockSize )  )
+      Aux_Error( ERROR_INFO, "not enough GPU memory !!\n" );
+
    for (size_t t=0; t<Range.size(); t++)
-      CUAPI_GhostBlock_ReceiveRange( ID, Range[t].first*BlockSize, ( Range[t].second - Range[t].first )*BlockSize,
-                                     (char*)Target + Range[t].first*BlockSize );
+   {
+      if ( !GB_IS_CORR( ID ) )
+         CUAPI_GhostBlock_ReceiveRange( ID, Range[t].first*BlockSize, ( Range[t].second - Range[t].first )*BlockSize,
+                                        (char*)Target + Range[t].first*BlockSize );
+      else
+         for (int B=Range[t].first; B<Range[t].second; B+=NMax)
+         {
+            const int N = MIN( NMax, Range[t].second - B );
+
+            CUAPI_GhostBlock_Unpack( N, GB_STAGE, ID, B );
+            CUAPI_GhostBlock_ReceiveRange( GB_STAGE, 0, N*BlockSize, (char*)Target + B*BlockSize );
+         }
+   }
 
    CUAPI_Synchronize();
 

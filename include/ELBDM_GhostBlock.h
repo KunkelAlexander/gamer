@@ -311,6 +311,65 @@ static inline void GB_AddRange( std::vector< std::pair<int,int> > &Range, const 
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  GB_PackCorr / GB_PackBlock
+// Description :  Convert the correction of the kick in a patch to the format described in Macro.h --> same as GB_StoreCorr() on GPU /
+//                Get the data of the target block in the format required by the target array
+//-------------------------------------------------------------------------------------------------------
+static inline void GB_PackCorr( const real In[], real Out[] )
+{
+
+#  ifdef FLOAT8
+   memcpy( Out, In, CUBE(PS1)*sizeof(real) );
+
+#  else
+   real Min = In[0], Max = In[0], Sum = (real)0.0;
+
+   for (int t=0; t<CUBE(PS1); t++)
+   {
+      Min  = ( In[t] < Min ) ? In[t] : Min;
+      Max  = ( In[t] > Max ) ? In[t] : Max;
+      Sum += In[t];
+   }
+
+   const real Offset = ( Aux_IsFinite(Sum) ) ? (real)0.5*( Max + Min ) : Sum;
+   const real Scale  = ( Max - Min )/(real)65534.0;
+   const real _Scale = ( Scale > (real)0.0 ) ? (real)1.0/Scale : (real)0.0;
+
+   for (int t=0; t<CUBE(PS1); t++)
+   {
+      const real Value = FLOOR( ( In[t] - Offset )*_Scale + (real)0.5 );
+
+      ( (short *)Out )[t] = ( Value > (real)32767.0 ) ? 32767 : ( Value > (real)-32767.0 ) ? (short)Value : -32767;
+   }
+
+   Out[ CUBE(PS1)/2     ] = Offset;
+   Out[ CUBE(PS1)/2 + 1 ] = Scale;
+#  endif
+
+} // FUNCTION : GB_PackCorr
+
+
+
+template <typename Pack_t>
+static inline void GB_PackBlock( const int ID, const int B, const Pack_t &Pack, real *Data )
+{
+
+   if ( GB_IS_CORR( ID ) )
+   {
+      real Corr[ CUBE(PS1) ] = { (real)0.0 };
+
+      Pack( B, Corr );
+      GB_PackCorr( Corr, Data );
+   }
+
+   else
+      Pack( B, Data );
+
+} // FUNCTION : GB_PackBlock
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  GB_PackAndSend
 // Description :  Collect data block by block and send them to GPU
 //
@@ -326,9 +385,11 @@ static inline void GB_AddRange( std::vector< std::pair<int,int> > &Range, const 
 //                Stride     : Distance between two blocks in the target array in bytes; 0 --> BlockSize
 //-------------------------------------------------------------------------------------------------------
 template <typename Pack_t>
-static void GB_PackAndSend( const int ID, const size_t BlockSize, const int Begin, const int End, const Pack_t &Pack,
+static void GB_PackAndSend( const int ID, size_t BlockSize, const int Begin, const int End, const Pack_t &Pack,
                             const size_t Offset=0, size_t Stride=0 )
 {
+
+   if ( GB_IS_CORR( ID ) )    BlockSize = GB_CORR_SIZE*sizeof(real);
 
    const int Chunk = GB_BUFFER_SIZE/BlockSize;
 
@@ -340,7 +401,7 @@ static void GB_PackAndSend( const int ID, const size_t BlockSize, const int Begi
       char *Buffer = (char *)CUAPI_GhostBlock_GetBuffer();
 
 #     pragma omp parallel for schedule( static )
-      for (int B=B0; B<B1; B++)  Pack( B, (real *)( Buffer + (size_t)( B - B0 )*BlockSize ) );
+      for (int B=B0; B<B1; B++)  GB_PackBlock( ID, B, Pack, (real *)( Buffer + (size_t)( B - B0 )*BlockSize ) );
 
       CUAPI_GhostBlock_SendBuffer( ID, Offset + B0*Stride, BlockSize, Stride, B1-B0 );
    }
@@ -367,7 +428,7 @@ static void GB_PackAndSendRange( const int ID, const int NField, const std::vect
                                  const int Begin, const int End, const Pack_t &Pack )
 {
 
-   const size_t BlockSize = NField*CUBE(PS1)*sizeof(real);
+   const size_t BlockSize = NField*GB_FIELD_SIZE( ID )*sizeof(real);
    const int    Chunk     = GB_BUFFER_SIZE/( BlockSize + sizeof(int) );
    static std::vector<int> List;
 
@@ -399,7 +460,7 @@ static void GB_PackAndSendRange( const int ID, const int NField, const std::vect
       {
          Idx[n-N0] = List[n];
 
-         Pack( List[n], (real *)( Buffer + (size_t)( n - N0 )*BlockSize ) );
+         GB_PackBlock( ID, List[n], Pack, (real *)( Buffer + (size_t)( n - N0 )*BlockSize ) );
       }
 
       CUAPI_GhostBlock_ScatterBuffer( ID, NField, N1-N0, DataSize );
@@ -428,7 +489,8 @@ static bool GB_SendBlock( const int ID, const std::vector<int> &List, const int 
 {
 
    const int    N         = List.size();
-   const size_t BlockSize = NField*CUBE(PS1)*sizeof(real);
+   const int    Size      = NField*GB_FIELD_SIZE( ID );
+   const size_t BlockSize = Size*sizeof(real);
 
    if ( N == 0 )  return true;
 
@@ -446,7 +508,7 @@ static bool GB_SendBlock( const int ID, const std::vector<int> &List, const int 
    {
       h_Idx[t] = List[t];
 
-      Pack( List[t], h_Data + (size_t)t*NField*CUBE(PS1) );
+      GB_PackBlock( ID, List[t], Pack, h_Data + (size_t)t*Size );
    }
 
    CUAPI_GhostBlock_Send( GB_STAGE,    0, N*BlockSize );

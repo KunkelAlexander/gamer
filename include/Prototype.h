@@ -870,6 +870,7 @@ void  CUAPI_GhostBlock_ReceiveRange( const int ID, const size_t Offset, const si
 void  CUAPI_GhostBlock_Average( const int N, const bool Old );
 void  CUAPI_GhostBlock_Gather( const int N, const int ID_List, const int ID_Out, const int lv_Out, const int Offset_Out, const int Stride_Out,
                                const int ID_In, const int lv_In, const int Offset_In, const int Stride_In, const int NField );
+void  CUAPI_GhostBlock_Unpack( const int N, const int ID_Out, const int ID_In, const int First );
 void  CUAPI_GhostBlock_GatherPsi( const int N, const int lv, const int Loc, const int ID_Corr, const real EtaDt, const real C );
 void  CUAPI_GhostBlock_GatherDens( const int N, const int lv );
 void  CUAPI_GhostBlock_CombineDens( const int N, const real WO, const real WN );

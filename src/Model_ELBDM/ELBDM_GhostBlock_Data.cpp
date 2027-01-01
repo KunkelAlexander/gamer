@@ -112,7 +112,8 @@ static bool AllocatePot( const int lv, const int Slot )
 
    GhostBlockPot_t &P     = GB_Pot[lv];
    const int AllocVersion = CUAPI_GhostBlock_AllocVersion();
-   const bool Success     = CUAPI_GhostBlock_Allocate( GB_LVPHI + Slot, GhostBlock[lv].NPatch*CUBE(PS1)*sizeof(real) );
+   const bool Success     = CUAPI_GhostBlock_Allocate( GB_LVPHI + Slot,
+                                                            (size_t)GhostBlock[lv].NPatch*GB_FIELD_SIZE( GB_LVPHI + Slot )*sizeof(real) );
    const bool Lost        = ( P.Cache != CUAPI_GhostBlock_CacheVersion() );
    const bool LostSlot    = ( !Success  ||  CUAPI_GhostBlock_AllocVersion() != AllocVersion );
 
@@ -254,13 +255,22 @@ int GB_LoadPot( const int lv, const int Sg, const int Mode )
    if (  !OnGPU  &&  !ELBDM_KickCorr_HostValid( lv, Sg, Mode )  )
       Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d, Sg %d, Mode %d) !!\n", lv, Sg, Mode );
 
-   const int Begin = ( OnGPU ) ? NReal : 0;
+// send the target range of patches
+   const auto SendRange = [&]( const int Begin, const int End )
+   {
+      if ( Mode == 1 )
+         CUAPI_GhostBlock_Send( GB_LVPHI+Slot, Begin*BlockSize, ( End - Begin )*BlockSize, Pot );
+      else
+         GB_PackAndSend( GB_LVPHI+Slot, BlockSize, Begin, End, [&]( const int PID, real *Data )
+            {
+               memcpy( Data, Pot + (size_t)PID*CUBE(PS1), BlockSize );
+            } );
+   };
 
-   CUAPI_GhostBlock_Send( GB_LVPHI+Slot, Begin*BlockSize, ( NReal - Begin )*BlockSize, Pot );
+   if ( !OnGPU )  SendRange( 0, NReal );
    if ( OnGPU )   SendPatch( GB_LVPHI+Slot, P.Extra[Slot], Pot );
 
-   if (  NPatch > NReal  &&  !GB_FillBuffer( lv, GB_LVPHI+Slot, 0, 1, 1 )  )
-      CUAPI_GhostBlock_Send( GB_LVPHI+Slot, NReal*BlockSize, ( NPatch - NReal )*BlockSize, Pot );
+   if (  NPatch > NReal  &&  !GB_FillBuffer( lv, GB_LVPHI+Slot, 0, 1, 1 )  )    SendRange( NReal, NPatch );
 
    P.Extra    [Slot].clear();
    P.Epoch    [Slot] = Epoch;
@@ -792,8 +802,8 @@ bool GB_LoadCoarse( const int lv, const int Mode, int Loc[2] )
    }
 
    if (  OPT__GHOST_BLOCK < 3  ||
-         !CUAPI_GhostBlock_Allocate( ID,   NSlot*BlockSize )  ||
-         !CUAPI_GhostBlock_Allocate( ID+1, NSlot*BlockSize )  )   return false;
+         !CUAPI_GhostBlock_Allocate( ID,   (size_t)NSlot*GB_FIELD_SIZE( ID )*sizeof(real) )  ||
+         !CUAPI_GhostBlock_Allocate( ID+1, (size_t)NSlot*GB_FIELD_SIZE( ID )*sizeof(real) )  )  return false;
 
 
    if ( SL.CrsVersion != SL.SlotVersion  ||  SL.CrsCache != CUAPI_GhostBlock_CacheVersion() )
@@ -1310,7 +1320,8 @@ bool ELBDM_GhostBlock_Extrapolate( const int lv, const long Version1, const long
    P.RealEpoch[Slot] = VersionNew;
    P.Pending  [Slot] = false;
 
-   if ( Host != NULL )  CUAPI_GhostBlock_Receive( GB_LVPHI+Slot, (size_t)NReal*CUBE(PS1)*sizeof(real), Host );
+   if ( Host != NULL )
+      GB_ReceiveRange( GB_LVPHI+Slot, CUBE(PS1)*sizeof(real), std::vector< std::pair<int,int> >( 1, std::make_pair( 0, NReal ) ), Host );
 
    return true;
 

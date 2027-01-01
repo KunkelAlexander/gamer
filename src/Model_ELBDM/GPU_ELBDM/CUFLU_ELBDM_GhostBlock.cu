@@ -511,7 +511,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_StoreDensity( real g_Dens[][ CUBE(PS1) ],
 //                Dens      : Store the density instead of the potential (for CUFLU_ELBDM_GhostBlock_Restrict())
 //-------------------------------------------------------------------------------------------------------
 __global__ void CUFLU_ELBDM_GhostBlock_LoadBlock( real g_Blk[][3][ CUBE(PS1) ], const real g_WavePsi[][2][ CUBE(PS1) ],
-                                                  const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int NReal,
+                                                  const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][GB_CORR_SIZE], const int NReal,
                                                   const real EtaDt, const real COld, const real CNew, const bool Dens )
 {
 
@@ -521,7 +521,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_LoadBlock( real g_Blk[][3][ CUBE(PS1) ], 
    for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
    {
       const real Phi  = ( Kick || !Dens ) ? g_Phi [B][t] : (real)0.0;
-      const real Corr = ( Kick || !Dens ) ? g_Corr[B][t] : (real)0.0;
+      const real Corr = ( Kick || !Dens ) ? GB_CORR( g_Corr[B], t ) : (real)0.0;
 
       if ( B < NReal )
       {
@@ -783,6 +783,69 @@ __global__ void CUFLU_ELBDM_GhostBlock_Restrict( real g_Out[][3][ CUBE(PS1) ], c
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  GB_StoreCorr
+// Description :  Store the correction of the kick in a patch in the format described in Macro.h --> see also GB_PackCorr()
+//
+// Parameter   :  Out   : Array to store the results
+//                s_In  : Original data
+//                s_Ext : Shared work array with one element per thread
+//-------------------------------------------------------------------------------------------------------
+__device__ static __forceinline__
+void GB_StoreCorr( real Out[], const real s_In[], real s_Ext[][256] )
+{
+
+#  ifdef FLOAT8
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   Out[t] = s_In[t];
+
+#  else
+   real Min = +HUGE_NUMBER, Max = -HUGE_NUMBER, Invalid = (real)0.0;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      if ( s_In[t] < Min )          Min     = s_In[t];
+      if ( s_In[t] > Max )          Max     = s_In[t];
+      if ( s_In[t] != s_In[t] )     Invalid = s_In[t];
+   }
+
+   s_Ext[0][ threadIdx.x ] = Min + Invalid;
+   s_Ext[1][ threadIdx.x ] = Max;
+
+   __syncthreads();
+
+   if ( threadIdx.x == 0 )
+   {
+      for (int t=1; t<blockDim.x; t++)
+      {
+         if ( s_Ext[0][t] < Min )               Min     = s_Ext[0][t];
+         if ( s_Ext[1][t] > Max )               Max     = s_Ext[1][t];
+         if ( s_Ext[0][t] != s_Ext[0][t] )      Invalid = s_Ext[0][t];
+      }
+
+      s_Ext[0][0] = (real)0.5*( Max + Min ) + Invalid;
+      s_Ext[1][0] = ( Max - Min )/(real)65534.0;
+
+      Out[ CUBE(PS1)/2     ] = s_Ext[0][0];
+      Out[ CUBE(PS1)/2 + 1 ] = s_Ext[1][0];
+   }
+
+   __syncthreads();
+
+   const real Offset = s_Ext[0][0];
+   const real _Scale = ( s_Ext[1][0] > (real)0.0 ) ? (real)1.0/s_Ext[1][0] : (real)0.0;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const real Value = FLOOR( ( s_In[t] - Offset )*_Scale + (real)0.5 );
+
+      ( (short *)Out )[t] = ( Value > (real)32767.0 ) ? 32767 : ( Value < (real)-32767.0 ) ? -32767 : (short)Value;
+   }
+#  endif // #ifdef FLOAT8 ... else ...
+
+} // FUNCTION : GB_StoreCorr
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_StorePot
 // Description :  Store the results of the Poisson solver in the target patch groups patch by patch
 //
@@ -802,34 +865,58 @@ __global__ void CUFLU_ELBDM_GhostBlock_StorePot( real g_Pot[][ CUBE(PS1) ], cons
 
 
 
+// same as CUFLU_ELBDM_GhostBlock_StorePot() but for the correction of the kick
+__global__ void CUFLU_ELBDM_GhostBlock_StoreCorr( real g_Corr[][GB_CORR_SIZE], const real g_NewPot[][ CUBE(PS1) ], const int g_Group[] )
+{
+
+   __shared__ real s_Corr[ CUBE(PS1) ];
+   __shared__ real s_Ext [2][256];
+
+   const int B = blockIdx.x;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   s_Corr[t] = g_NewPot[B][t];
+
+   __syncthreads();
+
+   GB_StoreCorr( g_Corr[ 8*g_Group[B/8] + B%8 ], s_Corr, s_Ext );
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_StoreCorr
+
+
+
 //-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_Gather / GatherPsi / GatherDens / CombineDens / Scatter
 // Description :  Copy the data of the coarse patches (parent level) required by a level from the arrays of the parent level
 //
-// Note        :  1. Gather()      : general copy of "NField" continuous blocks; blocks are counted in units of PS1^3
+// Note        :  1. Gather()      : general copy of "NField" continuous blocks with "Size" elements; g_List = NULL --> all blocks
 //                2. GatherPsi()   : wave function including the kick exp( -i*EtaDt*( Phi - C*Corr ) )
 //                3. GatherDens()  : density = square of the wave function
 //                4. CombineDens() : linear interpolation in time
 //                5. Scatter()     : copy individual blocks to the target indices
 //                6. Move()        : copy blocks within the same array
 //-------------------------------------------------------------------------------------------------------
-__global__ void CUFLU_ELBDM_GhostBlock_Gather( real g_Out[][ CUBE(PS1) ], const real g_In[][ CUBE(PS1) ], const int g_List[],
+__global__ void CUFLU_ELBDM_GhostBlock_Gather( real g_Out[], const real g_In[], const int g_List[],
                                                const int Offset_Out, const int Stride_Out, const int Offset_In, const int Stride_In,
-                                               const int NField )
+                                               const int NField, const int Size, const bool Unpack )
 {
 
    const long Out = (long)blockIdx.x*Stride_Out + Offset_Out;
-   const long In  = (long)g_List[ blockIdx.x ]*Stride_In + Offset_In;
+   const long In  = (long)( ( g_List == NULL ) ? blockIdx.x : g_List[ blockIdx.x ] )*Stride_In + Offset_In;
 
-   for (int v=0; v<NField; v++)
-   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Out[Out+v][t] = g_In[In+v][t];
+// Unpack: store the original values of the correction of the kick
+   if ( Unpack )
+      for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Out[ Out*CUBE(PS1) + t ] = GB_CORR( g_In + In*GB_CORR_SIZE, t );
+
+   else
+      for (int v=0; v<NField; v++)
+      for (int t=threadIdx.x; t<Size; t+=blockDim.x)        g_Out[ (Out+v)*Size + t ] = g_In[ (In+v)*Size + t ];
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_Gather
 
 
 
 __global__ void CUFLU_ELBDM_GhostBlock_GatherPsi( real g_Out[][2][2][ CUBE(PS1) ], const real g_Psi[][2][ CUBE(PS1) ],
-                                                  const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int g_List[],
+                                                  const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][GB_CORR_SIZE], const int g_List[],
                                                   const int Loc, const real EtaDt, const real C )
 {
 
@@ -849,7 +936,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_GatherPsi( real g_Out[][2][2][ CUBE(PS1) 
 
       else
       {
-         const real Phase = EtaDt*( g_Phi[P][t] - C*g_Corr[P][t] );
+         const real Phase = EtaDt*( g_Phi[P][t] - C*GB_CORR( g_Corr[P], t ) );
          const real Cos   = COS( Phase );
          const real Sin   = SIN( Phase );
 
@@ -886,15 +973,15 @@ __global__ void CUFLU_ELBDM_GhostBlock_CombineDens( real g_Out[][ CUBE(PS1) ], c
 
 
 
-__global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[][ CUBE(PS1) ], const real g_In[][ CUBE(PS1) ], const int g_List[],
-                                                const int Offset, const int Stride, const int NField )
+__global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[], const real g_In[], const int g_List[],
+                                                const int Offset, const int Stride, const int NField, const int Size )
 {
 
    const long Out = (long)g_List[ blockIdx.x ]*Stride + Offset;
    const long In  = (long)blockIdx.x*NField;
 
    for (int v=0; v<NField; v++)
-   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Out[Out+v][t] = g_In[In+v][t];
+   for (int t=threadIdx.x; t<Size; t+=blockDim.x)  g_Out[ (Out+v)*Size + t ] = g_In[ (In+v)*Size + t ];
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_Scatter
 
@@ -906,14 +993,14 @@ __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[][ CUBE(PS1) ], const
 //
 // Note        :  A target must not be the source of any other pair
 //-------------------------------------------------------------------------------------------------------
-__global__ void CUFLU_ELBDM_GhostBlock_Move( real g_Data[][ CUBE(PS1) ], const int g_List[][2], const int NField )
+__global__ void CUFLU_ELBDM_GhostBlock_Move( real g_Data[], const int g_List[][2], const int NField, const int Size )
 {
 
    const long Out = (long)g_List[ blockIdx.x ][0]*NField;
    const long In  = (long)g_List[ blockIdx.x ][1]*NField;
 
    for (int v=0; v<NField; v++)
-   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Data[Out+v][t] = g_Data[In+v][t];
+   for (int t=threadIdx.x; t<Size; t+=blockDim.x)  g_Data[ (Out+v)*Size + t ] = g_Data[ (In+v)*Size + t ];
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_Move
 
@@ -1062,7 +1149,7 @@ real GB_MidD2( const real *F, const int s, const int c, const bool OneSided )
 //-------------------------------------------------------------------------------------------------------
 __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][ CUBE(PS1) ],
                                                 const real g_Old[][2][ CUBE(PS1) ], const real g_New[][2][ CUBE(PS1) ],
-                                                const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int g_List[][8],
+                                                const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][GB_CORR_SIZE], const int g_List[][8],
                                                 const real H0, const real H1, const real DK0, const real DK1, const real Weight,
                                                 const real EtaDt, const real C )
 {
@@ -1132,7 +1219,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real
       if ( g_Dens != NULL )   g_Dens[PID][t] = SQR( Re ) + SQR( Im );
       else
       {
-         const real Phase = EtaDt*( g_Phi[PID][t] - C*g_Corr[PID][t] );
+         const real Phase = EtaDt*( g_Phi[PID][t] - C*GB_CORR( g_Corr[PID], t ) );
          const real Cos   = COS( Phase );
          const real Sin   = SIN( Phase );
          const real Re1   = Cos*Re + Sin*Im;
@@ -1162,7 +1249,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real
 //-------------------------------------------------------------------------------------------------------
 __global__ void CUFLU_ELBDM_GhostBlock_MidFluid( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][ CUBE(PS1) ],
                                                  const real g_Old[][2][ CUBE(PS1) ], const real g_New[][2][ CUBE(PS1) ],
-                                                 const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ], const int g_List[][8],
+                                                 const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][GB_CORR_SIZE], const int g_List[][8],
                                                  const real Weight, const bool Psi, const real EtaDt, const real C )
 {
 
@@ -1177,7 +1264,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidFluid( real g_Dens[][ CUBE(PS1) ], rea
       if ( !Psi )    g_Dens[PID][t] = Dens;
       else
       {
-         const real Phase = WO*g_Old[PID][1][t] + Weight*g_New[PID][1][t] - EtaDt*( g_Phi[PID][t] - C*g_Corr[PID][t] );
+         const real Phase = WO*g_Old[PID][1][t] + Weight*g_New[PID][1][t] - EtaDt*( g_Phi[PID][t] - C*GB_CORR( g_Corr[PID], t ) );
 
          for (int m=0; m<2; m++)
          {
@@ -1335,13 +1422,26 @@ __global__ void CUFLU_ELBDM_GhostBlock_UpdateFar( real g_Phi[][ CUBE(PS1) ], con
 // Function    :  CUFLU_ELBDM_GhostBlock_Extrapolate
 // Description :  Extrapolate the correction of the kick in time: same as in ELBDM_KickCorr_Solve()
 //-------------------------------------------------------------------------------------------------------
-__global__ void CUFLU_ELBDM_GhostBlock_Extrapolate( real g_New[][ CUBE(PS1) ], const real g_1[][ CUBE(PS1) ], const real g_0[][ CUBE(PS1) ],
+__global__ void CUFLU_ELBDM_GhostBlock_Extrapolate( real g_New[][GB_CORR_SIZE], const real g_1[][GB_CORR_SIZE], const real g_0[][GB_CORR_SIZE],
                                                     const real Weight )
 {
 
    const int B = blockIdx.x;
 
-   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_New[B][t] = g_1[B][t] + Weight*( g_1[B][t] - g_0[B][t] );
+   __shared__ real s_Corr[ CUBE(PS1) ];
+   __shared__ real s_Ext [2][256];
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const real C1 = GB_CORR( g_1[B], t );
+      const real C0 = GB_CORR( g_0[B], t );
+
+      s_Corr[t] = C1 + Weight*( C1 - C0 );
+   }
+
+   __syncthreads();
+
+   GB_StoreCorr( g_New[B], s_Corr, s_Ext );
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_Extrapolate
 
@@ -1569,7 +1669,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_InterpolateDens( real g_Dens[][ CUBE(PS1)
 // Function    :  CUFLU_ELBDM_GhostBlock_MaxPot
 // Description :  Maximum absolute value of the potential including the correction of the kick in each patch
 //-------------------------------------------------------------------------------------------------------
-__global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][ CUBE(PS1) ],
+__global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][GB_CORR_SIZE],
                                                const int g_Mask[], const real Coeff )
 {
 
@@ -1584,7 +1684,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][
 
       if (  !( g_Mask[B] & (1<<Oct) )  )  continue;
 
-      const real Pot = FABS( g_Phi[B][t] - Coeff*g_Corr[B][t] );
+      const real Pot = FABS( g_Phi[B][t] - Coeff*GB_CORR( g_Corr[B], t ) );
       if ( Pot > Max )  Max = Pot;
    }
 
@@ -1613,16 +1713,16 @@ __global__ void CUFLU_ELBDM_GhostBlock_MaxPot( real g_Max[], const real g_Phi[][
 //                C0/1      : Coefficients of the correction ...
 //-------------------------------------------------------------------------------------------------------
 __global__ void CUFLU_ELBDM_GhostBlock_CombinePot( real g_CrsPot[][2][ CUBE(PS1) ], const real g_Phi0[][ CUBE(PS1) ],
-                                                   const real g_Phi1[][ CUBE(PS1) ], const real g_Corr0[][ CUBE(PS1) ],
-                                                   const real g_Corr1[][ CUBE(PS1) ], const real C0, const real C1 )
+                                                   const real g_Phi1[][ CUBE(PS1) ], const real g_Corr0[][GB_CORR_SIZE],
+                                                   const real g_Corr1[][GB_CORR_SIZE], const real C0, const real C1 )
 {
 
    const int n = blockIdx.x;
 
    for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
    {
-      g_CrsPot[n][0][t] = g_Phi0[n][t] - C0*g_Corr0[n][t];
-      g_CrsPot[n][1][t] = g_Phi1[n][t] - C1*g_Corr1[n][t];
+      g_CrsPot[n][0][t] = g_Phi0[n][t] - C0*GB_CORR( g_Corr0[n], t );
+      g_CrsPot[n][1][t] = g_Phi1[n][t] - C1*GB_CORR( g_Corr1[n], t );
    }
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_CombinePot
