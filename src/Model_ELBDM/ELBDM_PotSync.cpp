@@ -302,7 +302,7 @@ bool ELBDM_PotSync_GetBufferFluid( const int lv, const int FluSg )
 
    Buf_GetBufferData( lv, FluSg, NULL_INT, NULL_INT, DATA_GENERAL, _REAL|_IMAG, _NONE, Flu_ParaBuf, USELB_YES );
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int PID=amr->NPatchComma[lv][1]; PID<amr->num[lv]; PID++)
    {
       Fluid_t F = amr->patch[FluSg][lv][PID]->fluid;
@@ -499,7 +499,7 @@ static void Exchange( const std::vector<Exchange_t> &Item )
    real *RecvBuf = ( MPI_NRank == 1 ) ? SendBuf
                                       : (real *)LB_GetBufferData_MemAllocate_Recv( MAX( Offset[1].back(), 1L )*sizeof(real) );
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (long n=0; n<(long)Copy[0].size(); n++)
    {
       const std::vector<short> &Cell = *Copy[0][n].Cell;
@@ -513,7 +513,7 @@ static void Exchange( const std::vector<Exchange_t> &Item )
    MPI_Alltoallv_GAMER( SendBuf, Count[0].data(), Disp[0].data(), MPI_GAMER_REAL,
                         RecvBuf, Count[1].data(), Disp[1].data(), MPI_GAMER_REAL, MPI_COMM_WORLD );
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (long n=0; n<(long)Copy[1].size(); n++)
    {
       const std::vector<short> &Cell = *Copy[1][n].Cell;
@@ -819,7 +819,7 @@ static void BackupParentPot( const int lv )
    const int ModeBk = ELBDM_KickCorr_Mode;
    if ( OPT__ELBDM_KICK_CORR )   ELBDM_KickCorr_Mode = 1;
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int PID=0; PID<amr->num[FaLv]; PID++)
    {
       if ( FaPotIdx[lv][PID] < 0 )  continue;
@@ -949,7 +949,7 @@ static void FillInactive( const int lv, const int PotSg )
 
    if ( OPT__ELBDM_KICK_CORR )   ELBDM_KickCorr_Mode = 1;
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int t=0; t<NTot; t++)
    {
       const int PID = ( t < NEst ) ? EstPID[lv][t] : FarPID[lv][t-NEst];
@@ -1030,7 +1030,7 @@ static void UpdateFar( const int lv, const bool Partial )
       ELBDM_GhostBlock_UpdateFar( lv, FarPID[lv], FaPotIdx[lv], Delta.size()/CUBE(PS1), Delta.data() );
    }
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int t=0; t<(int)FarPID[lv].size(); t++)
       if ( HostNeed == NULL  ||  HostNeed[ FarPID[lv][t] ] )
       AddParentChange( lv, FarPID[lv][t], FaPotSgOld, true, amr->patch[PotSg][lv][ FarPID[lv][t] ]->pot[0][0] );
@@ -1261,7 +1261,7 @@ static void Interpolate( const int lv, const double Weight )
          Raw[5][t] = (real)0.0;
       }
 
-#     pragma omp for schedule( runtime )
+#     pragma omp for schedule( dynamic, 32 )
       for (int PID=0; PID<NList; PID++)
       {
          if ( State_X[lv][PID] == NULL  ||  ( PID < NReal && FarIdx[lv][PID] >= 0 ) )  continue;
@@ -1423,7 +1423,7 @@ static void RestrictDensity( const int FaLv )
    const real WNew    = (real)NowWeight[SonLv];
    const real WOld    = (real)( 1.0 - NowWeight[SonLv] );
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int SonPID=0; SonPID<amr->NPatchComma[SonLv][1]; SonPID++)
    {
 //    all patches in the same patch group share the same father
@@ -1546,7 +1546,7 @@ void ELBDM_PotSync_Begin( const int lv, const double TimeOld, const double TimeN
       for (size_t t=0; t<FarDens[lv].size(); t++)  FarDens[lv][t] = Ave[t];
    }
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int PID=0; PID<NPatch; PID++)
    {
       Fluid_t X = amr->patch[  Sg][lv][PID]->fluid;
@@ -1776,7 +1776,7 @@ void ELBDM_PotSync_Solve( const int SyncLv, const double Time_t )
       const char *HostNeed = ( Final[lv] ) ? ELBDM_GhostBlock_HostNeed( lv, 0 ) : NULL;
 
       if (  !( ELBDM_GhostBlock_MidState( lv ) == 1  &&  !Final[lv] )  )
-#     pragma omp parallel for schedule( runtime )
+#     pragma omp parallel for schedule( dynamic, 32 )
       for (int PID=0; PID<amr->num[lv]; PID++)
       {
          if ( State_X[lv][PID] == NULL )  continue;

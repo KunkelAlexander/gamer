@@ -1705,7 +1705,7 @@ void ELBDM_KickCorr_Refine_End( const int FaLv )
 
       ELBDM_KickCorr_Mode = 2;
 
-#     pragma omp parallel for schedule( runtime )
+#     pragma omp parallel for schedule( dynamic, 32 )
       for (int PID=0; PID<amr->NPatchComma[SonLv][1]; PID++)
       {
          if ( Valid != NULL  &&  !Valid[PID] )  continue;

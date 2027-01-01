@@ -63,7 +63,7 @@ void LB_AllocateFluxArray( const int FaLv )
 // 1. deallocate the flux arrays allocated previously
 // ============================================================================================================
 // --> reuse the existing arrays since most patches do not change
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int FaPID=0; FaPID<amr->NPatchComma[FaLv][3]; FaPID++)
    {
       patch_t *Patch = amr->patch[0][FaLv][FaPID];

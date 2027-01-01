@@ -104,7 +104,7 @@ void Flu_FixUp_Flux( const int lv, const long TVar )
 #  endif
 
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
    {
 //    1. sum up the coarse-grid and fine-grid fluxes for bitwise reproducibility
@@ -504,7 +504,7 @@ void Flu_FixUp_Flux( const int lv, const long TVar )
 
 // 3. reset all flux arrays (in both real and buffer patches) to zero for bitwise reproducibility
 #  ifdef BIT_REP_FLUX
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int PID=0; PID<amr->NPatchComma[lv][27]; PID++)
    {
       for (int s=0; s<6; s++)

@@ -26,7 +26,7 @@ void Buf_ResetBufferFlux( const int lv )
 
    real (*FluxPtr)[PATCH_SIZE][PATCH_SIZE] = NULL;
 
-#  pragma omp parallel for private( FluxPtr ) schedule( runtime )
+#  pragma omp parallel for private( FluxPtr ) schedule( dynamic, 32 )
    for (int PID=amr->NPatchComma[lv][1]; PID<amr->NPatchComma[lv][27]; PID++)
    for (int s=0; s<6; s++)
    {

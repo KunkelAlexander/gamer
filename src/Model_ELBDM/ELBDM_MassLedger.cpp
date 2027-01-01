@@ -111,7 +111,7 @@ void ELBDM_MassLedger_FixUp( const int lv )
    double *Deposit = new double [NPatch];
    double *Bound   = new double [NPatch];
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int PID=0; PID<NPatch; PID++)
    {
       double dMass   = 0.0;
@@ -259,7 +259,7 @@ void ELBDM_SyncLeafDensity()
 
       const int FluSg = amr->FluSg[lv];
 
-#     pragma omp parallel for schedule( runtime )
+#     pragma omp parallel for schedule( dynamic, 32 )
       for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
       {
          if ( amr->patch[0][lv][PID]->son != -1 )  continue;

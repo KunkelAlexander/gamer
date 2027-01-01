@@ -162,7 +162,7 @@ static double TotalLeafMass()
       const int NReal = amr->NPatchComma[lv][1];
       double *PMass = new double [NReal];
 
-#     pragma omp parallel for schedule( runtime )
+#     pragma omp parallel for schedule( dynamic, 32 )
       for (int PID=0; PID<NReal; PID++)
          PMass[PID] = ( amr->patch[0][lv][PID]->son == -1 ) ? LeafPatchMass( lv, PID ) : 0.0;
 
@@ -293,7 +293,7 @@ void ELBDM_RescaleWaveMass()
       PMass  [lv] = new double [NReal];
       PWeight[lv] = new double [NReal];
 
-#     pragma omp parallel for schedule( runtime )
+#     pragma omp parallel for schedule( dynamic, 32 )
       for (int PID=0; PID<NReal; PID++)
       {
          const bool Leaf = ( amr->patch[0][lv][PID]->son == -1 );
@@ -341,7 +341,7 @@ void ELBDM_RescaleWaveMass()
       double *Eps     = new double [NReal];
       char   *Clamped = new char   [NReal];
 
-#     pragma omp parallel for schedule( runtime )
+#     pragma omp parallel for schedule( dynamic, 32 )
       for (int PID=0; PID<NReal; PID++)
       {
          Eps    [PID] = 0.0;

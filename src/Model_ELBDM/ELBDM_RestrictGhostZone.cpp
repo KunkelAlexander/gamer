@@ -86,7 +86,7 @@ static void StoreFather( const int FaLv, const int FaFluSg, const real (*FaOut)[
    const int  NPG    = amr->NPatchComma[SonLv][1]/8;
    const bool FaWave = amr->use_wave_flag[FaLv];
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int t=0; t<NPG; t++)
    {
       const int FaPID = amr->patch[0][SonLv][ 8*t ]->father;
@@ -526,7 +526,7 @@ void ELBDM_CoveredDensity( const int lv, const int FluSgNew, const int FluSgOld,
    const real RoundOff  = 1.0e-5;
 #  endif
 
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int PID=PID_Start; PID<PID_End; PID++)
    {
       if ( !Buffer  &&  amr->patch[0][lv][PID]->son == -1 )    continue;

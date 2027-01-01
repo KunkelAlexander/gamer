@@ -1002,7 +1002,7 @@ void Flag_Real( const int lv, const UseLBFunc_t UseLBFunc )
 
 // 7. apply the proper-nesting constraint again (should also apply to the buffer patches)
 // --> necessary because of the flag buffers
-#  pragma omp parallel for schedule( runtime )
+#  pragma omp parallel for schedule( dynamic, 32 )
    for (int PID=0; PID<amr->num[lv]; PID++)
    {
       for (int sib=0; sib<26; sib++)

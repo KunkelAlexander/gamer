@@ -83,17 +83,21 @@ real GetMaxPot( const int lv )
 
 
 // get the maximum potential in this rank
+   if ( MaxGPU != NULL )
+   {
+#     pragma omp parallel for reduction( max:MaxPot ) reduction( ||:AnyCell ) schedule( static )
+      for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
+      {
+         MaxPot  = MAX( MaxPot, MaxGPU[PID] );
+         AnyCell = ( AnyCell  ||  MaxGPU[PID] > (real)0.0 );
+      }
+   }
+
+   else
 #  pragma omp parallel for private( PotG, PotS, Pot, x0, y0, z0, x, y, z, SibPID, Skip ) \
                            reduction( max:MaxPot ) reduction( ||:AnyCell ) schedule( runtime )
    for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
    {
-      if ( MaxGPU != NULL )
-      {
-         MaxPot  = MAX( MaxPot, MaxGPU[PID] );
-         AnyCell = ( AnyCell  ||  MaxGPU[PID] > (real)0.0 );
-         continue;
-      }
-
 //    if OPT__FIXUP_RESTRICT is enabled, skip all non-leaf patches not adjacent to any coarse-fine boundaries
 //    because their data is not used for providing ghost boundaries and they are later overwritten by the refined patches
 //    we still need to update their mass density for the Poisson solver but their phase is irrelevant

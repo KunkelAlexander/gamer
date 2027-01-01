@@ -11,6 +11,8 @@
 // Note        :  1. The schedule clause specified here only applies to those using the "runtime" schedule
 //                   --> We adopt the "runtime" schedule if the workload of each iteration may be different
 //                   --> We adopt the "static" schedule if the workload of each iteration is the same
+//                   --> We adopt the "dynamic" schedule with a larger chunk size for loops over individual patches with little or no
+//                       work for most of them. Otherwise distributing the iterations takes longer than the work itself
 //                   --> The schedule of most particle routines is however controlled by the symbolic constant
 //                       "PAR_OMP_SCHED" and "PAR_OMP_SCHED_CHUNK" defined in "Macro.h"
 //
