@@ -220,6 +220,29 @@ static void SendPatch( const int ID, const std::vector<int> &List, const real *D
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  GB_FillUnset
+// Description :  Replace the potential in all cells that have not been set by the value of another cell in the same patch
+//
+// Note        :  1. Only the cells close to the real patches are exchanged for the buffer patches. The other cells are never used, but
+//                   must not affect the range of values in the patch, which determines the precision (see GB_IS_PACKED() in Macro.h)
+//                2. These cells are zero --> see patch_t::gnew() and ELBDM_KickCorr_Solve()
+//-------------------------------------------------------------------------------------------------------
+static void GB_FillUnset( real Pot[] )
+{
+
+   int First = 0;
+
+   while ( First < CUBE(PS1)  &&  Pot[First] == (real)0.0 )    First ++;
+
+   if ( First == CUBE(PS1) )  return;
+
+   for (int t=0; t<CUBE(PS1); t++)  if ( Pot[t] == (real)0.0 )    Pot[t] = Pot[First];
+
+} // FUNCTION : GB_FillUnset
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  GB_LoadPot / GB_StorePot
 // Description :  Make sure that a slot stores Phi (Mode = 1) or Psi (Mode = 2) of all patches in the target sandglass /
 //                Copy the results of the Poisson solver to a slot
@@ -258,13 +281,12 @@ int GB_LoadPot( const int lv, const int Sg, const int Mode )
 // send the target range of patches
    const auto SendRange = [&]( const int Begin, const int End )
    {
-      if ( Mode == 1 )
-         CUAPI_GhostBlock_Send( GB_LVPHI+Slot, Begin*BlockSize, ( End - Begin )*BlockSize, Pot );
-      else
-         GB_PackAndSend( GB_LVPHI+Slot, BlockSize, Begin, End, [&]( const int PID, real *Data )
-            {
-               memcpy( Data, Pot + (size_t)PID*CUBE(PS1), BlockSize );
-            } );
+      GB_PackAndSend( GB_LVPHI+Slot, BlockSize, Begin, End, [&]( const int PID, real *Data )
+         {
+            memcpy( Data, Pot + (size_t)PID*CUBE(PS1), BlockSize );
+
+            if ( Mode == 1  &&  PID >= NReal )  GB_FillUnset( Data );
+         } );
    };
 
    if ( !OnGPU )  SendRange( 0, NReal );
@@ -871,6 +893,8 @@ bool GB_LoadCoarse( const int lv, const int Mode, int Loc[2] )
 
             if ( amr->patch[ GB_Dev.CrsPotSg[t] ][FaLv][ SL.PID[n] ]->pot != NULL )
                memcpy( Data, ELBDM_KickCorr_GetPot( FaLv, GB_Dev.CrsPotSg[t], SL.PID[n], Work ), BlockSize );
+
+            if ( Mode == 1  &&  SL.PID[n] >= amr->NPatchComma[FaLv][1] )   GB_FillUnset( Data );
          } );
 
       ELBDM_KickCorr_Mode = Mode_Backup;

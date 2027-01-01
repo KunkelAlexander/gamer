@@ -369,8 +369,8 @@ bool ELBDM_GhostBlock_RegridUpdate( const int lv )
 
 // 1. enlarge the arrays if necessary. Store all data on CPU if there is not enough memory
    const bool OnGPU = (  CUAPI_GhostBlock_Grow( GB_WAVEPSI,       2*NReal*BlockSize )  &&
-                         CUAPI_GhostBlock_Grow( GB_LVPHI+Slot[0], NPatch*BlockSize )  &&
-                         CUAPI_GhostBlock_Grow( GB_LVPHI+Slot[1], (size_t)NPatch*GB_FIELD_SIZE( GB_LVPHI+Slot[1] )*sizeof(real) )  );
+                         CUAPI_GhostBlock_Grow( GB_LVPHI+Slot[0], NPatch*GB_PACKED_SIZE*sizeof(real) )  &&
+                         CUAPI_GhostBlock_Grow( GB_LVPHI+Slot[1], NPatch*GB_PACKED_SIZE*sizeof(real) )  );
 
 
 // 2. copy the patches required by CPU

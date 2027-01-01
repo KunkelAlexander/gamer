@@ -365,7 +365,7 @@ bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector
    for (int t=0; t<2; t++)    GB_Dev.CrsPotSg[t] = amr->PotSg[lv-1];
 
    if (  !CUAPI_GhostBlock_Allocate( GB_CRSPOT, 2*GB_Slot[lv].NSlot*BlockSize )  ||
-         !CUAPI_GhostBlock_Allocate( GB_FARPHI, GB_Slot[lv].NSlot*BlockSize )  ||
+         !CUAPI_GhostBlock_Allocate( GB_FARPHI, (size_t)GB_Slot[lv].NSlot*GB_PACKED_SIZE*sizeof(real) )  ||
          !GB_LoadCoarse( lv, 1, Loc )  )    return false;
 
    CUAPI_GhostBlock_Copy( GB_FARPHI, GB_CRSPHI+Loc[0], 0, 1, GB_Slot[lv].NSlot, BlockSize );

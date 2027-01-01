@@ -1309,6 +1309,11 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
       Poi_MatrixSolver( lv, TimeNew, Sg, Poi_Coeff );
       ELBDM_KickCorr_Mode = 0;
 
+//    only a part of the cells in the buffer patches will be set --> see GB_FillUnset()
+      if ( !Reuse )
+#     pragma omp parallel for schedule( static )
+      for (int PID=NReal; PID<amr->num[lv]; PID++)    memset( PhiTab[lv][Sg][PID], 0, CUBE(PS1)*sizeof(real) );
+
       if (  !ELBDM_PotSync_GetBufferPot( lv, Sg )  )
       Buf_GetBufferData( lv, NULL_INT, NULL_INT, Sg, POT_FOR_POISSON, _POTE, _NONE, Pot_ParaBuf, USELB_YES );
 

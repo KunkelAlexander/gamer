@@ -804,7 +804,8 @@ struct patch_t
    void gnew()
    {
 
-      if ( pot == NULL )      pot     = new real [PS1][PS1][PS1];
+//    initialize pot[] as zero since only a part of the cells in buffer patches may be set --> see GB_FillUnset()
+      if ( pot == NULL )      pot     = new real [PS1][PS1][PS1]();
 
 #     ifdef STORE_POT_GHOST
       if ( pot_ext == NULL )  pot_ext = new real [GRA_NXT][GRA_NXT][GRA_NXT];
