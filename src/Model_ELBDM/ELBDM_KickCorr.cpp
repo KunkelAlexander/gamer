@@ -172,8 +172,9 @@ static Field_t Pool_New( const int NPatch )
 
    if ( Best < 0 )
    {
-//    replace an unused array
-      for (size_t t=0; t<Pool.size(); t++)   if ( !Pool[t].Used )    Best = t;
+//    replace the largest unused array that is too small. Larger arrays are likely required again by other levels in the same step
+      for (size_t t=0; t<Pool.size(); t++)
+         if ( !Pool[t].Used  &&  Pool[t].Size < Size  &&  ( Best < 0 || Pool[t].Size > Pool[Best].Size ) )   Best = t;
 
       if ( Best < 0  ||  Pool.size() < 8 )
       {
