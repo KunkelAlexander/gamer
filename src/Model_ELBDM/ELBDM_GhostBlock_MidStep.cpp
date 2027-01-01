@@ -337,7 +337,7 @@ bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector
    CUAPI_GhostBlock_SetLevel( lv );
 
 // allocate all arrays in advance since it is not possible to go back afterwards
-   if (  !CUAPI_GhostBlock_Allocate( GB_MIDPSI,  2*NReal*BlockSize )  ||
+   if (  !CUAPI_GhostBlock_Allocate( GB_MIDPSI,  (size_t)2*NReal*( ( Wave ) ? GB_PACKED_SIZE : CUBE(PS1) )*sizeof(real) )  ||
          ( !Wave  &&  !CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*NReal*BlockSize ) )  ||
          ( !Wave  &&  !CUAPI_GhostBlock_Allocate( GB_MIDDENS, NReal*BlockSize ) )  ||
          !CUAPI_GhostBlock_Allocate( GB_AVERAGE, (size_t)NReal*2*CUBE(PS1/2)*sizeof(real) )  ||

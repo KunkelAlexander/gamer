@@ -683,13 +683,20 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
       const size_t NFar  = ( ELBDM_PotSync_IsCoarse( lv ) ) ? amr->num[lv-1] : 0;
       const size_t NMid  = ( ELBDM_PotSync_IsCoarse( lv )  &&  GB_UseDevSlot( lv ) ) ? amr->num[lv] : 0;
 
+//    see CUFLU_ELBDM_GhostBlock_MidStore()
+#     if ( ELBDM_SCHEME == ELBDM_HYBRID )
+      const size_t MidSize = ( amr->use_wave_flag[lv] ) ? GB_PACKED_SIZE : CUBE(PS1);
+#     else
+      const size_t MidSize = GB_PACKED_SIZE;
+#     endif
+
       CUAPI_GhostBlock_SetLevel( lv );
 
       if (  !CUAPI_GhostBlock_Allocate( GB_AVERAGE, NReal*2*CUBE(PS1/2)*sizeof(real) )  ||
             !CUAPI_GhostBlock_Allocate( GB_LIST,    NReal*10*sizeof(int)             )  ||
             !CUAPI_GhostBlock_Allocate( GB_MAXPOT,  NReal*sizeof(real)               )  ||
             !CUAPI_GhostBlock_Allocate( GB_DELTA,   NFar*CUBE(PS1)*sizeof(real)      )  ||
-            !CUAPI_GhostBlock_Allocate( GB_MIDPSI,  2*NMid*CUBE(PS1)*sizeof(real) )  ||
+            !CUAPI_GhostBlock_Allocate( GB_MIDPSI,  2*NMid*MidSize*sizeof(real)      )  ||
             !CUAPI_GhostBlock_Allocate( GB_OLDPOT,  NMid*CUBE(PS1)*sizeof(real)      )  ||
             !CUAPI_GhostBlock_Allocate( GB_NEWPOT,  NMid*CUBE(PS1)*sizeof(real)      )  )
       {

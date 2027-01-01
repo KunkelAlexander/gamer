@@ -1084,32 +1084,46 @@ __global__ void CUFLU_ELBDM_GhostBlock_StoreFluid( real g_Out[][2][ CUBE(PS1) ],
 //-------------------------------------------------------------------------------------------------------
 // Function    :  CUFLU_ELBDM_GhostBlock_MidStore
 // Description :  Store the wave function at the beginning of a step after the first half-kick
+//
+// Note        :  1. Wave levels : store the real and imaginary parts as 16-bit integers (see GB_Pack())
+//                2. Fluid levels: store the density and phase in full precision since the phase can cover a large range
 //-------------------------------------------------------------------------------------------------------
-__global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt,
-                                                 const bool Fluid )
+__global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt, const bool Fluid )
 {
 
-   const int B = blockIdx.x;
+   const long B = blockIdx.x;
+
+   if ( Fluid )
+   {
+      for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+      {
+         g_Out[ (2*B  )*CUBE(PS1) + t ] = g_Blk[B][0][t];
+         g_Out[ (2*B+1)*CUBE(PS1) + t ] = g_Blk[B][1][t] - EtaDt*g_Blk[B][2][t];
+      }
+
+      return;
+   }
+
+   __shared__ real s_Psi[2][ CUBE(PS1) ];
+   __shared__ real s_Ext[2][256];
 
    for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
    {
       const real Re    = g_Blk[B][0][t];
       const real Im    = g_Blk[B][1][t];
       const real Phase = EtaDt*g_Blk[B][2][t];
-
-//    density and phase
-      if ( Fluid )
-      {
-         g_Out[B][0][t] = Re;
-         g_Out[B][1][t] = Im - Phase;
-         continue;
-      }
-
       const real Cos   = COS( Phase );
       const real Sin   = SIN( Phase );
 
-      g_Out[B][0][t] = Cos*Re + Sin*Im;
-      g_Out[B][1][t] = Cos*Im - Sin*Re;
+      s_Psi[0][t] = Cos*Re + Sin*Im;
+      s_Psi[1][t] = Cos*Im - Sin*Re;
+   }
+
+   for (int v=0; v<2; v++)
+   {
+      __syncthreads();
+
+      GB_Pack( g_Out + (2*B+v)*GB_PACKED_SIZE, s_Psi[v], s_Ext );
    }
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_MidStore
@@ -1168,7 +1182,7 @@ real GB_MidD2( const real *F, const int s, const int c, const bool OneSided )
 //                EtaDt, C : Kick by exp( -i*EtaDt*( Phi - C*Corr ) )
 //-------------------------------------------------------------------------------------------------------
 __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][ CUBE(PS1) ],
-                                                const real g_Old[][2][ CUBE(PS1) ], const real g_New[][2][ CUBE(PS1) ],
+                                                const real g_Old[][2][GB_PACKED_SIZE], const real g_New[][2][ CUBE(PS1) ],
                                                 const real g_Phi[][GB_PACKED_SIZE], const real g_Corr[][GB_PACKED_SIZE], const int g_List[][8],
                                                 const real H0, const real H1, const real DK0, const real DK1, const real Weight,
                                                 const real EtaDt, const real C )
@@ -1185,7 +1199,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real
    if ( Type == 2 )
    {
       for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
-         g_Dens[PID][t] = ( (real)1.0 - Weight )*( SQR( g_Old[PID][0][t] ) + SQR( g_Old[PID][1][t] ) )
+         g_Dens[PID][t] = ( (real)1.0 - Weight )*( SQR( GB_UNPACK( g_Old[PID][0], t ) ) + SQR( GB_UNPACK( g_Old[PID][1], t ) ) )
                         +              Weight  *( SQR( g_New[PID][0][t] ) + SQR( g_New[PID][1][t] ) );
       return;
    }
@@ -1196,7 +1210,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real
    {
       const int i = t%PS1, j = t/PS1%PS1, k = t/SQR(PS1);
 
-      s_F[v][ ( (k+G)*N + j+G )*N + i+G ] = DK0*g_Old[PID][v][t] + DK1*g_New[PID][v][t];
+      s_F[v][ ( (k+G)*N + j+G )*N + i+G ] = DK0*GB_UNPACK( g_Old[PID][v], t ) + DK1*g_New[PID][v][t];
    }
 
    if ( Type == 0 )
@@ -1216,7 +1230,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real
          else if ( s/2 == 1 ) {  CellI = ( b*PS1 + In )*PS1 + a;   CellO = ( (b+G)*N + Out )*N + a+G;  }
          else                 {  CellI = ( In*PS1 + b )*PS1 + a;   CellO = ( Out*N + b+G )*N + a+G;    }
 
-         s_F[v][CellO] = DK0*g_Old[SibPID][v][CellI] + DK1*g_New[SibPID][v][CellI];
+         s_F[v][CellO] = DK0*GB_UNPACK( g_Old[SibPID][v], CellI ) + DK1*g_New[SibPID][v][CellI];
       }
    }
 
@@ -1233,8 +1247,8 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real
       for (int v=0; v<2; v++)
          Lap[v] = GB_MidD2( s_F[v]+c, 1, i, Type==1 ) + GB_MidD2( s_F[v]+c, N, j, Type==1 ) + GB_MidD2( s_F[v]+c, N*N, k, Type==1 );
 
-      const real Re = H0*g_Old[PID][0][t] + H1*g_New[PID][0][t] - Lap[1];
-      const real Im = H0*g_Old[PID][1][t] + H1*g_New[PID][1][t] + Lap[0];
+      const real Re = H0*GB_UNPACK( g_Old[PID][0], t ) + H1*g_New[PID][0][t] - Lap[1];
+      const real Im = H0*GB_UNPACK( g_Old[PID][1], t ) + H1*g_New[PID][1][t] + Lap[0];
 
       if ( g_Dens != NULL )   g_Dens[PID][t] = SQR( Re ) + SQR( Im );
       else

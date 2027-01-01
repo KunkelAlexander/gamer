@@ -32,10 +32,9 @@ __global__ void CUFLU_ELBDM_GhostBlock_CombineDens( real g_Out[][ CUBE(PS1) ], c
 __global__ void CUFLU_ELBDM_GhostBlock_Move( real g_Data[], const int g_List[][2], const int NField, const int Size );
 __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[], const real g_In[], const int g_List[],
                                                 const int Offset, const int Stride, const int NField, const int Size );
-__global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[][2][ CUBE(PS1) ], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt,
-                                                 const bool Fluid );
+__global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt, const bool Fluid );
 __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][ CUBE(PS1) ],
-                                                const real g_Old[][2][ CUBE(PS1) ], const real g_New[][2][ CUBE(PS1) ],
+                                                const real g_Old[][2][GB_PACKED_SIZE], const real g_New[][2][ CUBE(PS1) ],
                                                 const real g_Phi[][GB_PACKED_SIZE], const real g_Corr[][GB_PACKED_SIZE], const int g_List[][8],
                                                 const real H0, const real H1, const real DK0, const real DK1, const real Weight,
                                                 const real EtaDt, const real C );
@@ -1110,7 +1109,7 @@ void CUAPI_GhostBlock_MidStore( const int N, const int lv, const real EtaDt, con
 
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_MidStore <<< N, 256, 0, Stream[0] >>>
-      ( (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_MIDPSI, lv ),
+      ( (real  *                 )GB_DeviceLv( GB_MIDPSI, lv ),
         (real (*)[3][ CUBE(PS1) ])GB_DeviceLv( GB_BLK,    lv ), EtaDt, Fluid );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
@@ -1130,7 +1129,7 @@ void CUAPI_GhostBlock_MidWave( const int N, const int lv, const int Offset, cons
    CUFLU_ELBDM_GhostBlock_MidWave <<< N, 256, 0, Stream[0] >>>
       ( ( Psi ) ? NULL : (real (*)[ CUBE(PS1) ])GB_DeviceLv( GB_DENS, lv ),
         ( Psi ) ? (real (*)[2][2][ CUBE(PS1) ])GB_DeviceLv( GB_CRSPSI, lv+1 ) : NULL,
-        (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_MIDPSI,  lv ),
+        (real (*)[2][GB_PACKED_SIZE])GB_DeviceLv( GB_MIDPSI,  lv ),
         (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_WAVEPSI, lv ),
         (real (*)   [GB_PACKED_SIZE])GB_DeviceLv( GB_LVPHI,   lv ),
         (real (*)   [GB_PACKED_SIZE])GB_DeviceLv( ID_Corr,    lv ),
