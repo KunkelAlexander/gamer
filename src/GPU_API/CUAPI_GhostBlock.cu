@@ -160,20 +160,28 @@ void CUAPI_GhostBlock_SetLevel( const int lv )  {  GB_Level = lv;  }
 
 //-------------------------------------------------------------------------------------------------------
 // Function    :  CUAPI_GhostBlock_ShareWork / SetWork / UseWork
-// Description :  Share the memory of GB_BLK with GB_OLDPOT, GB_NEWPOT, and GB_KICKSRC
+// Description :  Share the memory of GB_BLK with GB_DENS, GB_OLDPOT, GB_NEWPOT, and GB_KICKSRC
 //
 // Note        :  1. GB_BLK (three fields) is only used by the wave/fluid solvers, the restriction, and the refinement flags; the other
-//                   three arrays (one field each) are only used by the Poisson solver
+//                   four arrays (one field each) are only used by the Poisson solver
 //                   --> Their data never have to exist at the same time with OPT__ELBDM_KICK_CORR. Otherwise the Poisson solver also
 //                       reads the potential in GB_BLK
-//                2. ShareWork() : whether to share the memory (environment variable GAMER_SHARE_WORK=0 disables it)
-//                   SetWork()   : update the pointers after allocating GB_WORK
+//                2. Three slots are sufficient for the Poisson solver:
+//                      slot                     0           1           2
+//                      first  equation (Phi)    GB_DENS     GB_OLDPOT   GB_NEWPOT
+//                      second equation (Psi)    GB_OLDPOT   GB_KICKSRC  GB_NEWPOT
+//                   --> CUAPI_GhostBlock_KickSource() switches from the first to the second equation: it computes GB_KICKSRC from
+//                       GB_DENS and GB_NEWPOT. Writing GB_DENS switches back
+//                3. ShareWork() : whether to share the memory (environment variable GAMER_SHARE_WORK=0 disables it)
+//                   SetWork()   : update the pointers after allocating GB_WORK or switching between the two equations
 //                   UseWork()   : terminate the program if the data to be read have been overwritten
-//                3. The sizes of these four arrays are always zero in GB_Memory[]
+//                4. The sizes of these five arrays are always zero in GB_Memory[]
 //-------------------------------------------------------------------------------------------------------
-static const int GB_WorkID[4] = { GB_BLK, GB_OLDPOT, GB_NEWPOT, GB_KICKSRC };
-static size_t    GB_WorkSlot  = 0;     // size of GB_OLDPOT, GB_NEWPOT, and GB_KICKSRC in bytes
-static int       GB_WorkUser  = -1;    // 0/1 --> GB_WORK stores GB_BLK/the other arrays
+#define GB_NWORK  5
+static const int GB_WorkID[GB_NWORK] = { GB_BLK, GB_DENS, GB_OLDPOT, GB_NEWPOT, GB_KICKSRC };
+static size_t    GB_WorkSlot    = 0;                    // size of each slot in bytes
+static int       GB_WorkUser[3] = { -1, -1, -1 };       // array stored in each slot
+static bool      GB_WorkSecond  = false;                // second equation
 
 bool CUAPI_GhostBlock_ShareWork()
 {
@@ -187,9 +195,18 @@ bool CUAPI_GhostBlock_ShareWork()
 static bool IsWork( const int ID )
 {
 
-   return (  ( ID == GB_BLK || ID == GB_OLDPOT || ID == GB_NEWPOT || ID == GB_KICKSRC )  &&  CUAPI_GhostBlock_ShareWork()  );
+   return (  ( ID == GB_BLK || ID == GB_DENS || ID == GB_OLDPOT || ID == GB_NEWPOT || ID == GB_KICKSRC )  &&
+             CUAPI_GhostBlock_ShareWork()  );
 
 } // FUNCTION : IsWork
+
+// first slot of an array
+static int WorkSlot( const int ID )
+{
+
+   return ( ID == GB_NEWPOT ) ? 2 : ( ID == GB_KICKSRC || ( ID == GB_OLDPOT && !GB_WorkSecond ) ) ? 1 : 0;
+
+} // FUNCTION : WorkSlot
 
 static void SetWork()
 {
@@ -198,7 +215,8 @@ static void SetWork()
 
    char *d = (char*)GB_Memory[GB_WORK].d;
 
-   for (int t=0; t<4; t++)    GB_Memory[ GB_WorkID[t] ].d = ( d == NULL ) ? NULL : d + MAX( t-1, 0 )*GB_WorkSlot;
+   for (int t=0; t<GB_NWORK; t++)
+      GB_Memory[ GB_WorkID[t] ].d = ( d == NULL ) ? NULL : d + WorkSlot( GB_WorkID[t] )*GB_WorkSlot;
 
 } // FUNCTION : SetWork
 
@@ -207,10 +225,20 @@ static void UseWork( const int ID, const bool Write )
 
    if ( !IsWork( ID ) )    return;
 
-   const int User = ( ID == GB_BLK ) ? 0 : 1;
+   if ( ID == GB_DENS  &&  Write  &&  GB_WorkSecond )
+   {
+      GB_WorkSecond = false;
+      SetWork();
+   }
 
-   if      ( Write )                GB_WorkUser = User;
-   else if ( GB_WorkUser != User )  Aux_Error( ERROR_INFO, "data of array %d on GPU have been overwritten !!\n", ID );
+   const int Begin = WorkSlot( ID );
+   const int End   = ( ID == GB_BLK ) ? 3 : Begin + 1;
+
+   for (int t=Begin; t<End; t++)
+   {
+      if      ( Write )                 GB_WorkUser[t] = ID;
+      else if ( GB_WorkUser[t] != ID )  Aux_Error( ERROR_INFO, "data of array %d on GPU have been overwritten !!\n", ID );
+   }
 
 } // FUNCTION : UseWork
 
@@ -467,11 +495,11 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte )
       const size_t Size      = MAX( 3*Slot, ( ID == GB_BLK ) ? NByte : 0 );
       const bool   Grow      = ( Size > Work.Size );
 
-      if (  ( Grow || Slot != GB_WorkSlot )  &&  GB_WorkUser == 1  &&  ID != GB_BLK  &&  ID != GB_OLDPOT  )
+      if (  ( Grow || Slot != GB_WorkSlot )  &&  GB_WorkUser[0] != GB_BLK  &&  ( ID == GB_NEWPOT || ID == GB_KICKSRC )  )
          Aux_Error( ERROR_INFO, "must not increase the size of array %d on GPU !!\n", ID );
 
       if ( Grow || Slot != GB_WorkSlot )
-         for (int t=0; t<4; t++)
+         for (int t=0; t<GB_NWORK; t++)
          {
             GB_Array_t &B = GB_Memory[ GB_WorkID[t] ];
 
@@ -482,7 +510,8 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte )
             B.h = NULL;
          }
 
-      if ( Grow )    GB_WorkUser = -1;
+      if ( Grow || Slot != GB_WorkSlot )
+         for (int t=0; t<3; t++)    GB_WorkUser[t] = -1;
 
       const bool Success = CUAPI_GhostBlock_Allocate( GB_WORK, Size );
 
@@ -1043,6 +1072,8 @@ void CUAPI_GhostBlock_GatherDens( const int N, const int lv )
 void CUAPI_GhostBlock_PsiToDens( const int NReal )
 {
 
+   UseWork( GB_DENS, true );
+
    if ( NReal > 0 )
    CUFLU_ELBDM_GhostBlock_PsiToDens <<< NReal, 256, 0, Stream[0] >>>
       ( (real (*)   [ CUBE(PS1) ])GB_Select( GB_DENS    ).d,
@@ -1093,6 +1124,8 @@ void CUAPI_GhostBlock_MidWave( const int N, const int lv, const int Offset, cons
                                const bool Psi, const int ID_Corr, const real EtaDt, const real C )
 {
 
+   if ( !Psi )    UseWork( GB_DENS, true );
+
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_MidWave <<< N, 256, 0, Stream[0] >>>
       ( ( Psi ) ? NULL : (real (*)[ CUBE(PS1) ])GB_DeviceLv( GB_DENS, lv ),
@@ -1139,6 +1172,9 @@ void CUAPI_GhostBlock_MidFluid( const int N, const int lv, const int Offset, con
 void CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset, const int ID_Out, const int ID_Son, const bool UseSonPsi )
 {
 
+   UseWork( ID_Son, false );
+   UseWork( ID_Out, true  );
+
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_MidRestrict <<< N, 256, 0, Stream[0] >>>
       ( (real (*)[ CUBE(PS1) ])GB_DeviceLv( ID_Out, lv   ),
@@ -1155,6 +1191,8 @@ void CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset, 
 // same as CUAPI_GhostBlock_Average( N, false ) but for the density in GB_DENS
 void CUAPI_GhostBlock_AverageDens( const int N )
 {
+
+   UseWork( GB_DENS, false );
 
    if ( N > 0 )
    {
@@ -1393,7 +1431,8 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
                                    const bool Psi, const bool Dens, const bool Pot, const bool FaFluid )
 {
 
-   if ( Psi || Pot )    UseWork( GB_BLK, true );
+   if ( Psi || Pot )    UseWork( GB_BLK,  true );
+   if ( Dens )          UseWork( GB_DENS, true );
 
    real       (*d_Blk   )[3]   [ CUBE(PS1) ] = (real (*)[3]   [ CUBE(PS1) ])GB_Select( GB_BLK ).d;
    real       (*d_Dens  )      [ CUBE(PS1) ] = (real (*)      [ CUBE(PS1) ])GB_Select( GB_DENS ).d;
@@ -1473,7 +1512,9 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
 void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr, real *Result, const bool Download )
 {
 
-   UseWork( ( GhostBlock_OldPot ) ? GB_OLDPOT : GB_BLK, false );
+   UseWork( ( GhostBlock_OldPot ) ? GB_OLDPOT : GB_BLK,     false );
+   UseWork( ( KickCorr          ) ? GB_KICKSRC : GB_DENS,   false );
+   UseWork( GB_NEWPOT, true );
 
 #  if ( RHO_NXT == 16 )
    real       (*d_NewPot)      [ CUBE(PS1)     ] = (real (*)      [ CUBE(PS1)     ])GB_Select( GB_NEWPOT ).d;
@@ -1518,7 +1559,9 @@ void CUAPI_GhostBlock_KickSource( const int NBlock, const int NPatch, const real
                                   const double Const, const double dh )
 {
 
-   UseWork( GB_NEWPOT, false );
+   UseWork( GB_NEWPOT,  false );
+   UseWork( GB_DENS,    false );
+   UseWork( GB_KICKSRC, true  );
 
    if ( NBlock > 0 )
    CUPOT_ELBDM_GhostBlock_KickSource <<< NBlock, 256, 0, Stream[0] >>>
@@ -1539,6 +1582,10 @@ void CUAPI_GhostBlock_KickSource( const int NBlock, const int NPatch, const real
 // GB_CRSPOT will be overwritten afterwards
    CUAPI_Synchronize();
 
+// second equation
+   GB_WorkSecond = true;
+   SetWork();
+
 } // FUNCTION : CUAPI_GhostBlock_KickSource
 
 
@@ -1553,10 +1600,12 @@ void CUAPI_GhostBlock_Free()
    CUAPI_Synchronize();
 
    if ( CUAPI_GhostBlock_ShareWork() )
-      for (int t=0; t<4; t++)    GB_Memory[ GB_WorkID[t] ].d = NULL;
+      for (int t=0; t<GB_NWORK; t++)   GB_Memory[ GB_WorkID[t] ].d = NULL;
 
-   GB_WorkSlot = 0;
-   GB_WorkUser = -1;
+   for (int t=0; t<3; t++)    GB_WorkUser[t] = -1;
+
+   GB_WorkSlot   = 0;
+   GB_WorkSecond = false;
 
    for (int t=0; t<GB_NARRAY+GB_NLVARRAY*NLEVEL; t++)
    {
