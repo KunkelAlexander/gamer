@@ -190,6 +190,7 @@ extern bool             OPT__FLAG_SPECTRAL;
 extern int              OPT__FLAG_SPECTRAL_N;
 extern bool             OPT__FLAG_SPECTRAL_LOCAL;
 extern int              OPT__FLAG_WAVE_ERROR;
+extern double           FLAG_INTERFERENCE_CPW;                  // OPT__FLAG_INTERFERENCE: cells per wavelength required by the wave scheme
 #define WAVE_ERROR_NGHOST  8     // number of ghost cells for OPT__FLAG_WAVE_ERROR (>= 8; multiple of 2)
 extern double           FlagTable_WaveError[NLEVEL-1][4];
 extern double           FlagTable_Spectral[NLEVEL-1][2];

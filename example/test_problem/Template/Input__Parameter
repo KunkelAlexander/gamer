@@ -171,6 +171,7 @@ OPT__FLAG_CURRENT             0           # flag: current density in MHD (Input_
 OPT__FLAG_CRAY                0           # flag: cosmic-ray energy (Input__Flag_CRay) [0] ##COSMIC_RAY ONLY##
 OPT__FLAG_ENGY_DENSITY        0           # flag: energy density (Input__Flag_EngyDensity) [0] ##ELBDM ONLY##
 OPT__FLAG_INTERFERENCE        0           # flag: interference level (Input__Flag_Interference) [0] ##ELBDM ONLY##
+FLAG_INTERFERENCE_CPW        -1.0         # OPT__FLAG_INTERFERENCE: cells per wavelength required by the wave scheme (<=0=off) [-1.0] ##ELBDM HYBRID ONLY##
 OPT__FLAG_SPECTRAL            0           # flag: spectral refinement (Input__Flag_Spectral) [0] ##ELBDM ONLY##
 OPT__FLAG_SPECTRAL_N          2           # number of pol. coefficients to use for spectral refinement [2] ##ELBDM ONLY##
 OPT__FLAG_WAVE_ERROR          0           # flag: predicted error of the wave function (Input__Flag_WaveError): (0=off, 1=empirical, 2=error of the wave solver) [0] ##ELBDM ONLY##

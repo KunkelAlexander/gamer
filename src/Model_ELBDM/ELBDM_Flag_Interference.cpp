@@ -13,6 +13,9 @@
 //                   - minimum density + quantum pressure + local extremum in density field
 //                   - second derivative in phase + local extremum in phase field
 //                2. Size of the input array "Var1D" should be 2*(PS1+2)^3
+//                3. FLAG_INTERFERENCE_CPW: do not check the quantum pressure in flows too fast for the wave scheme on the next level
+//                   --> The fluid scheme does not have to resolve the wavelength of a flow and is more accurate in this case
+//                   --> Interference is still detected by the second derivative of the phase
 //
 // Parameter   :  i,j,k             : Indices of the target cell in the array "Var1D"
 //                Var1D             : Input array holding the density and phase field
@@ -29,12 +32,14 @@
 //                                    Should be set to False, but can be used to avoid refinement of regions with high quantum pressure and phase curvature without destructive interference
 //                                    The motivation behind this flag is that destructive interference where the fluid scheme fails happens at extrema of the density and phase fields
 //                                    Use with care since it has been shown to lead to instability in some cases
+//                MaxPhaseStep      : Maximum phase difference between two cells for which the quantum pressure is checked
 //
 // Return      :  "true"  if the flag criterion is     fulfilled
 //                "false" if the flag criterion is NOT fulfilled
 //-------------------------------------------------------------------------------------------------------
 bool ELBDM_Flag_Interference( const int i, const int j, const int k, const real Var1D[], const double QPThreshold,
-                              const double DensThreshold, const double LapPhaseThreshold, const bool OnlyAtExtrema )
+                              const double DensThreshold, const double LapPhaseThreshold, const bool OnlyAtExtrema,
+                              const double MaxPhaseStep )
 {
 
 // check
@@ -58,8 +63,13 @@ bool ELBDM_Flag_Interference( const int i, const int j, const int k, const real 
    ii = i + NGhost;   iip = ii + 1;   iim = ii - 1;
 
 
-// check minimum density
-   const bool DensCond = ( Var[0][kk][jj][ii] > DensThreshold );
+// check minimum density and whether the next level can resolve the flow
+   const real PhaseStepX = (real)0.5*FABS( Var[1][kk ][jj ][iip] - Var[1][kk ][jj ][iim] );
+   const real PhaseStepY = (real)0.5*FABS( Var[1][kk ][jjp][ii ] - Var[1][kk ][jjm][ii ] );
+   const real PhaseStepZ = (real)0.5*FABS( Var[1][kkp][jj ][ii ] - Var[1][kkm][jj ][ii ] );
+   const bool Resolved   = ( PhaseStepX <= MaxPhaseStep  &&  PhaseStepY <= MaxPhaseStep  &&  PhaseStepZ <= MaxPhaseStep );
+
+   const bool DensCond   = ( Var[0][kk][jj][ii] > DensThreshold  &&  Resolved );
 
 
 // check whether density and phase fields have local extrema

@@ -167,6 +167,7 @@ int                  OPT__FLAG_SPECTRAL_N;
 int                  OPT__FLAG_SPECTRAL_MODE;
 bool                 OPT__FLAG_SPECTRAL_LOCAL;
 int                  OPT__FLAG_WAVE_ERROR;
+double               FLAG_INTERFERENCE_CPW;
 double               FlagTable_WaveError[NLEVEL-1][4];
 double               FlagTable_Spectral[NLEVEL-1][2];
 

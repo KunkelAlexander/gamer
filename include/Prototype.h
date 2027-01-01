@@ -724,7 +724,8 @@ bool   ELBDM_Flag_WaveError( const int lv, const bool HasSon, const double Error
 bool   ELBDM_Flag_EngyDensity( const int i, const int j, const int k, const real Real_Array[],
                                const real Imag_Array[], const double Angle_2pi, const double Eps );
 bool   ELBDM_Flag_Interference( const int i, const int j, const int k, const real Var1D[], const double QPThreshold,
-                                const double DensThreshold, const double LapPhaseThreshold, const bool OnlyAtExtrema );
+                                const double DensThreshold, const double LapPhaseThreshold, const bool OnlyAtExtrema,
+                                const double MaxPhaseStep );
 void   ELBDM_RestrictGhostZone( const int FaLv, const int SonFluSg, const int FaFluSg );
 bool   ELBDM_PotSync_IsCoarse( const int lv );
 bool   ELBDM_PotSync_GetBufferPot( const int lv, const int PotSg );

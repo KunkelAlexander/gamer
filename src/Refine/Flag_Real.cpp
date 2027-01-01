@@ -1386,9 +1386,13 @@ bool Flag_IterateCells( const int Mode, const int lv, const int PID, const real 
       if ( Mode == 1 )
       {
 #        if ( ELBDM_SCHEME == ELBDM_HYBRID )
+//       FLAG_INTERFERENCE_CPW: maximum phase difference between two cells so that the wave scheme on the next level can resolve the flow
+         const double MaxPhaseStep = ( FLAG_INTERFERENCE_CPW > 0.0  &&  lv+1 == ELBDM_FIRST_WAVE_LEVEL )
+                                   ? 4.0*M_PI/FLAG_INTERFERENCE_CPW : HUGE_NUMBER;
+
          Flag = ELBDM_Flag_Interference( i, j, k, Interf_Var,
                                          FlagTable_Interference[lv][0], FlagTable_Interference[lv][1],
-                                         FlagTable_Interference[lv][2], FlagTable_Interference[lv][3]>0.5 );
+                                         FlagTable_Interference[lv][2], FlagTable_Interference[lv][3]>0.5, MaxPhaseStep );
 
 //       switch to wave solver when refining to ELBDM_FIRST_WAVE_LEVEL
          if ( Flag  &&  lv+1 >= ELBDM_FIRST_WAVE_LEVEL )    amr->patch[0][lv][PID]->switch_to_wave_flag = true;

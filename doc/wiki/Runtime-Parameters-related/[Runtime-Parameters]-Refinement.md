@@ -23,6 +23,7 @@ Parameters described on this page:
 [OPT__FLAG_LOHNER_FORM](#OPT__FLAG_LOHNER_FORM), &nbsp;
 [OPT__FLAG_ENGY_DENSITY](#OPT__FLAG_ENGY_DENSITY), &nbsp;
 [OPT__FLAG_INTERFERENCE](#OPT__FLAG_INTERFERENCE), &nbsp;
+[FLAG_INTERFERENCE_CPW](#FLAG_INTERFERENCE_CPW), &nbsp;
 [OPT__FLAG_SPECTRAL](#OPT__FLAG_SPECTRAL), &nbsp;
 [OPT__FLAG_SPECTRAL_N](#OPT__FLAG_SPECTRAL_N), &nbsp;
 [OPT__FLAG_WAVE_ERROR](#OPT__FLAG_WAVE_ERROR), &nbsp;
@@ -387,8 +388,21 @@ Flag a cell if either of the following dimensionless criteria is satisfied:
 
       *Caution: If `OPT__FLAG_INTERFERENCE` is disabled for `ELBDM_HYBRID`,
       the simulation will never switch to the wave scheme.*
+    * With `--hybrid_scheme=FOURTH`, higher thresholds of `QP` are possible. In a test with a single halo, 0.2 instead of 0.06 reduced
+      the number of patches by 39% and changed the density outside the halo by 0.2%.
+    * See also [[FLAG_INTERFERENCE_CPW | [Runtime-Parameters]-Refinement#FLAG_INTERFERENCE_CPW]].
     * **Restriction:**
 Must compile with [[--model | [Installation]-Option-List#--model]]=ELBDM and [[--elbdm_scheme | [Installation]-Option-List#--elbdm_scheme]]=HYBRID.
+
+<a name="FLAG_INTERFERENCE_CPW"></a>
+* #### `FLAG_INTERFERENCE_CPW` &ensp; (&#8804;0 &#8594; off) &ensp; [-1.0]
+    * **Description:**
+Number of cells per de Broglie wavelength that the wave scheme requires on the first wave level.
+Ignore the `QP` criterion of [[OPT__FLAG_INTERFERENCE | [Runtime-Parameters]-Refinement#OPT__FLAG_INTERFERENCE]]
+in flows too fast to be resolved there. The fluid scheme does not have to resolve the wavelength and is then more accurate.
+Interference is still detected by `PhaseLap`. About 3.6 is reasonable.
+    * **Restriction:**
+Must compile with [[--elbdm_scheme | [Installation]-Option-List#--elbdm_scheme]]=HYBRID.
 
 <a name="OPT__FLAG_SPECTRAL"></a>
 * #### `OPT__FLAG_SPECTRAL` &ensp; (0=off, 1=on) &ensp; [0]

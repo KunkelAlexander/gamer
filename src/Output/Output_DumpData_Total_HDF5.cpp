@@ -2775,6 +2775,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__Flag_Spectral      = OPT__FLAG_SPECTRAL;
    InputPara.Opt__Flag_Spectral_N    = OPT__FLAG_SPECTRAL_N;
    InputPara.Opt__Flag_Wave_Error    = OPT__FLAG_WAVE_ERROR;
+   InputPara.Flag_Interference_CPW   = FLAG_INTERFERENCE_CPW;
    InputPara.Opt__Flag_Spectral_Mode     = OPT__FLAG_SPECTRAL_MODE;
    InputPara.Opt__Flag_Spectral_Local= OPT__FLAG_SPECTRAL_LOCAL;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
@@ -3923,6 +3924,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__Flag_Spectral",      HOFFSET(InputPara_t,Opt__Flag_Spectral     ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__Flag_Spectral_N",    HOFFSET(InputPara_t,Opt__Flag_Spectral_N   ), H5T_NATIVE_INT     );
    H5Tinsert( H5_TypeID, "Opt__Flag_Wave_Error",    HOFFSET(InputPara_t,Opt__Flag_Wave_Error   ), H5T_NATIVE_INT     );
+   H5Tinsert( H5_TypeID, "Flag_Interference_CPW",   HOFFSET(InputPara_t,Flag_Interference_CPW  ), H5T_NATIVE_DOUBLE  );
    H5Tinsert( H5_TypeID, "Opt__Flag_Spectral_Mode", HOFFSET(InputPara_t,Opt__Flag_Spectral_Mode), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__Flag_Spectral_Local",HOFFSET(InputPara_t,Opt__Flag_Spectral_Local),H5T_NATIVE_INT    );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )

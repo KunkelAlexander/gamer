@@ -562,6 +562,7 @@ struct InputPara_t
    int    Opt__Flag_Spectral;
    int    Opt__Flag_Spectral_N;
    int    Opt__Flag_Wave_Error;
+   double Flag_Interference_CPW;
    int    Opt__Flag_Spectral_Mode;
    int    Opt__Flag_Spectral_Local;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )

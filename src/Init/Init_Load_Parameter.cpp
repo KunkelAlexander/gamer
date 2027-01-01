@@ -200,6 +200,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "OPT__FLAG_SPECTRAL_N",       &OPT__FLAG_SPECTRAL_N,            2,               1,             14             );
    ReadPara->Add( "OPT__FLAG_SPECTRAL_LOCAL",   &OPT__FLAG_SPECTRAL_LOCAL,        false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__FLAG_WAVE_ERROR",       &OPT__FLAG_WAVE_ERROR,            0,               0,             2              );
+   ReadPara->Add( "FLAG_INTERFERENCE_CPW",      &FLAG_INTERFERENCE_CPW,          -1.0,             NoMin_double,  NoMax_double   );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    ReadPara->Add( "OPT__FLAG_INTERFERENCE",     &OPT__FLAG_INTERFERENCE,          false,           Useless_bool,  Useless_bool   );
    ReadPara->Add( "OPT__FLAG_JEANS",            &OPT__FLAG_JEANS,                 false,           Useless_bool,  Useless_bool   );

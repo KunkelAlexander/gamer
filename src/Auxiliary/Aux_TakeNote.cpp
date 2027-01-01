@@ -1087,6 +1087,7 @@ void Aux_TakeNote()
       fprintf( Note, "OPT__FLAG_SPECTRAL_N           % d\n",      OPT__FLAG_SPECTRAL_N      );
       fprintf( Note, "OPT__FLAG_SPECTRAL_MODE        % d\n",      OPT__FLAG_SPECTRAL_MODE   );
       fprintf( Note, "OPT__FLAG_WAVE_ERROR           % d\n",      OPT__FLAG_WAVE_ERROR      );
+      fprintf( Note, "FLAG_INTERFERENCE_CPW          % 14.7e\n",  FLAG_INTERFERENCE_CPW     );
 #     if ( ELBDM_SCHEME == ELBDM_HYBRID )
       fprintf( Note, "OPT__FLAG_INTERFERENCE         % d\n",      OPT__FLAG_INTERFERENCE    );
 #     endif

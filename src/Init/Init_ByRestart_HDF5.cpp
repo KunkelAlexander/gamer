@@ -2148,6 +2148,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__Flag_Spectral_Local",&RS.Opt__Flag_Spectral_Local,SID,TID,NonFatal, &RT.Opt__Flag_Spectral_Local, 1, NonFatal );
    LoadField( "Opt__Flag_Spectral_N",    &RS.Opt__Flag_Spectral_N,    SID, TID, NonFatal, &RT.Opt__Flag_Spectral_N,     1, NonFatal );
    LoadField( "Opt__Flag_Wave_Error",    &RS.Opt__Flag_Wave_Error,    SID, TID, NonFatal, &RT.Opt__Flag_Wave_Error,     1, NonFatal );
+   LoadField( "Flag_Interference_CPW",   &RS.Flag_Interference_CPW,   SID, TID, NonFatal, &RT.Flag_Interference_CPW,    1, NonFatal );
    LoadField( "Opt__Flag_Spectral_Mode", &RS.Opt__Flag_Spectral_Mode, SID, TID, NonFatal, &RT.Opt__Flag_Spectral_Mode, 1, NonFatal );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    LoadField( "Opt__Flag_Interference",  &RS.Opt__Flag_Interference,  SID, TID, NonFatal, &RT.Opt__Flag_Interference,   1, NonFatal );
