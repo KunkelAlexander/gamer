@@ -457,6 +457,8 @@ patches. The resolution is always measured on the level that would remain, so pa
 has more than 3.6 cells per wavelength. `DensFloor=50` is roughly the local density at the
 virial radius of a halo in units of the mean density. `Buffer=4` is the distance a barely resolved wave travels within
 [REGRID_COUNT](#REGRID_COUNT)=4 steps with `DT__FLUID=0.35`.
+`Buffer=2` is sufficient in the tests with a hybrid halo (a=0.40 to 0.50): 15 to 22% fewer patches than `Buffer=4`, the mass within any radius
+above 10 ckpc/h agrees within 0.6%, and the position of the soliton within 1.4 ckpc/h (one cell).
 A single threshold of 0.003 increased the density error 2 to 6 times in one of the test halos, and 0.001 required 2 to 3 times more
 patches without a significant gain. `Keep < Refine` reduces the number of patches that are created and removed repeatedly,
 but refines later. In the tests it did not reduce the error or the number of patches.
