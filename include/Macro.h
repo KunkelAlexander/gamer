@@ -950,7 +950,8 @@
 #  define GB_PLANE        43       // fluxes required by CPU in two batches (see ELBDM_GhostBlock_SetOutput())
 #  define GB_PLANEIDX     45       // ... and their indices
 #  define GB_BUFFER       47       // data and block indices sent by CUAPI_GhostBlock_ScatterBuffer()
-#  define GB_NARRAY       48
+#  define GB_WORK         48       // memory shared by GB_BLK and the arrays of the Poisson solver (see CUAPI_GhostBlock_ShareWork())
+#  define GB_NARRAY       49
 
 // correction of the kick on GPU: store each patch as 16-bit integers with its own offset and scale in order to save memory
 // --> relative error: 1.5e-5 of the range of values in each patch

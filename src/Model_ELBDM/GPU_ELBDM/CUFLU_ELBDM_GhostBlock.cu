@@ -452,7 +452,7 @@ void CUFLU_ELBDM_GhostBlock_InterpolateFluid( real g_Blk[][3][ CUBE(PS1) ], real
 // Note        :  1. For OPT__GHOST_BLOCK = 3. No need to send the density to GPU again
 //                2. One CUDA block per patch group
 //
-// Parameter   :  g_Dens     : Density of all real patches on the target level
+// Parameter   :  g_Dens     : Density of all real patches on the target level; NULL --> skip
 //                g_Fluid    : Output of the wave solver
 //                g_Group    : Indices of the target patch groups
 //                g_LocalPos : Position of each patch in a patch group
@@ -477,7 +477,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_StoreDensity( real g_Dens[][ CUBE(PS1) ],
          const real Re  = g_Fluid[ blockIdx.x ][REAL][Idx];
          const real Im  = g_Fluid[ blockIdx.x ][IMAG][Idx];
 
-         g_Dens[ PID0 + LocalID ][t] = Re*Re + Im*Im;
+         if ( g_Dens != NULL )   g_Dens[ PID0 + LocalID ][t] = Re*Re + Im*Im;
 
          if ( g_Psi != NULL )
          {
@@ -892,6 +892,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_StoreCorr( real g_Corr[][GB_CORR_SIZE], c
 //                2. GatherPsi()   : wave function including the kick exp( -i*EtaDt*( Phi - C*Corr ) )
 //                3. GatherDens()  : density = square of the wave function
 //                4. CombineDens() : linear interpolation in time
+//                   PsiToDens()   : density of all patches from the wave function
 //                5. Scatter()     : copy individual blocks to the target indices
 //                6. Move()        : copy blocks within the same array
 //-------------------------------------------------------------------------------------------------------
@@ -970,6 +971,17 @@ __global__ void CUFLU_ELBDM_GhostBlock_CombineDens( real g_Out[][ CUBE(PS1) ], c
       g_Out[B][t] = ( WO == (real)0.0 ) ? g_In[B][1][t] : ( WN == (real)0.0 ) ? g_In[B][0][t] : WN*g_In[B][1][t] + WO*g_In[B][0][t];
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_CombineDens
+
+
+
+__global__ void CUFLU_ELBDM_GhostBlock_PsiToDens( real g_Dens[][ CUBE(PS1) ], const real g_Psi[][2][ CUBE(PS1) ] )
+{
+
+   const int B = blockIdx.x;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   g_Dens[B][t] = SQR( g_Psi[B][0][t] ) + SQR( g_Psi[B][1][t] );
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_PsiToDens
 
 
 
@@ -1282,9 +1294,13 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidFluid( real g_Dens[][ CUBE(PS1) ], rea
 // Function    :  CUFLU_ELBDM_GhostBlock_MidRestrict
 // Description :  Replace the density of the refined patches by the average density of the finer level
 //
-// Parameter   :  g_List : [0]/[1-8] --> target patch/its sons sorted by their positions
+// Parameter   :  g_Son    : Density of the son patches
+//                g_SonPsi : Wave function of the son patches (NULL --> g_Son[] stores all of them)
+//                           --> g_Son[] only stores the patches whose density is not the square of the wave function
+//                g_List   : [0]/[1-8]/[9-16] --> target patch/its sons sorted by their positions/their indices in g_Son[] (<0: not stored)
 //-------------------------------------------------------------------------------------------------------
-__global__ void CUFLU_ELBDM_GhostBlock_MidRestrict( real g_Dens[][ CUBE(PS1) ], const real g_Son[][ CUBE(PS1) ], const int g_List[][9] )
+__global__ void CUFLU_ELBDM_GhostBlock_MidRestrict( real g_Dens[][ CUBE(PS1) ], const real g_Son[][ CUBE(PS1) ], const real g_SonPsi[][2][ CUBE(PS1) ],
+                                                    const int g_List[][17] )
 {
 
    const int H   = PS1/2;
@@ -1294,11 +1310,18 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidRestrict( real g_Dens[][ CUBE(PS1) ], 
    for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
    {
       const int i = t%PS1, j = t/PS1%PS1, k = t/SQR(PS1);
-      const int SonPID = g_List[B][ 1 + i/H + 2*( j/H ) + 4*( k/H ) ];
+      const int Son    = i/H + 2*( j/H ) + 4*( k/H );
+      const int SonPID = g_List[B][1+Son];
+      const int SonIdx = ( g_SonPsi == NULL ) ? SonPID : g_List[B][9+Son];
       const int n      = ( 2*( k%H )*PS1 + 2*( j%H ) )*PS1 + 2*( i%H );
       real Sum = (real)0.0;
 
-      for (int c=0; c<8; c++)    Sum += g_Son[SonPID][ n + ( ( c>>2 )*PS1 + ((c>>1)&1) )*PS1 + (c&1) ];
+      for (int c=0; c<8; c++)
+      {
+         const int m = n + ( ( c>>2 )*PS1 + ((c>>1)&1) )*PS1 + (c&1);
+
+         Sum += ( SonIdx >= 0 ) ? g_Son[SonIdx][m] : SQR( g_SonPsi[SonPID][0][m] ) + SQR( g_SonPsi[SonPID][1][m] );
+      }
 
       g_Dens[PID][t] = (real)0.125*Sum;
    }
@@ -1313,11 +1336,13 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidRestrict( real g_Dens[][ CUBE(PS1) ], 
 //
 // Parameter   :  g_Out  : [0/1] --> density at the beginning/end of the step
 //                g_Blk  : Wave function at the beginning of the step (NULL --> only compute the density at the end of the step)
-//                g_Dens : Density at the end of the step
+//                g_Dens : Density at the end of the step (NULL --> use the square of g_Psi[])
+//                g_Psi  : Wave function at the end of the step
 //                g_List : Target patches
 //-------------------------------------------------------------------------------------------------------
 __global__ void CUFLU_ELBDM_GhostBlock_Average( real g_Out[][2][ CUBE(PS1/2) ], const real g_Blk[][3][ CUBE(PS1) ],
-                                                const real g_Dens[][ CUBE(PS1) ], const int g_List[] )
+                                                const real g_Dens[][ CUBE(PS1) ], const real g_Psi[][2][ CUBE(PS1) ],
+                                                const int g_List[] )
 {
 
    const int B   = blockIdx.x;
@@ -1334,7 +1359,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_Average( real g_Out[][2][ CUBE(PS1/2) ], 
       {
          const int n = ( ( k + (c>>2) )*PS1 + j + ((c>>1)&1) )*PS1 + i + (c&1);
 
-         New += g_Dens[PID][n];
+         New += ( g_Dens != NULL ) ? g_Dens[PID][n] : SQR( g_Psi[PID][0][n] ) + SQR( g_Psi[PID][1][n] );
 
          if ( g_Blk != NULL )    Old += SQR( g_Blk[PID][0][n] ) + SQR( g_Blk[PID][1][n] );
       }

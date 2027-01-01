@@ -249,7 +249,7 @@ const real *ELBDM_GhostBlock_AverageDensity( const int lv, const std::vector<int
 
    CUAPI_GhostBlock_SetLevel( lv );
 
-   if (  GB_Slot[lv].NWaveDens != amr->NPatchComma[lv][1]  ||  GB_Slot[lv].DensCache != CUAPI_GhostBlock_CacheVersion()  ||
+   if (  !GB_HasWaveDens( lv )  ||
          !CUAPI_GhostBlock_Allocate( GB_AVERAGE, (size_t)N*2*CUBE(PS1/2)*sizeof(real) )  ||
          !CUAPI_GhostBlock_Allocate( GB_LIST,    N*sizeof(int) )  )   return NULL;
 
@@ -259,7 +259,7 @@ const real *ELBDM_GhostBlock_AverageDensity( const int lv, const std::vector<int
       CUAPI_GhostBlock_Send( GB_LIST, 0, N*sizeof(int) );
    }
 
-   CUAPI_GhostBlock_Average( N, Old );
+   CUAPI_GhostBlock_Average( N, Old, GB_Slot[lv].DensFromPsi );
 
    return (const real *)CUAPI_GhostBlock_Host( GB_AVERAGE );
 #  else
@@ -462,11 +462,13 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    if ( !OnGPU  &&  !DensOnly  &&  !ELBDM_GhostBlock_PreparePsi( lv, TimeNew ) )  return false;
 
 // OPT__ELBDM_KICK_CORR: the potential includes the correction and must be sent again
-//    PoiOnly: the original potential has not been sent
-   const bool KickCorr = ( ELBDM_KickCorr_Mode != 0  ||  GB_Dev.PoiOnly );
+//    PoiOnly  : the original potential has not been sent
+//    ShareWork: the original potential will be overwritten
+   const bool KickCorr = ( ELBDM_KickCorr_Mode != 0  ||  GB_Dev.PoiOnly  ||  CUAPI_GhostBlock_ShareWork() );
    const bool Correct  = ( ELBDM_KickCorr_Mode == 2 );
 
-   if ( KickCorr  &&  !CUAPI_GhostBlock_Allocate( GB_OLDPOT, GB.NPatch*BlockSize ) )
+// --> same size as GB_KICKSRC, which may share the same memory and is allocated after storing the old potential
+   if ( KickCorr  &&  !CUAPI_GhostBlock_Allocate( GB_OLDPOT, ( GB.NPatch + GB.NCF )*BlockSize ) )
    {
       GB_WarnMemory( lv, GB.NPatch+GB.NCF );
       return false;
@@ -510,10 +512,9 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    {
       const int NReal = amr->NPatchComma[lv][1];
 
-      if ( OPT__GHOST_BLOCK >= 3  &&  SL.NWaveDens == NReal  &&
-            SL.DensCache == CUAPI_GhostBlock_CacheVersion() )
+      if ( OPT__GHOST_BLOCK >= 3  &&  GB_HasWaveDens( lv ) )
       {
-         CUAPI_GhostBlock_Copy( GB_DENS, GB_WAVEDENS, 0, 1, NReal, BlockSize );
+         GB_LoadWaveDens( lv );
 
          DensRange.clear();
 

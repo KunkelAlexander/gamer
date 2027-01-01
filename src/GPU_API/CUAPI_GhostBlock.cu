@@ -43,9 +43,12 @@ __global__ void CUFLU_ELBDM_GhostBlock_MidFluid( real g_Dens[][ CUBE(PS1) ], rea
                                                  const real g_Old[][2][ CUBE(PS1) ], const real g_New[][2][ CUBE(PS1) ],
                                                  const real g_Phi[][ CUBE(PS1) ], const real g_Corr[][GB_CORR_SIZE], const int g_List[][8],
                                                  const real Weight, const bool Psi, const real EtaDt, const real C );
-__global__ void CUFLU_ELBDM_GhostBlock_MidRestrict( real g_Dens[][ CUBE(PS1) ], const real g_Son[][ CUBE(PS1) ], const int g_List[][9] );
+__global__ void CUFLU_ELBDM_GhostBlock_MidRestrict( real g_Dens[][ CUBE(PS1) ], const real g_Son[][ CUBE(PS1) ], const real g_SonPsi[][2][ CUBE(PS1) ],
+                                                    const int g_List[][17] );
 __global__ void CUFLU_ELBDM_GhostBlock_Average( real g_Out[][2][ CUBE(PS1/2) ], const real g_Blk[][3][ CUBE(PS1) ],
-                                                const real g_Dens[][ CUBE(PS1) ], const int g_List[] );
+                                                const real g_Dens[][ CUBE(PS1) ], const real g_Psi[][2][ CUBE(PS1) ],
+                                                const int g_List[] );
+__global__ void CUFLU_ELBDM_GhostBlock_PsiToDens( real g_Dens[][ CUBE(PS1) ], const real g_Psi[][2][ CUBE(PS1) ] );
 __global__ void CUFLU_ELBDM_GhostBlock_UpdateFar( real g_Phi[][ CUBE(PS1) ], const real g_New[][ CUBE(PS1) ], const real g_Old[][ CUBE(PS1) ],
                                                   const int g_List[][10] );
 __global__ void CUFLU_ELBDM_GhostBlock_Extrapolate( real g_New[][GB_CORR_SIZE], const real g_1[][GB_CORR_SIZE], const real g_0[][GB_CORR_SIZE],
@@ -87,6 +90,7 @@ __global__ void CUPOT_ELBDM_GhostBlock_KickSource( real g_Src[][ CUBE(PS1) ], co
                                                    const real CLap );
 
 void CUAPI_Synchronize();
+bool ELBDM_EnvSwitch( const char *Name, const bool Default );
 
 extern cudaStream_t *Stream;
 
@@ -152,6 +156,64 @@ static GB_Array_t &GB_Select( const int ID )
 } // FUNCTION : GB_Select
 
 void CUAPI_GhostBlock_SetLevel( const int lv )  {  GB_Level = lv;  }
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUAPI_GhostBlock_ShareWork / SetWork / UseWork
+// Description :  Share the memory of GB_BLK with GB_OLDPOT, GB_NEWPOT, and GB_KICKSRC
+//
+// Note        :  1. GB_BLK (three fields) is only used by the wave/fluid solvers, the restriction, and the refinement flags; the other
+//                   three arrays (one field each) are only used by the Poisson solver
+//                   --> Their data never have to exist at the same time with OPT__ELBDM_KICK_CORR. Otherwise the Poisson solver also
+//                       reads the potential in GB_BLK
+//                2. ShareWork() : whether to share the memory (environment variable GAMER_SHARE_WORK=0 disables it)
+//                   SetWork()   : update the pointers after allocating GB_WORK
+//                   UseWork()   : terminate the program if the data to be read have been overwritten
+//                3. The sizes of these four arrays are always zero in GB_Memory[]
+//-------------------------------------------------------------------------------------------------------
+static const int GB_WorkID[4] = { GB_BLK, GB_OLDPOT, GB_NEWPOT, GB_KICKSRC };
+static size_t    GB_WorkSlot  = 0;     // size of GB_OLDPOT, GB_NEWPOT, and GB_KICKSRC in bytes
+static int       GB_WorkUser  = -1;    // 0/1 --> GB_WORK stores GB_BLK/the other arrays
+
+bool CUAPI_GhostBlock_ShareWork()
+{
+
+   static const bool Enabled = ELBDM_EnvSwitch( "GAMER_SHARE_WORK", true );
+
+   return ( Enabled  &&  OPT__GHOST_BLOCK >= 3  &&  OPT__ELBDM_KICK_CORR );
+
+} // FUNCTION : CUAPI_GhostBlock_ShareWork
+
+static bool IsWork( const int ID )
+{
+
+   return (  ( ID == GB_BLK || ID == GB_OLDPOT || ID == GB_NEWPOT || ID == GB_KICKSRC )  &&  CUAPI_GhostBlock_ShareWork()  );
+
+} // FUNCTION : IsWork
+
+static void SetWork()
+{
+
+   if ( !CUAPI_GhostBlock_ShareWork() )   return;
+
+   char *d = (char*)GB_Memory[GB_WORK].d;
+
+   for (int t=0; t<4; t++)    GB_Memory[ GB_WorkID[t] ].d = ( d == NULL ) ? NULL : d + MAX( t-1, 0 )*GB_WorkSlot;
+
+} // FUNCTION : SetWork
+
+static void UseWork( const int ID, const bool Write )
+{
+
+   if ( !IsWork( ID ) )    return;
+
+   const int User = ( ID == GB_BLK ) ? 0 : 1;
+
+   if      ( Write )                GB_WorkUser = User;
+   else if ( GB_WorkUser != User )  Aux_Error( ERROR_INFO, "data of array %d on GPU have been overwritten !!\n", ID );
+
+} // FUNCTION : UseWork
 
 // indices of the patch groups in the current batch [ double buffering ]
 static int *h_GB_Group[2][2] = { { NULL, NULL }, { NULL, NULL } };   // [0/1: fluid/Poisson solver][ArrayID]
@@ -224,7 +286,9 @@ void *CUAPI_GhostBlock_Host( const int ID )
 
    GB_Array_t &A = GB_Select( ID );
 
-   if ( A.h == NULL  &&  A.d != NULL )    CUDA_CHECK_ERROR(  cudaMallocHost( &A.h, A.Size )  );
+   const size_t Size = ( !IsWork( ID ) ) ? A.Size : ( ID == GB_BLK ) ? GB_Memory[GB_WORK].Size : GB_WorkSlot;
+
+   if ( A.h == NULL  &&  A.d != NULL )    CUDA_CHECK_ERROR(  cudaMallocHost( &A.h, Size )  );
 
    return A.h;
 
@@ -318,6 +382,8 @@ static void RemoveSpare()
       delete [] Data;
    }
 
+   SetWork();
+
 } // FUNCTION : RemoveSpare
 
 
@@ -350,13 +416,15 @@ bool CUAPI_GhostBlock_LowMemory()
 void CUAPI_GhostBlock_FreeMemory()
 {
 
-   const int IDList[7] = { GB_BLK, GB_DENS, GB_CRSPOT, GB_OLDPOT, GB_NEWPOT, GB_CRSDENS, GB_KICKSRC };
+   const int IDList[8] = { GB_BLK, GB_DENS, GB_CRSPOT, GB_OLDPOT, GB_NEWPOT, GB_CRSDENS, GB_KICKSRC, GB_WORK };
 
    CUAPI_Synchronize();
 
-   for (int t=0; t<7; t++)
+   for (int t=0; t<8; t++)
    {
       GB_Array_t &A = GB_Select( IDList[t] );
+
+      if ( IsWork( IDList[t] ) )    A.d = NULL;
 
       if ( A.h != NULL )   CUDA_CHECK_ERROR(  cudaFreeHost( A.h )  );
       if ( A.d != NULL )   CUDA_CHECK_ERROR(  cudaFree    ( A.d )  );
@@ -392,6 +460,40 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte )
 
    GB_Array_t &A = GB_Select( ID );
 
+// shared memory: the required size must be known before storing any data
+   if ( IsWork( ID ) )
+   {
+      const GB_Array_t &Work = GB_Memory[GB_WORK];
+      const size_t Slot      = ( ID == GB_BLK ) ? GB_WorkSlot : MAX( GB_WorkSlot, ( NByte + 255 )/256*256 );
+      const size_t Size      = MAX( 3*Slot, ( ID == GB_BLK ) ? NByte : 0 );
+      const bool   Grow      = ( Size > Work.Size );
+
+      if (  ( Grow || Slot != GB_WorkSlot )  &&  GB_WorkUser == 1  &&  ID != GB_BLK  &&  ID != GB_OLDPOT  )
+         Aux_Error( ERROR_INFO, "must not increase the size of array %d on GPU !!\n", ID );
+
+      if ( Grow || Slot != GB_WorkSlot )
+         for (int t=0; t<4; t++)
+         {
+            GB_Array_t &B = GB_Memory[ GB_WorkID[t] ];
+
+            CUAPI_Synchronize();
+
+            if ( B.h != NULL )   CUDA_CHECK_ERROR(  cudaFreeHost( B.h )  );
+
+            B.h = NULL;
+         }
+
+      if ( Grow )    GB_WorkUser = -1;
+
+      const bool Success = CUAPI_GhostBlock_Allocate( GB_WORK, Size );
+
+      GB_WorkSlot = ( Success ) ? Slot : 0;
+
+      SetWork();
+
+      return Success;
+   }
+
    if ( NByte <= A.Size )
    {
       A.Used = MAX( A.Used, NByte );
@@ -416,7 +518,7 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte )
 //        --> only for the input data of the solvers, which are allocated before checking which data are on GPU
 //            --> other operations are done by CPU instead if there is not enough memory
    const bool IsInput = ( ID == GB_BLK     ||  ID == GB_DENS     ||  ID == GB_CRSPSI  ||  ID == GB_CRSPOT  ||
-                          ID == GB_NEWPOT  ||  ID == GB_CRSDENS  ||  ID == GB_KICKSRC  );
+                          ID == GB_NEWPOT  ||  ID == GB_CRSDENS  ||  ID == GB_KICKSRC  ||  ID == GB_WORK  );
    const int  NTry    = ( IsInput  &&  !GhostBlock_KeepCache ) ? 4 : 3;
 
    for (int t=0; t<NTry; t++)
@@ -563,6 +665,8 @@ void CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByt
 
    if ( GB_IS_CORR( ID ) )    Aux_Error( ERROR_INFO, "must pack/unpack the correction of the kick !!\n" );
 
+   UseWork( ID, true );
+
    const char *h = ( Source == NULL ) ? (char*)CUAPI_GhostBlock_Host( ID ) : (const char*)Source;
 
    if ( NByte > 0 )
@@ -612,6 +716,8 @@ void *CUAPI_GhostBlock_GetBuffer()
 void CUAPI_GhostBlock_SendBuffer( const int ID, const size_t Offset, const size_t BlockSize, const size_t Stride, const int N )
 {
 
+   UseWork( ID, true );
+
    char       *d = (char*)GB_Select( ID ).d + Offset;
    const void *h = GB_Buffer[GB_BufferID];
 
@@ -642,6 +748,8 @@ void CUAPI_GhostBlock_SendBuffer( const int ID, const size_t Offset, const size_
 //-------------------------------------------------------------------------------------------------------
 void CUAPI_GhostBlock_ScatterBuffer( const int ID, const int NField, const int N, const size_t DataSize )
 {
+
+   UseWork( ID, true );
 
    char *d = (char*)GB_Select( GB_BUFFER ).d;
 
@@ -692,6 +800,9 @@ void CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset,
                             const size_t BlockSize )
 {
 
+   UseWork( ID_Out, true  );
+   UseWork( ID_In,  false );
+
 // must convert the correction of the kick to its original values
    if ( GB_IS_CORR( ID_In )  &&  !GB_IS_CORR( ID_Out ) )
       CUAPI_GhostBlock_Gather( NBlock, -1, ID_Out, GB_Level, Offset, Stride, ID_In, GB_Level, 0, 1, 1 );
@@ -711,6 +822,8 @@ void CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset,
 void CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real EtaDt, const real COld, const real CNew, const bool Dens,
                                  const int ID_Corr )
 {
+
+   UseWork( GB_BLK, true );
 
    if ( NPatch > 0 )
    CUFLU_ELBDM_GhostBlock_LoadBlock <<< NPatch, 256, 0, Stream[0] >>>
@@ -732,6 +845,8 @@ void CUAPI_GhostBlock_LoadBlock( const int NPatch, const int NReal, const real E
 //-------------------------------------------------------------------------------------------------------
 void CUAPI_GhostBlock_StorePsi( const int NReal )
 {
+
+   UseWork( GB_BLK, false );
 
    const size_t BlockSize = CUBE(PS1)*sizeof(real);
 
@@ -771,6 +886,8 @@ void CUAPI_GhostBlock_Extrapolate( const int ID_New, const int ID_1, const int I
 //-------------------------------------------------------------------------------------------------------
 void CUAPI_GhostBlock_WaveError( const int NPG, const int NTap, const double Tap[], const int Buffer )
 {
+
+   UseWork( GB_BLK, false );
 
    if ( NPG > 0 )
    {
@@ -864,6 +981,9 @@ void CUAPI_GhostBlock_Gather( const int N, const int ID_List, const int ID_Out, 
                               const int ID_In, const int lv_In, const int Offset_In, const int Stride_In, const int NField )
 {
 
+   UseWork( ID_In,  false );
+   UseWork( ID_Out, true  );
+
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_Gather <<< N, 256, 0, Stream[0] >>>
       ( (real*)GB_DeviceLv( ID_Out, lv_Out ), (real*)GB_DeviceLv( ID_In, lv_In ),
@@ -906,6 +1026,8 @@ void CUAPI_GhostBlock_GatherPsi( const int N, const int lv, const int Loc, const
 void CUAPI_GhostBlock_GatherDens( const int N, const int lv )
 {
 
+   UseWork( GB_BLK, false );
+
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_GatherDens <<< N, 256, 0, Stream[0] >>>
       ( (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_DEVDENS, lv+1 ),
@@ -915,6 +1037,21 @@ void CUAPI_GhostBlock_GatherDens( const int N, const int lv )
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
 } // FUNCTION : CUAPI_GhostBlock_GatherDens
+
+
+
+// density of all real patches in GB_DENS from the results of the wave solver in GB_WAVEPSI
+void CUAPI_GhostBlock_PsiToDens( const int NReal )
+{
+
+   if ( NReal > 0 )
+   CUFLU_ELBDM_GhostBlock_PsiToDens <<< NReal, 256, 0, Stream[0] >>>
+      ( (real (*)   [ CUBE(PS1) ])GB_Select( GB_DENS    ).d,
+        (real (*)[2][ CUBE(PS1) ])GB_Select( GB_WAVEPSI ).d );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_PsiToDens
 
 
 
@@ -938,6 +1075,8 @@ void CUAPI_GhostBlock_CombineDens( const int N, const real WO, const real WN )
 //-------------------------------------------------------------------------------------------------------
 void CUAPI_GhostBlock_MidStore( const int N, const int lv, const real EtaDt, const bool Fluid )
 {
+
+   UseWork( GB_BLK, false );
 
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_MidStore <<< N, 256, 0, Stream[0] >>>
@@ -995,15 +1134,18 @@ void CUAPI_GhostBlock_MidFluid( const int N, const int lv, const int Offset, con
 //-------------------------------------------------------------------------------------------------------
 // Function    :  CUAPI_GhostBlock_MidRestrict
 // Description :  Average the density of the son patches in the middle of a step
+//
+// Note        :  UseSonPsi: the array ID_Son only stores the density of the patches that are refined further
 //-------------------------------------------------------------------------------------------------------
-void CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset, const int ID_Out, const int ID_Son )
+void CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset, const int ID_Out, const int ID_Son, const bool UseSonPsi )
 {
 
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_MidRestrict <<< N, 256, 0, Stream[0] >>>
       ( (real (*)[ CUBE(PS1) ])GB_DeviceLv( ID_Out, lv   ),
         (real (*)[ CUBE(PS1) ])GB_DeviceLv( ID_Son, lv+1 ),
-        (int  (*)[9])( (int*)GB_DeviceLv( GB_MIDLIST, lv ) + Offset ) );
+        ( UseSonPsi ) ? (real (*)[2][ CUBE(PS1) ])GB_DeviceLv( GB_WAVEPSI, lv+1 ) : NULL,
+        (int  (*)[17])( (int*)GB_DeviceLv( GB_MIDLIST, lv ) + Offset ) );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
@@ -1019,7 +1161,7 @@ void CUAPI_GhostBlock_AverageDens( const int N )
    {
       CUFLU_ELBDM_GhostBlock_Average <<< N, CUBE(PS1/2), 0, Stream[0] >>>
          ( (real (*)[2][ CUBE(PS1/2) ])GB_Select( GB_AVERAGE ).d, NULL,
-           (real (*)[ CUBE(PS1) ])GB_Select( GB_DENS ).d,
+           (real (*)[ CUBE(PS1) ])GB_Select( GB_DENS ).d, NULL,
            (int   *              )GB_Select( GB_LIST ).d );
 
       CUDA_CHECK_ERROR(  cudaGetLastError()  );
@@ -1074,16 +1216,19 @@ void CUAPI_GhostBlock_Move( const int N, const int ID, const int NField )
 //
 // Note        :  CUAPI_GhostBlock_Average() waits for the results, which are stored in the host array GB_AVERAGE
 //-------------------------------------------------------------------------------------------------------
-void CUAPI_GhostBlock_Average( const int N, const bool Old )
+void CUAPI_GhostBlock_Average( const int N, const bool Old, const bool UsePsi )
 {
+
+   if ( Old )  UseWork( GB_BLK, false );
 
    if ( N > 0 )
    {
       CUFLU_ELBDM_GhostBlock_Average <<< N, CUBE(PS1/2), 0, Stream[0] >>>
          ( (real (*)[2][ CUBE(PS1/2) ])GB_Select( GB_AVERAGE ).d,
            ( Old ) ? (real (*)[3][ CUBE(PS1) ])GB_Select( GB_BLK ).d : NULL,
-           (real (*)[ CUBE(PS1) ])GB_Select( GB_WAVEDENS ).d,
-           (int   *              )GB_Select( GB_LIST     ).d );
+           ( UsePsi ) ? NULL : (real (*)[ CUBE(PS1) ])GB_Select( GB_WAVEDENS ).d,
+           (real (*)[2][ CUBE(PS1) ])GB_Select( GB_WAVEPSI ).d,
+           (int   *)GB_Select( GB_LIST ).d );
 
       CUDA_CHECK_ERROR(  cudaGetLastError()  );
       CUDA_CHECK_ERROR(  cudaMemcpyAsync( CUAPI_GhostBlock_Host( GB_AVERAGE ), GB_Select( GB_AVERAGE ).d, (size_t)N*2*CUBE(PS1/2)*sizeof(real),
@@ -1133,6 +1278,8 @@ void CUAPI_GhostBlock_ReceiveRange( const int ID, const size_t Offset, const siz
 void CUAPI_GhostBlock_StorePot( const int ID, const int NPG )
 {
 
+   UseWork( GB_NEWPOT, false );
+
    if ( NPG > 0  &&  GB_IS_CORR( ID ) )
    CUFLU_ELBDM_GhostBlock_StoreCorr <<< 8*NPG, 256, 0, Stream[0] >>>
       ( (real (*)[GB_CORR_SIZE])GB_Select( ID        ).d,
@@ -1157,6 +1304,8 @@ void CUAPI_GhostBlock_StorePot( const int ID, const int NPG )
 //-------------------------------------------------------------------------------------------------------
 void CUAPI_GhostBlock_Restrict( const int NPG, const int NPatch, const bool UseDens, const bool FaWave )
 {
+
+   UseWork( GB_BLK, false );
 
    GB_Array_t &Out = GB_Select( GB_RESTRICT );
 
@@ -1251,6 +1400,8 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
                                    const bool Psi, const bool Dens, const bool Pot, const bool FaFluid )
 {
 
+   if ( Psi || Pot )    UseWork( GB_BLK, true );
+
    real       (*d_Blk   )[3]   [ CUBE(PS1) ] = (real (*)[3]   [ CUBE(PS1) ])GB_Select( GB_BLK ).d;
    real       (*d_Dens  )      [ CUBE(PS1) ] = (real (*)      [ CUBE(PS1) ])GB_Select( GB_DENS ).d;
    const real (*d_CrsPsi)[2][2][ CUBE(PS1) ] = (real (*)[2][2][ CUBE(PS1) ])GB_Select( GB_CRSPSI ).d;
@@ -1329,6 +1480,8 @@ void CUAPI_GhostBlock_Interpolate( const int NCF, const int Block0, const int In
 void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr, real *Result, const bool Download )
 {
 
+   UseWork( ( GhostBlock_OldPot ) ? GB_OLDPOT : GB_BLK, false );
+
 #  if ( RHO_NXT == 16 )
    real       (*d_NewPot)      [ CUBE(PS1)     ] = (real (*)      [ CUBE(PS1)     ])GB_Select( GB_NEWPOT ).d;
    const real (*d_OldPot)      [ CUBE(PS1)     ] = (real (*)      [ CUBE(PS1)     ])GB_Select( ( GhostBlock_OldPot ) ? GB_OLDPOT  : GB_BLK  ).d;
@@ -1372,6 +1525,8 @@ void CUAPI_GhostBlock_KickSource( const int NBlock, const int NPatch, const real
                                   const double Const, const double dh )
 {
 
+   UseWork( GB_NEWPOT, false );
+
    if ( NBlock > 0 )
    CUPOT_ELBDM_GhostBlock_KickSource <<< NBlock, 256, 0, Stream[0] >>>
       ( (real (*)      [ CUBE(PS1) ])GB_Select( GB_KICKSRC ).d,
@@ -1403,6 +1558,12 @@ void CUAPI_GhostBlock_Free()
 {
 
    CUAPI_Synchronize();
+
+   if ( CUAPI_GhostBlock_ShareWork() )
+      for (int t=0; t<4; t++)    GB_Memory[ GB_WorkID[t] ].d = NULL;
+
+   GB_WorkSlot = 0;
+   GB_WorkUser = -1;
 
    for (int t=0; t<GB_NARRAY+GB_NLVARRAY*NLEVEL; t++)
    {

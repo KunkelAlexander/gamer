@@ -48,7 +48,7 @@ static bool SendMidList( const int lv )
    Target.insert( Target.end(), Far.begin(), Far.end() );
    M.NCov  = Cov.size();
 
-   const size_t Size = ( Target.size()*8 + Cov.size()*9 )*sizeof(int);
+   const size_t Size = ( Target.size()*8 + Cov.size()*17 )*sizeof(int);
 
    CUAPI_GhostBlock_SetLevel( lv );
 
@@ -58,7 +58,7 @@ static bool SendMidList( const int lv )
    CUAPI_Synchronize();
 
    int (*h_List)[8] = (int (*)[8])CUAPI_GhostBlock_Host( GB_MIDLIST );
-   int (*h_Cov )[9] = (int (*)[9])( h_List + Target.size() );
+   int (*h_Cov )[17] = (int (*)[17])( h_List + Target.size() );
    bool Success     = true;
 
 #  pragma omp parallel for schedule( static ) reduction( &&:Success )
@@ -80,14 +80,26 @@ static bool SendMidList( const int lv )
       }
    }
 
+// indices of the refined patches on the finer level in GB_WAVEDENS --> see ELBDM_GhostBlock_MidUpdate()
+   const std::vector<char> &SonFlag = GB_GetFlag( lv+1 ).Son;
+   std::vector<int> SonIdx( SonFlag.size(), -1 );
+   int NIdx = 0;
+
+   for (size_t PID=0; PID<SonFlag.size(); PID++)   if ( SonFlag[PID] )   SonIdx[PID] = NIdx ++;
+
 #  pragma omp parallel for schedule( static )
    for (int t=0; t<(int)Cov.size(); t++)
    {
       h_Cov[t][0] = Cov[t];
 
       for (int LocalID=0; LocalID<8; LocalID++)
-         h_Cov[t][ 1 + TABLE_02( LocalID, 'x', 0, 1 ) + 2*TABLE_02( LocalID, 'y', 0, 1 ) + 4*TABLE_02( LocalID, 'z', 0, 1 ) ]
-            = amr->patch[0][lv][ Cov[t] ]->son + LocalID;
+      {
+         const int Pos    = TABLE_02( LocalID, 'x', 0, 1 ) + 2*TABLE_02( LocalID, 'y', 0, 1 ) + 4*TABLE_02( LocalID, 'z', 0, 1 );
+         const int SonPID = amr->patch[0][lv][ Cov[t] ]->son + LocalID;
+
+         h_Cov[t][1+Pos] = SonPID;
+         h_Cov[t][9+Pos] = SonIdx[SonPID];
+      }
    }
 
    if ( !Success )   return false;
@@ -119,6 +131,54 @@ static void MidWeight( const int lv, real H[2], real DK[2] )
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  HasDensPsi / GB_HasWaveDens / GB_LoadWaveDens
+// Description :  Whether the density of all real patches computed by the wave solver is on GPU / Copy it to GB_DENS
+//
+// Note        :  It is either stored in GB_WAVEDENS or the square of GB_WAVEPSI. The latter does not change until the restriction
+//-------------------------------------------------------------------------------------------------------
+static bool HasDensPsi( const int lv )
+{
+
+   const GhostBlockPsi_t &W = GB_Psi[lv];
+
+   return (  ( W.State == 1 || W.State == 2 )  &&  W.N == amr->NPatchComma[lv][1]  &&  W.Cache == CUAPI_GhostBlock_CacheVersion()  );
+
+} // FUNCTION : HasDensPsi
+
+
+
+bool GB_HasWaveDens( const int lv )
+{
+
+   const GhostBlockSlot_t &SL = GB_Slot[lv];
+
+   return (  SL.NWaveDens == amr->NPatchComma[lv][1]  &&  SL.DensCache == CUAPI_GhostBlock_CacheVersion()  &&
+             ( !SL.DensFromPsi  ||  HasDensPsi( lv ) )  );
+
+} // FUNCTION : GB_HasWaveDens
+
+
+
+void GB_LoadWaveDens( const int lv )
+{
+
+   const int NReal = amr->NPatchComma[lv][1];
+
+   if ( GB_Slot[lv].DensFromPsi )
+   {
+      if ( !HasDensPsi( lv ) )   Aux_Error( ERROR_INFO, "density on GPU has been lost (lv %d) !!\n", lv );
+
+      CUAPI_GhostBlock_PsiToDens( NReal );
+   }
+
+   else
+      CUAPI_GhostBlock_Copy( GB_DENS, GB_WAVEDENS, 0, 1, NReal, CUBE(PS1)*sizeof(real) );
+
+} // FUNCTION : GB_LoadWaveDens
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  GB_MidDens / GB_MidPsi
 // Description :  Compute the density/wave function required by the Poisson solver/finer level at the target time
 //
@@ -146,7 +206,7 @@ void GB_MidDens( const int lv, const bool Far )
             Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", lv );
 
          CUAPI_GhostBlock_MidFluid( M.NDens, lv, 8*M.NPsi, (real)M.Weight, false, GB_LVCORR, (real)0.0, (real)0.0 );
-         CUAPI_GhostBlock_MidRestrict( M.NCov, lv, 8*( M.NPsi + M.NDens + M.NFar ), GB_MIDDENS, GB_DENS );
+         CUAPI_GhostBlock_MidRestrict( M.NCov, lv, 8*( M.NPsi + M.NDens + M.NFar ), GB_MIDDENS, GB_DENS, false );
 
          M.DensTime = M.Time;
       }
@@ -168,12 +228,12 @@ void GB_MidDens( const int lv, const bool Far )
    MidWeight( lv, H, DK );
 
    if ( M.Weight == 1.0 )
-      CUAPI_GhostBlock_Copy( GB_DENS, GB_WAVEDENS, 0, 1, amr->NPatchComma[lv][1], CUBE(PS1)*sizeof(real) );
+      GB_LoadWaveDens( lv );
    else
       CUAPI_GhostBlock_MidWave( M.NDens + ( ( Far ) ? M.NFar : 0 ), lv, 8*M.NPsi, H, DK, (real)M.Weight, false, GB_LVCORR,
                                 (real)0.0, (real)0.0 );
 
-   CUAPI_GhostBlock_MidRestrict( M.NCov, lv, 8*( M.NPsi + M.NDens + M.NFar ), GB_DENS, GB_WAVEDENS );
+   CUAPI_GhostBlock_MidRestrict( M.NCov, lv, 8*( M.NPsi + M.NDens + M.NFar ), GB_DENS, GB_WAVEDENS, M.SonPsi );
 
 } // FUNCTION : GB_MidDens
 
@@ -268,7 +328,7 @@ bool ELBDM_GhostBlock_MidBegin( const int lv, const double dt, const std::vector
 
 // data of the wave solver
    if (  Wave  &&  ( !GB_Dev.Ready  ||  !GB_Dev.PotReady  ||  GB_Dev.PoiOnly  ||  GB_Dev.lv != lv  ||  W.State != 1  ||  W.N != NReal  ||
-        W.Cache != CUAPI_GhostBlock_CacheVersion()  ||  GB_Slot[lv].NWaveDens != NReal )  )  return false;
+        W.Cache != CUAPI_GhostBlock_CacheVersion()  ||  !GB_HasWaveDens( lv ) )  )  return false;
 
    if ( !Wave )   ELBDM_GhostBlock_SetTable( lv );
 
@@ -383,16 +443,27 @@ void ELBDM_GhostBlock_MidUpdate( const int lv, const double Weight, const double
    CUAPI_GhostBlock_SetLevel( SonLv );
 
 // density of the finer level: already on GPU except for the refined patches (see ELBDM_CoveredDensity())
-   const bool OnGPU = ( GB_Slot[SonLv].NWaveDens == NSon  &&  GB_Slot[SonLv].DensCache == CUAPI_GhostBlock_CacheVersion() );
+// --> only store the density of these patches if the density of the others can be computed from the wave function
+   const size_t BlockSize = CUBE(PS1)*sizeof(real);
+   const bool OnGPU       = GB_HasWaveDens( SonLv );
    const std::vector<char> &Son = GB_GetFlag( SonLv ).Son;
    std::vector<int> List;
 
+   M.SonPsi = ( OnGPU  &&  GB_Slot[SonLv].DensFromPsi );
+
    for (int PID=0; PID<NSon; PID++)    if ( !OnGPU  ||  Son[PID] )   List.push_back( PID );
 
-   if (  !CUAPI_GhostBlock_Allocate( GB_WAVEDENS, NSon*CUBE(PS1)*sizeof(real) )  ||
-         !GB_SendBlock( GB_WAVEDENS, List, 0, 1, 1, [&]( const int PID, real *Data )
-                        {  memcpy( Data, amr->patch[SonSg][SonLv][PID]->fluid[DENS], CUBE(PS1)*sizeof(real) );  }  )  )
+   const auto Pack = [&]( const int PID, real *Data )
+   {
+      memcpy( Data, amr->patch[SonSg][SonLv][PID]->fluid[DENS], BlockSize );
+   };
+
+   if (  !CUAPI_GhostBlock_Allocate( GB_WAVEDENS, ( ( M.SonPsi ) ? List.size() : (size_t)NSon )*BlockSize )  ||
+         ( !M.SonPsi  &&  !GB_SendBlock( GB_WAVEDENS, List, 0, 1, 1, Pack ) )  )
       Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", SonLv );
+
+   if ( M.SonPsi )
+      GB_PackAndSend( GB_WAVEDENS, BlockSize, 0, List.size(), [&]( const int n, real *Data ) {  Pack( List[n], Data );  } );
 
    CUAPI_GhostBlock_SetLevel( lv );
 #  endif

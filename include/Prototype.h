@@ -853,6 +853,7 @@ void CUAPI_Synchronize();
 bool  CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte );
 bool  CUAPI_GhostBlock_Grow( const int ID, const size_t NByte );
 void  CUAPI_GhostBlock_Move( const int N, const int ID, const int NField );
+bool  CUAPI_GhostBlock_ShareWork();
 void  CUAPI_GhostBlock_SetLevel( const int lv );
 void  CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickCorr, real *Result, const bool Download );
 void *CUAPI_GhostBlock_HostMalloc( const size_t NByte );
@@ -867,19 +868,20 @@ void  CUAPI_GhostBlock_WaveError( const int NPG, const int NTap, const double Ta
 void  CUAPI_GhostBlock_InterpolateDens( const int NCF, const int Block0, const real MonoCoeff );
 void  CUAPI_GhostBlock_MaxPot( const int ID_Corr, const real Coeff, const int NPatch );
 void  CUAPI_GhostBlock_ReceiveRange( const int ID, const size_t Offset, const size_t NByte, void *Target );
-void  CUAPI_GhostBlock_Average( const int N, const bool Old );
+void  CUAPI_GhostBlock_Average( const int N, const bool Old, const bool UsePsi );
 void  CUAPI_GhostBlock_Gather( const int N, const int ID_List, const int ID_Out, const int lv_Out, const int Offset_Out, const int Stride_Out,
                                const int ID_In, const int lv_In, const int Offset_In, const int Stride_In, const int NField );
 void  CUAPI_GhostBlock_Unpack( const int N, const int ID_Out, const int ID_In, const int First );
 void  CUAPI_GhostBlock_GatherPsi( const int N, const int lv, const int Loc, const int ID_Corr, const real EtaDt, const real C );
 void  CUAPI_GhostBlock_GatherDens( const int N, const int lv );
+void  CUAPI_GhostBlock_PsiToDens( const int NReal );
 void  CUAPI_GhostBlock_CombineDens( const int N, const real WO, const real WN );
 void  CUAPI_GhostBlock_MidStore( const int N, const int lv, const real EtaDt, const bool Fluid );
 void  CUAPI_GhostBlock_MidWave( const int N, const int lv, const int Offset, const real H[2], const real DK[2], const real Weight,
                                 const bool Psi, const int ID_Corr, const real EtaDt, const real C );
 void  CUAPI_GhostBlock_MidFluid( const int N, const int lv, const int Offset, const real Weight,
                                  const bool Psi, const int ID_Corr, const real EtaDt, const real C );
-void  CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset, const int ID_Out, const int ID_Son );
+void  CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset, const int ID_Out, const int ID_Son, const bool UseSonPsi );
 void  CUAPI_GhostBlock_AverageDens( const int N );
 void  CUAPI_GhostBlock_Scatter( const int N, const int ID_Out, const int Offset, const int Stride, const int NField );
 void  CUAPI_GhostBlock_UpdateFar( const int N, const int ID_New, const int ID_Old );

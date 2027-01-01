@@ -598,14 +598,18 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
 // store the density computed by the wave solver on GPU
    if ( !PoiOnly )
    {
-      GhostBlock_StoreDens = (  Wave  &&  OPT__GHOST_BLOCK >= 3  &&  OPT__SELF_GRAVITY  &&
-                                CUAPI_GhostBlock_Allocate( GB_WAVEDENS, amr->NPatchComma[lv][1]*BlockSize )  );
-      SL.NWaveDens         = ( GhostBlock_StoreDens ) ? amr->NPatchComma[lv][1] : -1;
-      SL.DensCache         = CUAPI_GhostBlock_CacheVersion();
+      const bool NeedDens  = ( Wave  &&  OPT__GHOST_BLOCK >= 3  &&  OPT__SELF_GRAVITY );
 
 //    also keep the wave function for the next step
-      GhostBlock_StorePsi  = (  GhostBlock_StoreDens  &&  UsePot  &&  OPT__ELBDM_KICK_CORR  &&  !ELBDM_REMOVE_MOTION_CM  &&
+      GhostBlock_StorePsi  = (  NeedDens  &&  UsePot  &&  OPT__ELBDM_KICK_CORR  &&  !ELBDM_REMOVE_MOTION_CM  &&
                                 CUAPI_GhostBlock_Allocate( GB_WAVEPSI, 2*(size_t)amr->NPatchComma[lv][1]*BlockSize )  );
+
+//    no need to store the density separately if the wave function is available
+      GhostBlock_StoreDens = (  NeedDens  &&  ( GhostBlock_StorePsi  ||
+                                CUAPI_GhostBlock_Allocate( GB_WAVEDENS, amr->NPatchComma[lv][1]*BlockSize ) )  );
+      SL.NWaveDens         = ( GhostBlock_StoreDens ) ? amr->NPatchComma[lv][1] : -1;
+      SL.DensFromPsi       = GhostBlock_StorePsi;
+      SL.DensCache         = CUAPI_GhostBlock_CacheVersion();
 
       if ( GhostBlock_StorePsi )
       {

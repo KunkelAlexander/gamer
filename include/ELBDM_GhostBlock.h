@@ -163,10 +163,12 @@ struct GhostBlockMid_t
    double dt, Weight, Time;   // time-step, target time normalized to 0/1 at the beginning/end of the step, target physical time
    int    NPsi, NDens, NFar, NCov;   // number of patches in the lists: wave function, density, far patches, and refined patches
    double DensTime;           // physical time of GB_MIDDENS (fluid levels only)
+   bool   SonPsi;             // the density of the finer level is the square of its wave function except for refined patches
    bool   NewOnGPU;           // the results of the fluid solver have been stored in GB_WAVEPSI (fluid levels only)
    std::vector<char> Type;    // 0/1/2 --> far patches/Hermite/linear interpolation
 
-   GhostBlockMid_t() : State(0), Version(-1), NPsi(0), NDens(0), NFar(0), NCov(0), DensTime(NULL_REAL), NewOnGPU(false) {}
+   GhostBlockMid_t() : State(0), Version(-1), NPsi(0), NDens(0), NFar(0), NCov(0), DensTime(NULL_REAL), SonPsi(false),
+                       NewOnGPU(false) {}
 };
 
 extern GhostBlockMid_t GB_Mid[NLEVEL];
@@ -201,7 +203,8 @@ struct GhostBlockSlot_t
    int    NCenter;            // number of coarse patches with known siblings
    int    NBlkList;           // number of blocks in GB_BLKLIST
    std::vector<int> PID;      // patch indices of the coarse patches
-   int    NWaveDens;          // number of patches in GB_WAVEDENS; -1 --> not available
+   int    NWaveDens;          // number of patches whose density computed by the wave solver is on GPU; -1 --> not available
+   bool   DensFromPsi;        // true/false: this density is the square of GB_WAVEPSI/stored in GB_WAVEDENS
                               // --> real patches on a level cannot change between the wave and Poisson solvers of the same step
    int    CrsVersion;         // SlotVersion of GB_CRSPHI and GB_CRSCORR
    long   CrsEpoch[2][2];     // versions of Phi/Psi stored there
@@ -218,7 +221,7 @@ struct GhostBlockSlot_t
    double PsiTime [2];        // physical time of the wave function in GB_CRSPSI; NULL_REAL --> not available
    double DensTime[2];        // ...               density       in GB_DEVDENS
 
-   GhostBlockSlot_t() : Version(-1), BlkVersion(-1), NSlot(0), NSlotPsi(0), NCenter(0), NBlkList(0), NWaveDens(-1),
+   GhostBlockSlot_t() : Version(-1), BlkVersion(-1), NSlot(0), NSlotPsi(0), NCenter(0), NBlkList(0), NWaveDens(-1), DensFromPsi(false),
                         CrsVersion(-1), DensCache(-1), CrsCache(-1), HostVersion(-1), SlotVersion(0), FaHash(0),
                         PIDVersion(-1), DevVersion(-1) {}
 };
@@ -264,6 +267,8 @@ bool GB_FillBuffer( const int lv, const int ID, const int Offset, const int Stri
 bool GB_LoadCoarse( const int lv, const int Mode, int Loc[2] );
 void GB_SendCoarsePot( const int lv, const int Mode );
 bool GB_PrepareSlot( const int lv );
+bool GB_HasWaveDens( const int lv );
+void GB_LoadWaveDens( const int lv );
 bool GB_GatherPsi( const int lv, const int Loc, const double Time );
 void GB_KeepOldCoarse( const int lv, const double Time, const int FluSg );
 void GB_KeepNewDens( const int lv, const double Time );

@@ -801,7 +801,7 @@ void CUAPI_Asyn_FluidSolver( real h_Flu_Array_In[][FLU_NIN ][ CUBE(FLU_NXT) ],
 #     if ( defined GRAVITY  &&  FLU_GHOST_SIZE == PS1 )
       if ( GhostBlock_FluPending != NULL  &&  GhostBlock_StoreDens )
          CUFLU_ELBDM_GhostBlock_StoreDensity <<< NPatch_per_Stream[s], 256, 0, Stream[s] >>>
-            ( (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_WAVEDENS ),
+            ( ( GhostBlock_StorePsi ) ? NULL : (real (*)[ CUBE(PS1) ])CUAPI_GhostBlock_Device( GB_WAVEDENS ),
               d_Flu_Array_F_Out + UsedPatch[s],
               d_GB_Group[0]     + UsedPatch[s],
               (const int *)CUAPI_GhostBlock_Device( GB_LOCALPOS ),
