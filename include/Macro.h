@@ -953,20 +953,22 @@
 #  define GB_WORK         48       // memory shared by GB_BLK and the arrays of the Poisson solver (see CUAPI_GhostBlock_ShareWork())
 #  define GB_NARRAY       49
 
-// correction of the kick on GPU: store each patch as 16-bit integers with its own offset and scale in order to save memory
+// correction of the kick and the density only used to compute it: store each patch on GPU as 16-bit integers with its own offset and
+// scale in order to save memory
 // --> relative error: 1.5e-5 of the range of values in each patch
 // --> double precision: store the original data
 #  ifdef FLOAT8
-#    define GB_CORR_SIZE            ( CUBE(PS1) )
-#    define GB_CORR( Block, t )     (  (Block)[t]  )
+#    define GB_PACKED_SIZE            ( CUBE(PS1) )
+#    define GB_UNPACK( Block, t )     (  (Block)[t]  )
 #  else
-#    define GB_CORR_SIZE            ( CUBE(PS1)/2 + 2 )
-#    define GB_CORR( Block, t )     (  (Block)[ CUBE(PS1)/2 ] + (Block)[ CUBE(PS1)/2 + 1 ]*(real)( (const short *)(Block) )[t]  )
+#    define GB_PACKED_SIZE            ( CUBE(PS1)/2 + 2 )
+#    define GB_UNPACK( Block, t )     (  (Block)[ CUBE(PS1)/2 ] + (Block)[ CUBE(PS1)/2 + 1 ]*(real)( (const short *)(Block) )[t]  )
 #  endif
-#  define GB_IS_CORR( ID )          (  ( (ID) >= GB_LVCORR && (ID) <= GB_LVCORR+2 )  ||  (ID) == GB_CRSCORR  ||  (ID) == GB_CRSCORR+1  )
+#  define GB_IS_PACKED( ID )          (  ( (ID) >= GB_LVCORR && (ID) <= GB_LVCORR+2 )  ||  (ID) == GB_CRSCORR  ||  (ID) == GB_CRSCORR+1  ||  \
+                                      (ID) == GB_DEVDENS  )
 
 // number of elements per field and patch
-#  define GB_FIELD_SIZE( ID )       (  ( GB_IS_CORR(ID) ) ? GB_CORR_SIZE : CUBE(PS1)  )
+#  define GB_FIELD_SIZE( ID )       (  ( GB_IS_PACKED(ID) ) ? GB_PACKED_SIZE : CUBE(PS1)  )
 
 #  define GB_BUFFER_SIZE  ( (size_t)4 << 20 )     // size of each buffer for sending data to GPU in bytes
 #endif

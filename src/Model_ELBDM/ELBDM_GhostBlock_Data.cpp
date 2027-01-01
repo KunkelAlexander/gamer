@@ -964,7 +964,7 @@ bool GB_PrepareSlot( const int lv )
 
    const bool Success = (  SendSlotPID( lv )  &&
                            CUAPI_GhostBlock_Allocate( GB_CRSPSI,  4*SL.NSlotPsi*BlockSize )  &&
-                           CUAPI_GhostBlock_Allocate( GB_DEVDENS, 2*SL.NSlot*BlockSize )  );
+                           CUAPI_GhostBlock_Allocate( GB_DEVDENS, (size_t)2*SL.NSlot*GB_FIELD_SIZE( GB_DEVDENS )*sizeof(real) )  );
 
    CUAPI_GhostBlock_SetLevel( lv-1 );
 
@@ -1056,7 +1056,7 @@ void GB_KeepOldCoarse( const int lv, const double Time, const int FluSg )
 
    if (  SendSlotPID( SonLv )  &&
          CUAPI_GhostBlock_Allocate( GB_CRSPSI,  4*SL.NSlotPsi*BlockSize )  &&
-         CUAPI_GhostBlock_Allocate( GB_DEVDENS, 2*SL.NSlot*BlockSize )  )
+         CUAPI_GhostBlock_Allocate( GB_DEVDENS, (size_t)2*SL.NSlot*GB_FIELD_SIZE( GB_DEVDENS )*sizeof(real) )  )
    {
       SL.DevVersion = SL.SlotVersion;
 

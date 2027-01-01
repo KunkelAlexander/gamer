@@ -316,11 +316,11 @@ static inline void GB_AddRange( std::vector< std::pair<int,int> > &Range, const 
 
 
 //-------------------------------------------------------------------------------------------------------
-// Function    :  GB_PackCorr / GB_PackBlock
-// Description :  Convert the correction of the kick in a patch to the format described in Macro.h --> same as GB_StoreCorr() on GPU /
+// Function    :  GB_Pack / GB_PackBlock
+// Description :  Convert the correction of the kick in a patch to the format described in Macro.h --> same as GB_Pack() on GPU /
 //                Get the data of the target block in the format required by the target array
 //-------------------------------------------------------------------------------------------------------
-static inline void GB_PackCorr( const real In[], real Out[] )
+static inline void GB_Pack( const real In[], real Out[] )
 {
 
 #  ifdef FLOAT8
@@ -351,7 +351,7 @@ static inline void GB_PackCorr( const real In[], real Out[] )
    Out[ CUBE(PS1)/2 + 1 ] = Scale;
 #  endif
 
-} // FUNCTION : GB_PackCorr
+} // FUNCTION : GB_Pack
 
 
 
@@ -359,12 +359,12 @@ template <typename Pack_t>
 static inline void GB_PackBlock( const int ID, const int B, const Pack_t &Pack, real *Data )
 {
 
-   if ( GB_IS_CORR( ID ) )
+   if ( GB_IS_PACKED( ID ) )
    {
       real Corr[ CUBE(PS1) ] = { (real)0.0 };
 
       Pack( B, Corr );
-      GB_PackCorr( Corr, Data );
+      GB_Pack( Corr, Data );
    }
 
    else
@@ -394,7 +394,7 @@ static void GB_PackAndSend( const int ID, size_t BlockSize, const int Begin, con
                             const size_t Offset=0, size_t Stride=0 )
 {
 
-   if ( GB_IS_CORR( ID ) )    BlockSize = GB_CORR_SIZE*sizeof(real);
+   if ( GB_IS_PACKED( ID ) )    BlockSize = GB_PACKED_SIZE*sizeof(real);
 
    const int Chunk = GB_BUFFER_SIZE/BlockSize;
 
