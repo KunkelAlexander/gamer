@@ -471,13 +471,13 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    const bool DensGPU = ( DensOnly  &&  !Correct  &&  SendCoarseDens( lv, TimeNew, FluidLv ) );
 
 // density of the ghost blocks computed by CPU
-   std::vector<real> CFDens;
+   real (*CFDens)[ CUBE(PS1) ] = NULL;
 
    if ( DensOnly  &&  !Correct  &&  !DensGPU )
    {
-      CFDens.resize( (size_t)MAX( GB.NCF, 1 )*CUBE(PS1) );
+      CFDens = new real [ MAX( GB.NCF, 1 ) ][ CUBE(PS1) ];
 
-      PrepareDensity( lv, TimeNew, FluidLv, (real (*)[ CUBE(PS1) ])CFDens.data() );
+      PrepareDensity( lv, TimeNew, FluidLv, CFDens );
    }
 
 // --> density of the ghost blocks next to a wave level will be computed by GPU
@@ -544,7 +544,7 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
             }
 
             else if ( DensOnly )
-               memcpy( Data, &CFDens[ (size_t)( B - GB.NPatch )*CUBE(PS1) ], BlockSize );
+               memcpy( Data, CFDens[ B - GB.NPatch ], BlockSize );
 
             else
             {
@@ -554,6 +554,8 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
                for (int n=0; n<CUBE(PS1); n++)  Data[n] = SQR( R[n] ) + SQR( I[n] );
             }
          } );
+
+   delete [] CFDens;
 
    if ( !Correct  &&  ( !UseSubset || UseMid ) )   GB_KeepNewDens( lv, TimeNew );
 
@@ -570,7 +572,12 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
                         ? amr->PotSg[lv] : 1-amr->PotSg[lv];
 
 //    --> transfer the data directly if they are stored in a single array
-      if (  ELBDM_KickCorr_Mode == 0  ||  !GB_SendOldPot( lv, PotSg, ELBDM_KickCorr_Mode, Range )  )
+      const bool Sent = (  ELBDM_KickCorr_Mode != 0  &&  GB_SendOldPot( lv, PotSg, ELBDM_KickCorr_Mode, Range )  );
+
+      if (  !Sent  &&  !ELBDM_KickCorr_HostValid( lv, PotSg, ELBDM_KickCorr_Mode )  )
+         Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d, Sg %d, Mode %d) !!\n", lv, PotSg, ELBDM_KickCorr_Mode );
+
+      if ( !Sent )
       for (size_t t=0; t<Range.size(); t++)
          GB_PackAndSend( GB_OLDPOT, BlockSize, MIN( Range[t].first, GB.NPatch ), MIN( Range[t].second, GB.NPatch ),
                          [&]( const int PID, real *Data )
@@ -781,7 +788,12 @@ bool ELBDM_GhostBlock_Poisson( const int lv, const double TimeNew, const double 
 
       const std::vector< std::pair<int,int> > AllPatch( 1, std::make_pair( 0, GB.NPatch ) );
 
-      if (  !GB_SendOldPot( lv, PotSg, 2, AllPatch )  )
+      const bool Sent = GB_SendOldPot( lv, PotSg, 2, AllPatch );
+
+      if (  !Sent  &&  !ELBDM_KickCorr_HostValid( lv, PotSg, 2 )  )
+         Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d, Sg %d, Mode 2) !!\n", lv, PotSg );
+
+      if ( !Sent )
       GB_PackAndSend( GB_OLDPOT, BlockSize, 0, GB.NPatch, [&]( const int PID, real *Data )
          {
             real Work[ CUBE(PS1) ];

@@ -745,6 +745,22 @@ static unsigned long HashCoarse( const int lv, const int Sg, const int Mode )
 
 
 //-------------------------------------------------------------------------------------------------------
+// Function    :  CheckHostCoarse
+// Description :  Terminate the program if the parent-level potential around the patches on level lv is out of date on CPU
+//
+// Note        :  Must be invoked before every transfer of the parent-level potential from CPU
+//-------------------------------------------------------------------------------------------------------
+static void CheckHostCoarse( const int lv, const int Sg, const int Mode )
+{
+
+   if (  !ELBDM_KickCorr_HostValid( lv-1, Sg, Mode )  &&  !GB_HostSlotValid( lv )  )
+      Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d, Sg %d, Mode %d) !!\n", lv-1, Sg, Mode );
+
+} // FUNCTION : CheckHostCoarse
+
+
+
+//-------------------------------------------------------------------------------------------------------
 // Function    :  GB_LoadCoarse
 // Description :  Make sure that Phi (Mode = 1) or Psi (Mode = 2) of the coarse patches at the old and new times are on GPU
 //
@@ -765,10 +781,20 @@ bool GB_LoadCoarse( const int lv, const int Mode, int Loc[2] )
    const int    ID        = ( Mode == 2 ) ? GB_CRSCORR : GB_CRSPHI;
    const size_t BlockSize = CUBE(PS1)*sizeof(real);
 
-   const long Target[2] = { ELBDM_KickCorr_GetEpoch( FaLv, GB_Dev.CrsPotSg[0], Mode ),
-                            ELBDM_KickCorr_GetEpoch( FaLv, GB_Dev.CrsPotSg[1], Mode ) };
+   long Target[2];
 
-   if (  OPT__GHOST_BLOCK < 3  ||  Target[0] == 0  ||  Target[1] == 0  ||
+   for (int t=0; t<2; t++)
+   {
+      const int Sg = GB_Dev.CrsPotSg[t];
+
+//    Phi has not been computed yet after rearranging all patches (e.g., when dumping data)
+      if (  Mode == 1  &&  ELBDM_KickCorr_GetEpoch( FaLv, Sg, 1 ) == 0  &&  ELBDM_KickCorr_HostValid( FaLv, Sg, 2 )  )
+         ELBDM_KickCorr_EnsurePhi( FaLv, Sg );
+
+      Target[t] = ELBDM_KickCorr_GetEpoch( FaLv, Sg, Mode );
+   }
+
+   if (  OPT__GHOST_BLOCK < 3  ||
          !CUAPI_GhostBlock_Allocate( ID,   NSlot*BlockSize )  ||
          !CUAPI_GhostBlock_Allocate( ID+1, NSlot*BlockSize )  )   return false;
 
@@ -788,7 +814,9 @@ bool GB_LoadCoarse( const int lv, const int Mode, int Loc[2] )
    static unsigned long CheckHash[NLEVEL][2][2];
    static const bool    Check = ELBDM_EnvSwitch( "GAMER_CHECK_GHOST_BLOCK", false );
 
-   for (int t=0; t<2; t++)    Loc[t] = ( Stored[0] == Target[t] ) ? 0 : ( Stored[1] == Target[t] ) ? 1 : -1;
+// version 0 --> unknown: always send the data again
+   for (int t=0; t<2; t++)
+      Loc[t] = ( Target[t] == 0 ) ? -1 : ( Stored[0] == Target[t] ) ? 0 : ( Stored[1] == Target[t] ) ? 1 : -1;
 
    for (int t=0; t<2; t++)
    {
@@ -800,7 +828,7 @@ bool GB_LoadCoarse( const int lv, const int Mode, int Loc[2] )
          continue;
       }
 
-      if ( t == 1  &&  Target[1] == Target[0] )
+      if ( t == 1  &&  Target[1] != 0  &&  Target[1] == Target[0] )
       {
          Loc[1] = Loc[0];
          continue;
@@ -824,8 +852,7 @@ bool GB_LoadCoarse( const int lv, const int Mode, int Loc[2] )
          }
       }
 
-      if (  !ELBDM_KickCorr_HostValid( FaLv, GB_Dev.CrsPotSg[t], Mode )  &&  !GB_HostSlotValid( lv )  )
-         Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d) !!\n", FaLv );
+      CheckHostCoarse( lv, GB_Dev.CrsPotSg[t], Mode );
 
       const int Mode_Backup = ELBDM_KickCorr_Mode;
 
@@ -887,6 +914,8 @@ void GB_SendCoarsePot( const int lv, const int Mode )
                                    (real)ELBDM_KickCorr_GetCoeff( FaLv, GB_Dev.CrsPotSg[1] ) );
       return;
    }
+
+   for (int t=0; t<2; t++)    CheckHostCoarse( lv, GB_Dev.CrsPotSg[t], Mode );
 
    const int Mode_Backup = ELBDM_KickCorr_Mode;
 

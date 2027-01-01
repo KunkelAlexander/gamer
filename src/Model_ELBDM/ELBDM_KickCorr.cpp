@@ -447,7 +447,13 @@ long ELBDM_KickCorr_GetRealEpoch( const int lv, const int Sg, const int Mode )
 //
 // Note        :  See ELBDM_GhostBlock_BeginStep()
 //-------------------------------------------------------------------------------------------------------
-bool ELBDM_KickCorr_HostValid( const int lv, const int Sg, const int Mode )  {  return ( Mode < 1  ||  !HostLost[Mode-1][lv][Sg] );  }
+bool ELBDM_KickCorr_HostValid( const int lv, const int Sg, const int Mode )
+{
+
+// Mode 0: pot[] = Phi - Coeff*Psi
+   return ( Mode == 0 ) ? ( !HostLost[0][lv][Sg]  &&  !HostLost[1][lv][Sg] ) : !HostLost[Mode-1][lv][Sg];
+
+} // FUNCTION : ELBDM_KickCorr_HostValid
 
 void ELBDM_KickCorr_SetHostValid( const int lv )
 {
