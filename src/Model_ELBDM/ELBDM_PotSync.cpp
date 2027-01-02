@@ -1387,6 +1387,13 @@ static void RestrictDensity( const int FaLv )
 // this level is entirely stored on GPU
    if ( ELBDM_GhostBlock_MidState( FaLv ) == 1 )   return;
 
+// not enough GPU memory to do that --> also store the finer level on CPU since the density of its refined patches is required
+   if ( HostNeed != NULL  &&  !Mid  &&  ELBDM_GhostBlock_FixUpOnGPU( SonLv ) )
+   {
+      ELBDM_GhostBlock_CancelSkip( SonLv, 1-amr->PotSg[SonLv] );
+      HostNeed = NULL;
+   }
+
    if ( Mid )
    {
       GPUIdx.assign( amr->NPatchComma[SonLv][1], -1 );

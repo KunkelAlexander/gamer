@@ -460,6 +460,14 @@ void ELBDM_GhostBlock_MidUpdate( const int lv, const double Weight, const double
 
    for (int PID=0; PID<NSon; PID++)    if ( !OnGPU  ||  Son[PID] )   List.push_back( PID );
 
+   if ( M.SonPsi  &&  GB_SkipNow[SonLv]  &&  GB_GetFlag( SonLv ).FixUp )
+   {
+      GB_StoreCoveredDens( SonLv );
+
+      CUAPI_GhostBlock_SetLevel( lv );
+      return;
+   }
+
    const auto Pack = [&]( const int PID, real *Data )
    {
       memcpy( Data, amr->patch[SonSg][SonLv][PID]->fluid[DENS], BlockSize );

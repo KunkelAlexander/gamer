@@ -37,23 +37,11 @@ void GB_WarnMemory( const int lv, const int NBlock )
 
 
 //-------------------------------------------------------------------------------------------------------
-// Function    :  GB_IsDirty / GB_GetFlag
-// Description :  Whether the fix-up operations may change a patch /
-//                Labels and hash value of the positions of all real patches
+// Function    :  GB_GetFlag
+// Description :  Labels and hash value of the positions of all real patches
+//
+// Note        :  CPU may change the refined patches and, unless GPU does the same (see GB_UseFixUpGPU()), the patches adjacent to them
 //-------------------------------------------------------------------------------------------------------
-bool GB_IsDirty( const int lv, const int PID )
-{
-
-   if ( amr->patch[0][lv][PID]->son != -1 )  return true;
-
-   for (int s=0; s<6; s++)    if ( amr->patch[0][lv][PID]->flux[s] != NULL )  return true;
-
-   return false;
-
-} // FUNCTION : GB_IsDirty
-
-
-
 const GhostBlockFlag_t &GB_GetFlag( const int lv )
 {
 
@@ -62,6 +50,7 @@ const GhostBlockFlag_t &GB_GetFlag( const int lv )
 
    if ( F.Version == GB_GridVersion  &&  F.N == NReal )  return F;
 
+   F.FixUp = GB_UseFixUpGPU( lv );
    F.Son  .resize( NReal );
    F.Dirty.resize( NReal );
 
@@ -71,7 +60,9 @@ const GhostBlockFlag_t &GB_GetFlag( const int lv )
    for (int PID=0; PID<NReal; PID++)
    {
       F.Son  [PID] = ( amr->patch[0][lv][PID]->son != -1 );
-      F.Dirty[PID] = GB_IsDirty( lv, PID );
+      F.Dirty[PID] = F.Son[PID];
+
+      for (int s=0; s<6 && !F.FixUp; s++)    if ( amr->patch[0][lv][PID]->flux[s] != NULL )  F.Dirty[PID] = 1;
 
 //    depends on both the index and position of the patch
       unsigned long H = ( (unsigned long)amr->patch[0][lv][PID]->PaddedCr1D ^ ( (unsigned long)PID << 40 ) ) + 0x9E3779B97F4A7C15UL;
@@ -382,6 +373,24 @@ bool GB_LoadPsi( const int lv, const double PrepTime, const int PotSg, const int
       if ( Unused != NULL  &&  (*Unused)[PID] )    continue;
 
       GB_AddRange( Range, PID, PID+1, MaxGap );
+   }
+
+// the potential in these patches is not stored on CPU and has already been set by CUAPI_GhostBlock_LoadBlock()
+   if ( GB_SkipStale[lv]  &&  GB_GetFlag( lv ).FixUp )
+   {
+      const int FluSg = amr->FluSg[lv];
+
+      if ( !W.SonOnHost )  Aux_Error( ERROR_INFO, "refined patches have not been updated on CPU (lv %d) !!\n", lv );
+
+      if ( !Dens )
+      {
+         GB_PackAndSendRange( GB_BLK, 2, Range, 0, NReal, [&]( const int PID, real *Data )
+            {
+               memcpy( Data, amr->patch[FluSg][lv][PID]->fluid[REAL], 2*BlockSize );
+            }, 3 );
+
+         Range.clear();
+      }
    }
 
    Range.push_back( std::make_pair( NReal, NBlock ) );

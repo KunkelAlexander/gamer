@@ -108,8 +108,10 @@ struct GhostBlockPsi_t
    double            KickDt;  // time interval of the kick
    double            KickC;   // coefficient of the correction for the kick
    std::vector<char> Dirty;   // patches possibly changed by the fix-up operations or by removing their sons
+   bool              SonOnHost;  // CPU stores the refined patches after the restriction (see GB_UseFixUpGPU())
+   bool              DensReady;  // density of the refined patches is in GB_WAVEDENS (see GB_StoreCoveredDens())
 
-   GhostBlockPsi_t() : State(0), N(0), Hash(0), Cache(-1), Time(-1.0), KickDt(0.0), KickC(0.0) {}
+   GhostBlockPsi_t() : State(0), N(0), Hash(0), Cache(-1), Time(-1.0), KickDt(0.0), KickC(0.0), SonOnHost(true), DensReady(false) {}
 };
 
 extern GhostBlockPsi_t GB_Psi[NLEVEL];
@@ -248,9 +250,10 @@ struct GhostBlockFlag_t
 {
    int               Version, N;
    unsigned long     Hash;
-   std::vector<char> Son, Dirty;       // whether each real patch has sons / GB_IsDirty()
+   bool              FixUp;            // GB_UseFixUpGPU()
+   std::vector<char> Son, Dirty;       // whether each real patch has sons / may be changed by CPU in the fix-up operations
 
-   GhostBlockFlag_t() : Version(-1), N(-1), Hash(0) {}
+   GhostBlockFlag_t() : Version(-1), N(-1), Hash(0), FixUp(false) {}
 };
 
 
@@ -263,7 +266,6 @@ extern bool GB_SkipDisabled;           // not enough GPU memory
 
 // ELBDM_GhostBlock_Data.cpp
 void GB_WarnMemory( const int lv, const int NBlock );
-bool GB_IsDirty( const int lv, const int PID );
 const GhostBlockFlag_t &GB_GetFlag( const int lv );
 int GB_FindPotSg( const int lv, const int Sg, const int Mode );
 bool GB_UseDevSlot( const int lv );
@@ -305,6 +307,12 @@ const HostPatch_t &GB_GetHostPatch( const int lv );
 void GB_SetKeepCache();
 bool GB_SkipCoveredPatch( const int lv );
 
+// ELBDM_GhostBlock_FixUp.cpp
+bool GB_UseFixUpGPU( const int lv );
+void GB_CoveredDiff( const int lv, const int PID, real Diff[] );
+void GB_StoreCoveredDens( const int lv );
+void GB_LoadCoveredDens( const int lv );
+
 // ELBDM_GhostBlock_Regrid.cpp
 bool GB_RegridOnGPU( const int lv );
 
@@ -336,7 +344,7 @@ static inline void GB_AddRange( std::vector< std::pair<int,int> > &Range, const 
 static inline void GB_Pack( const real In[], real Out[] )
 {
 
-#  ifdef FLOAT8
+#  ifdef GB_NO_PACK
    memcpy( Out, In, CUBE(PS1)*sizeof(real) );
 
 #  else
@@ -443,11 +451,14 @@ static void GB_PackAndSend( const int ID, size_t BlockSize, const int Begin, con
 //                Range     : Ranges of the blocks
 //                Begin,End : Skip all blocks outside this range
 //                Pack      : Function storing the data of the target block
+//                Stride    : Number of fields between two blocks in the target array; 0 --> NField
 //-------------------------------------------------------------------------------------------------------
 template <typename Pack_t>
 static void GB_PackAndSendRange( const int ID, const int NField, const std::vector< std::pair<int,int> > &Range,
-                                 const int Begin, const int End, const Pack_t &Pack )
+                                 const int Begin, const int End, const Pack_t &Pack, int Stride=0 )
 {
+
+   if ( Stride == 0 )   Stride = NField;
 
    const size_t BlockSize = NField*GB_FIELD_SIZE( ID )*sizeof(real);
    const int    Chunk     = GB_BUFFER_SIZE/( BlockSize + sizeof(int) );
@@ -464,7 +475,8 @@ static void GB_PackAndSendRange( const int ID, const int NField, const std::vect
    if (  (size_t)N >= Range.size()*Chunk/4  ||  !CUAPI_GhostBlock_Allocate( GB_BUFFER, GB_BUFFER_SIZE )  )
    {
       for (size_t t=0; t<Range.size(); t++)
-         GB_PackAndSend( ID, NField*CUBE(PS1)*sizeof(real), MAX( Range[t].first, Begin ), MIN( Range[t].second, End ), Pack );
+         GB_PackAndSend( ID, NField*CUBE(PS1)*sizeof(real), MAX( Range[t].first, Begin ), MIN( Range[t].second, End ), Pack,
+                         0, Stride*GB_FIELD_SIZE( ID )*sizeof(real) );
 
       return;
    }
@@ -484,7 +496,7 @@ static void GB_PackAndSendRange( const int ID, const int NField, const std::vect
          GB_PackBlock( ID, NField, List[n], Pack, (real *)( Buffer + (size_t)( n - N0 )*BlockSize ) );
       }
 
-      CUAPI_GhostBlock_ScatterBuffer( ID, NField, N1-N0, DataSize );
+      CUAPI_GhostBlock_ScatterBuffer( ID, NField, Stride, N1-N0, DataSize );
    }
 
 } // FUNCTION : GB_PackAndSendRange
@@ -534,7 +546,7 @@ static bool GB_SendBlock( const int ID, const std::vector<int> &List, const int 
 
    CUAPI_GhostBlock_Send( GB_STAGE,    0, N*BlockSize );
    CUAPI_GhostBlock_Send( GB_STAGEIDX, 0, N*sizeof(int) );
-   CUAPI_GhostBlock_Scatter( N, ID, Offset, Stride, NField );
+   CUAPI_GhostBlock_Scatter( N, ID, Offset, Stride, NField, GB_STAGE );
 
    return true;
 

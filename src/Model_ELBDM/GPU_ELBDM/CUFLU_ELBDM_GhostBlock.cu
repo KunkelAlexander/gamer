@@ -794,7 +794,7 @@ __device__ static __forceinline__
 void GB_Pack( real Out[], const real s_In[], real s_Ext[][256] )
 {
 
-#  ifdef FLOAT8
+#  ifdef GB_NO_PACK
    for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)   Out[t] = s_In[t];
 
 #  else
@@ -839,7 +839,7 @@ void GB_Pack( real Out[], const real s_In[], real s_Ext[][256] )
 
       ( (short *)Out )[t] = ( Value > (real)32767.0 ) ? 32767 : ( Value < (real)-32767.0 ) ? -32767 : (short)Value;
    }
-#  endif // #ifdef FLOAT8 ... else ...
+#  endif // #ifdef GB_NO_PACK ... else ...
 
 } // FUNCTION : GB_Pack
 
@@ -1027,6 +1027,94 @@ __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[], const real g_In[],
    for (int t=threadIdx.x; t<Size; t+=blockDim.x)  g_Out[ (Out+v)*Size + t ] = g_In[ (In+v)*Size + t ];
 
 } // FUNCTION : CUFLU_ELBDM_GhostBlock_Scatter
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_CoveredDens
+// Description :  Add the density only resolved on the finer level to the square of the wave function
+//
+// Note        :  Same as ELBDM_CoveredDensity()
+//
+// Parameter   :  g_Dens : Input : density only resolved on the finer level
+//                         Output: density
+//                g_Psi  : Wave function of all patches
+//                g_List : Target patches
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_CoveredDens( real g_Dens[][ CUBE(PS1) ], const real g_Psi[][2][ CUBE(PS1) ], const int g_List[] )
+{
+
+   const int B   = blockIdx.x;
+   const int PID = g_List[B];
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
+   {
+      const real Dens = SQR( g_Psi[PID][0][t] ) + SQR( g_Psi[PID][1][t] );
+
+      g_Dens[B][t] = FMAX( Dens + g_Dens[B][t], (real)0.1*Dens );
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_CoveredDens
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  CUFLU_ELBDM_GhostBlock_ScalePsi
+// Description :  Multiply the wave function of the target patches by a constant factor
+//
+// Note        :  Same as ELBDM_MassLedger_FixUp()
+//
+// Parameter   :  g_Mass  : Sum of the density before and after the operation
+//                g_Psi   : Wave function of all patches
+//                g_List  : Target patches
+//                Rescale : Factor
+//-------------------------------------------------------------------------------------------------------
+__global__ void CUFLU_ELBDM_GhostBlock_ScalePsi( double g_Mass[][2], real g_Psi[][2][ CUBE(PS1) ], const int g_List[], const double Rescale )
+{
+
+   __shared__ double s_Sum[ SQR(PS1) ][2];
+
+   const int B   = blockIdx.x;
+   const int PID = g_List[B];
+   double Sum0 = 0.0, Sum1 = 0.0;
+
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=SQR(PS1))
+   {
+      real Re = g_Psi[PID][0][t];
+      real Im = g_Psi[PID][1][t];
+
+      Sum0 += (double)( SQR( Re ) + SQR( Im ) );
+
+      if ( Rescale != 1.0 )
+      {
+         Re = (real)( (double)Re*Rescale );
+         Im = (real)( (double)Im*Rescale );
+
+         g_Psi[PID][0][t] = Re;
+         g_Psi[PID][1][t] = Im;
+      }
+
+      Sum1 += (double)( SQR( Re ) + SQR( Im ) );
+   }
+
+   s_Sum[threadIdx.x][0] = Sum0;
+   s_Sum[threadIdx.x][1] = Sum1;
+
+   __syncthreads();
+
+   if ( threadIdx.x == 0 )
+   {
+      for (int n=1; n<SQR(PS1); n++)
+      {
+         Sum0 += s_Sum[n][0];
+         Sum1 += s_Sum[n][1];
+      }
+
+      g_Mass[B][0] = Sum0;
+      g_Mass[B][1] = Sum1;
+   }
+
+} // FUNCTION : CUFLU_ELBDM_GhostBlock_ScalePsi
 
 
 

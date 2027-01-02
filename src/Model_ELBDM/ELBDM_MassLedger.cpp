@@ -111,6 +111,24 @@ void ELBDM_MassLedger_FixUp( const int lv )
    double *Deposit = new double [NPatch];
    double *Bound   = new double [NPatch];
 
+// wave function only stored on GPU --> also apply the factor there
+#  ifdef GRAVITY
+   const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 1 );
+
+   std::vector<int> List, Idx( NReal, -1 );
+
+   for (int PID=0; PID<NReal; PID++)
+   for (int s=0; s<6; s++)
+      if ( amr->patch[0][lv][PID]->flux[s] != NULL )
+      {
+         Idx[PID] = List.size();
+         List.push_back( PID );
+         break;
+      }
+
+   const double (*MassGPU)[2] = ELBDM_GhostBlock_ScalePsi( lv, List, Rescale );
+#  endif
+
 #  pragma omp parallel for schedule( dynamic, 32 )
    for (int PID=0; PID<NPatch; PID++)
    {
@@ -141,6 +159,15 @@ void ELBDM_MassLedger_FixUp( const int lv )
       Deposit[PID] = dMass*_dh*dv;
 
       if ( PID >= NReal )  continue;
+
+#     ifdef GRAVITY
+      if ( MassGPU != NULL  &&  HostNeed != NULL  &&  !HostNeed[PID] )
+      {
+         Deposit[PID] -= ( MassGPU[ Idx[PID] ][1] - MassGPU[ Idx[PID] ][0] )*dv;
+         Bound  [PID]  = MassGPU[ Idx[PID] ][1]*dv;
+         continue;
+      }
+#     endif
 
       real *Dens = amr->patch[FluSg][lv][PID]->fluid[DENS][0][0];
       real *Real = amr->patch[FluSg][lv][PID]->fluid[REAL][0][0];

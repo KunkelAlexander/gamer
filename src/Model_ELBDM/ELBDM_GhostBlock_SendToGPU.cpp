@@ -198,7 +198,7 @@ static void CheckBlock( const int lv, const double PrepTime, const int FluSg, co
                MPI_Rank, lv, ( Restrict ) ? "restrict" : "wave", Name[T], N[T],
                Max[T][0], ( Tot[T][0][1] > 0.0 ) ? sqrt( Tot[T][0][0]/Tot[T][0][1] ) : 0.0, ( Restrict ) ? "dens" : "pot",
                Max[T][1], ( Tot[T][1][1] > 0.0 ) ? sqrt( Tot[T][1][0]/Tot[T][1][1] ) : 0.0, B,
-               ( B >= 0  &&  B < NReal ) ? amr->patch[0][lv][B]->son : -1, ( B >= 0  &&  B < NReal ) ? (int)GB_IsDirty( lv, B ) : -1 );
+               ( B >= 0  &&  B < NReal ) ? amr->patch[0][lv][B]->son : -1, ( B >= 0  &&  B < NReal ) ? (int)GB_GetFlag( lv ).Dirty[B] : -1 );
    }
 
    if ( CheckCF )    ELBDM_GhostBlock_Invalidate( lv );
@@ -466,12 +466,17 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
    {
       DevCrsPsi = true;
 
+//    the flux correction on the parent level has been applied by GPU --> collect the data again
+      const bool FixUpGPU = GB_GetFlag( FaLv ).FixUp;
+
+      if ( FixUpGPU  &&  Restrict  &&  !Flag )  SL.PsiTime[0] = SL.PsiTime[1] = NULL_REAL;
+
       for (int t=0; t<2; t++)
          if ( !OneCrsPsi  ||  t == IntTime )
             if (  !GB_GatherPsi( lv, t, amr->FluSgTime[FaLv][ CrsFluSg[t] ] )  )    DevCrsPsi = false;
 
 //    the parent level has been changed by the flux correction
-      if ( DevCrsPsi  &&  Restrict  &&  !Flag )
+      if ( DevCrsPsi  &&  Restrict  &&  !Flag  &&  !FixUpGPU )
       {
          std::vector<int> List;
 
@@ -623,6 +628,9 @@ bool GB_SendToGPU( const int lv, const double PrepTime, const bool UsePot, const
          W.Hash  = GB_GetFlag( lv ).Hash;
          W.Cache = CUAPI_GhostBlock_CacheVersion();
          W.Dirty = GB_GetFlag( lv ).Dirty;
+
+         W.SonOnHost = false;
+         W.DensReady = false;
       }
    }
 

@@ -1,5 +1,6 @@
 #include "GAMER.h"
 #include <sys/stat.h>
+#include <dirent.h>
 #include <unistd.h>
 #include <grp.h>
 
@@ -47,6 +48,30 @@ bool Aux_CheckFolderExist( const char *FolderName )
    return true;
 
 } // FUNCTION : Aux_CheckFolderExist
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  Aux_ReadFolder
+// Description :  Read the list of files in the target folder to enforce NFS to update the file information
+//
+// Note        :  Same as system( "ls > /dev/null" ) but without starting another process
+//                --> The latter can take ~0.4 s when the program uses several 10 GB of memory
+//
+// Parameter   :  FolderName : Name of the target folder
+//-------------------------------------------------------------------------------------------------------
+void Aux_ReadFolder( const char *FolderName )
+{
+
+   DIR *Folder = opendir( FolderName );
+
+   if ( Folder == NULL )   return;
+
+   while ( readdir( Folder ) != NULL ) {}
+
+   closedir( Folder );
+
+} // FUNCTION : Aux_ReadFolder
 
 
 

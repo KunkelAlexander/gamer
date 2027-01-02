@@ -22,7 +22,7 @@ void Aux_PauseManually()
 
 
 // enforce NFS to flush the file information
-   system( "ls > /dev/null" );
+   Aux_ReadFolder( "." );
 
 
    bool FirstTime   = true;

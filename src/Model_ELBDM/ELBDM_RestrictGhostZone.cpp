@@ -518,6 +518,13 @@ void ELBDM_CoveredDensity( const int lv, const int FluSgNew, const int FluSgOld,
    if ( OPT__RESTRICT_GHOST != 2  ||  !OPT__FIXUP_RESTRICT  ||  !amr->use_wave_flag[lv]  ||  lv == TOP_LEVEL )   return;
    if ( NPatchTotal[lv+1] == 0 )    return;
 
+// done by GPU for the patches not stored on CPU --> see GB_StoreCoveredDens()
+#  ifdef GRAVITY
+   const char *HostNeed = ( Buffer ) ? NULL : ELBDM_GhostBlock_HostNeed( lv, 0 );
+#  else
+   const char *HostNeed = NULL;
+#  endif
+
    const int  PID_Start = ( Buffer ) ? amr->NPatchComma[lv][1] : 0;
    const int  PID_End   = ( Buffer ) ? amr->NPatchComma[lv][3] : amr->NPatchComma[lv][1];
 #  ifdef FLOAT8
@@ -530,6 +537,7 @@ void ELBDM_CoveredDensity( const int lv, const int FluSgNew, const int FluSgOld,
    for (int PID=PID_Start; PID<PID_End; PID++)
    {
       if ( !Buffer  &&  amr->patch[0][lv][PID]->son == -1 )    continue;
+      if ( HostNeed != NULL  &&  !HostNeed[PID] )              continue;
 
       if ( amr->patch[FluSgNew][lv][PID]->fluid == NULL  ||  amr->patch[FluSgOld][lv][PID]->fluid == NULL )    continue;
 

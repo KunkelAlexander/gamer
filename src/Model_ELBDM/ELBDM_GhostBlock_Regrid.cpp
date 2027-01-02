@@ -14,6 +14,7 @@ static struct Regrid_t
    int  FaLv;                          // -1 --> not active
    bool Active[2];                     // parent and son levels
    std::vector<char>  Valid[2];        // real patches stored on CPU
+   std::vector<char>  Son  [2];        // patches refined before the change whose wave function is always stored on CPU
    std::vector<ulong> Cr1D;            // coordinates of the patches on the son level before the change
    std::vector<int>   Old;             // indices of the patches on the son level before the change; -1 --> new patches
    std::vector<int>   RemovedFa;       // parent patches whose sons are removed
@@ -53,8 +54,9 @@ bool GB_RegridOnGPU( const int lv )
 // Parameter   :  lv     : Target refinement level
 //                List   : Target patches
 //                Source : Indices of these patches on GPU
+//                OnlyPot: Patches for which only the potential will be restored (with the indices on GPU; empty --> none)
 //-------------------------------------------------------------------------------------------------------
-static void RestorePatch( const int lv, const std::vector<int> &List, const std::vector<int> &Source )
+static void RestorePatch( const int lv, const std::vector<int> &List, const std::vector<int> &Source, const std::vector<char> &OnlyPot )
 {
 
    if ( List.empty() )  return;
@@ -100,17 +102,19 @@ static void RestorePatch( const int lv, const std::vector<int> &List, const std:
          real *Dens    = amr->patch[FluSg][lv][PID]->fluid[DENS][0][0];
          real *Pot     = amr->patch[PotSg][lv][PID]->pot[0][0];
 
-         memcpy( amr->patch[FluSg][lv][PID]->fluid[REAL], Data[n][0], BlockSize );
-         memcpy( amr->patch[FluSg][lv][PID]->fluid[IMAG], Data[n][1], BlockSize );
+         if ( OnlyPot.empty()  ||  !OnlyPot[ Source[Begin+n] ] )
+         {
+            memcpy( amr->patch[FluSg][lv][PID]->fluid[REAL], Data[n][0], BlockSize );
+            memcpy( amr->patch[FluSg][lv][PID]->fluid[IMAG], Data[n][1], BlockSize );
+
+            for (int t=0; t<CUBE(PS1); t++)  Dens[t] = SQR( Data[n][0][t] ) + SQR( Data[n][1][t] );
+         }
+
          memcpy( Cor + (size_t)PID*CUBE(PS1),             Data[n][3], BlockSize );
          if ( Phi != NULL )
          memcpy( Phi + (size_t)PID*CUBE(PS1),             Data[n][2], BlockSize );
 
-         for (int t=0; t<CUBE(PS1); t++)
-         {
-            Dens[t] = SQR( Data[n][0][t] ) + SQR( Data[n][1][t] );
-            Pot [t] = Data[n][2][t] - C*Data[n][3][t];
-         }
+         for (int t=0; t<CUBE(PS1); t++)  Pot[t] = Data[n][2][t] - C*Data[n][3][t];
       }
    } // for (size_t Begin=0; Begin<List.size(); Begin+=NMax)
 
@@ -161,6 +165,9 @@ void ELBDM_GhostBlock_RegridBegin( const int FaLv )
       if ( !Regrid.Active[s] )   continue;
 
       CUAPI_GhostBlock_SetLevel( lv );
+
+      Regrid.Son[s].clear();
+      if ( GB_GetFlag( lv ).FixUp )    Regrid.Son[s] = GB_GetFlag( lv ).Son;
 
 //    patches set by CPU have not been sent to GPU yet
       bool Complete = true;
@@ -216,7 +223,7 @@ void ELBDM_GhostBlock_RegridBegin( const int FaLv )
          }
       }
 
-      RestorePatch( FaLv, List, List );
+      RestorePatch( FaLv, List, List, Regrid.Son[0] );
    }
 
    if ( Regrid.Active[1] )
@@ -238,7 +245,7 @@ void ELBDM_GhostBlock_RegridBegin( const int FaLv )
             }
       }
 
-      RestorePatch( SonLv, List, List );
+      RestorePatch( SonLv, List, List, Regrid.Son[1] );
 
       Regrid.Cr1D.resize( NSon );
 
@@ -353,6 +360,9 @@ bool ELBDM_GhostBlock_RegridUpdate( const int lv )
    GhostBlockPot_t &P     = GB_Pot[lv];
    std::vector<char> &Valid = Regrid.Valid[Son];
 
+// either refined before the change or restored by RegridBegin()
+   W.SonOnHost = true;
+
    CUAPI_GhostBlock_SetLevel( lv );
 
    if ( NReal == 0 )
@@ -386,7 +396,7 @@ bool ELBDM_GhostBlock_RegridUpdate( const int lv )
       Valid[PID] = 1;
    }
 
-   RestorePatch( lv, List, Source );
+   RestorePatch( lv, List, Source, Regrid.Son[Son] );
 
    if ( !OnGPU )
    {

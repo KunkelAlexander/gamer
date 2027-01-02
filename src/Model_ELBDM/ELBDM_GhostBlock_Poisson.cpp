@@ -507,6 +507,7 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
    GhostBlockSlot_t &SL = GB_Slot[lv];
    std::vector< std::pair<int,int> > DensRange = Range;
    bool HasDens = UseSubset;
+   bool Covered = false;
 
    if ( ELBDM_GhostBlock_Subset == NULL  &&  !Correct )
    {
@@ -520,7 +521,10 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
 
          const std::vector<char> &Son = GB_GetFlag( lv ).Son;
 
-         for (int PID=0; PID<NReal; PID++)
+//       density of the refined patches is also computed by GPU
+         Covered = ( GB_SkipNow[lv]  &&  GB_GetFlag( lv ).FixUp );
+
+         for (int PID=0; PID<NReal && !Covered; PID++)
          {
             if ( Son[PID] )   GB_AddRange( DensRange, PID, PID+1, ( GB_SkipNow[lv] ) ? 0 : 8 );
          }
@@ -570,6 +574,8 @@ bool ELBDM_GhostBlock_SendDensityToGPU( const int lv, const double TimeNew, cons
                for (int n=0; n<CUBE(PS1); n++)  Data[n] = SQR( R[n] ) + SQR( I[n] );
             }
          } );
+
+   if ( Covered  &&  !UseMid )   GB_LoadCoveredDens( lv );
 
    delete [] CFDens;
 

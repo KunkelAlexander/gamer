@@ -24,6 +24,7 @@ void Aux_Check_Restrict( const int lv, const char *comment );
 void Aux_Error( const char *File, const int Line, const char *Func, const char *Format, ... );
 bool Aux_CheckFileExist( const char *FileName );
 bool Aux_CheckFolderExist( const char *FolderName );
+void Aux_ReadFolder( const char *FolderName );
 bool Aux_CheckPermission( const char *FileName, const int perms );
 void Aux_GetCPUInfo( const char *FileName );
 void Aux_GetMemInfo();
@@ -533,6 +534,9 @@ void ELBDM_GhostBlock_MidAddParent( const int lv, const std::vector<int> &List, 
 int  ELBDM_GhostBlock_MidState( const int lv );
 bool ELBDM_GhostBlock_DevSlot( const int lv );
 void ELBDM_GhostBlock_MidEnd( const int lv );
+const double (*ELBDM_GhostBlock_ScalePsi( const int lv, const std::vector<int> &List, const double Rescale ))[2];
+void ELBDM_GhostBlock_RecordRestrict( const int lv );
+bool ELBDM_GhostBlock_FixUpOnGPU( const int lv );
 const real *ELBDM_GhostBlock_MidAverage( const int lv, const std::vector<int> &List );
 const real *ELBDM_GhostBlock_GetSlotPsi( const int lv, const double Time, const int Begin, int &NSlot, int &NAll, const int *&PID,
                                          const int *&RealPID );
@@ -886,7 +890,9 @@ void  CUAPI_GhostBlock_MidFluid( const int N, const int lv, const int Offset, co
                                  const bool Psi, const int ID_Corr, const real EtaDt, const real C );
 void  CUAPI_GhostBlock_MidRestrict( const int N, const int lv, const int Offset, const int ID_Out, const int ID_Son, const bool UseSonPsi );
 void  CUAPI_GhostBlock_AverageDens( const int N );
-void  CUAPI_GhostBlock_Scatter( const int N, const int ID_Out, const int Offset, const int Stride, const int NField );
+void  CUAPI_GhostBlock_Scatter( const int N, const int ID_Out, const int Offset, const int Stride, const int NField, const int ID_In );
+void  CUAPI_GhostBlock_CoveredDens( const int N );
+void  CUAPI_GhostBlock_ScalePsi( const int N, const double Rescale );
 void  CUAPI_GhostBlock_UpdateFar( const int N, const int ID_New, const int ID_Old );
 void  CUAPI_GhostBlock_StorePsi( const int NReal );
 void  CUAPI_GhostBlock_StorePot( const int ID, const int NPG );
@@ -900,7 +906,7 @@ void *CUAPI_GhostBlock_GetBuffer();
 bool  CUAPI_GhostBlock_LowMemory();
 void  CUAPI_GhostBlock_FreeMemory();
 void  CUAPI_GhostBlock_SendBuffer( const int ID, const size_t Offset, const size_t BlockSize, const size_t Stride, const int N );
-void  CUAPI_GhostBlock_ScatterBuffer( const int ID, const int NField, const int N, const size_t DataSize );
+void  CUAPI_GhostBlock_ScatterBuffer( const int ID, const int NField, const int Stride, const int N, const size_t DataSize );
 void  CUAPI_GhostBlock_Receive( const int ID, const size_t NByte, void *Target );
 void  CUAPI_GhostBlock_Send( const int ID, const size_t Offset, const size_t NByte, const void *Source = NULL );
 int  *CUAPI_GhostBlock_GetGroupArray( const int Solver, const int ArrayID );

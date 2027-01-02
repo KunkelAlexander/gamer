@@ -304,6 +304,9 @@ void Flu_FixUp_Restrict( const int FaLv, const int SonFluSg, const int FaFluSg, 
    if ( UseGhostZone  &&  ( TVarCC & _DENS )  &&  ResWave  &&  amr->use_wave_flag[SonLv] )
    {
       ELBDM_RestrictGhostZone( FaLv, SonFluSg, FaFluSg );
+#     ifdef GRAVITY
+      ELBDM_GhostBlock_RecordRestrict( FaLv );
+#     endif
       return;
    }
 #  endif

@@ -957,8 +957,9 @@
 // potential, correction of the kick, density only used to compute it, and wave function next to finer levels: store each patch on GPU as 16-bit integers with its own
 // offset and scale in order to save memory
 // --> relative error: 1.5e-5 of the range of values in each patch
-// --> double precision: store the original data
-#  ifdef FLOAT8
+// --> double precision or GHOST_BLOCK_32BIT: store the original data
+#  if ( defined FLOAT8  ||  defined GHOST_BLOCK_32BIT )
+#    define GB_NO_PACK
 #    define GB_PACKED_SIZE            ( CUBE(PS1) )
 #    define GB_UNPACK( Block, t )     (  (Block)[t]  )
 #  else

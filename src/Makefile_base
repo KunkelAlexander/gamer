@@ -174,7 +174,7 @@ CPU_FILE    += CPU_ELBDMSolver_FD.cpp  CPU_ELBDMSolver_FFT.cpp  CPU_ELBDMSolver_
                CPU_ELBDMSolver_HJ.cpp  ELBDM_Init_ByFunction_AssignData.cpp  ELBDM_GetTimeStep_Fluid.cpp  ELBDM_GetTimeStep_Hybrid_CFL.cpp \
                ELBDM_Flag_EngyDensity.cpp  ELBDM_Flag_Interference.cpp  ELBDM_Flag_Spectral.cpp  ELBDM_Flag_WaveError.cpp  ELBDM_UnwrapPhase.cpp \
                ELBDM_GhostBlock.cpp  ELBDM_GhostBlock_Data.cpp  ELBDM_GhostBlock_SendToGPU.cpp  ELBDM_GhostBlock_Poisson.cpp \
-               ELBDM_GhostBlock_MidStep.cpp  ELBDM_GhostBlock_Host.cpp  ELBDM_GhostBlock_Regrid.cpp \
+               ELBDM_GhostBlock_MidStep.cpp  ELBDM_GhostBlock_Host.cpp  ELBDM_GhostBlock_FixUp.cpp  ELBDM_GhostBlock_Regrid.cpp \
                ELBDM_GetTimeStep_Phase.cpp  ELBDM_GetTimeStep_Hybrid_Velocity.cpp  ELBDM_HasWaveCounterpart.cpp  ELBDM_SetTaylor3Coeff.cpp \
                ELBDM_GramFE_EvolutionMatrix.cpp  ELBDM_RestrictGhostZone.cpp  ELBDM_RemoveMotionCM.cpp  ELBDM_RescaleMassError.cpp \
                ELBDM_RescaleWaveMass.cpp  ELBDM_RefineMass.cpp  ELBDM_MassLedger.cpp  ELBDM_KickCorr.cpp  ELBDM_PotSync.cpp \

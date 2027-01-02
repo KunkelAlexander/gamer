@@ -18,7 +18,7 @@ void End_StopManually( int &Terminate_global )
 
 
 // enforce NFS to flush the file information
-   system( "ls > /dev/null" );
+   Aux_ReadFolder( "." );
 
 
 // check the stop file

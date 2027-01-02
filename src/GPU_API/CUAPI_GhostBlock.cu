@@ -32,6 +32,8 @@ __global__ void CUFLU_ELBDM_GhostBlock_CombineDens( real g_Out[][ CUBE(PS1) ], c
 __global__ void CUFLU_ELBDM_GhostBlock_Move( real g_Data[], const int g_List[][2], const int NField, const int Size );
 __global__ void CUFLU_ELBDM_GhostBlock_Scatter( real g_Out[], const real g_In[], const int g_List[],
                                                 const int Offset, const int Stride, const int NField, const int Size );
+__global__ void CUFLU_ELBDM_GhostBlock_CoveredDens( real g_Dens[][ CUBE(PS1) ], const real g_Psi[][2][ CUBE(PS1) ], const int g_List[] );
+__global__ void CUFLU_ELBDM_GhostBlock_ScalePsi( double g_Mass[][2], real g_Psi[][2][ CUBE(PS1) ], const int g_List[], const double Rescale );
 __global__ void CUFLU_ELBDM_GhostBlock_MidStore( real g_Out[], const real g_Blk[][3][ CUBE(PS1) ], const real EtaDt, const bool Fluid );
 __global__ void CUFLU_ELBDM_GhostBlock_MidWave( real g_Dens[][ CUBE(PS1) ], real g_Crs[][2][2][GB_PACKED_SIZE],
                                                 const real g_Old[][2][GB_PACKED_SIZE], const real g_New[][2][ CUBE(PS1) ],
@@ -771,10 +773,11 @@ void CUAPI_GhostBlock_SendBuffer( const int ID, const size_t Offset, const size_
 //
 // Parameter   :  ID       : Target array
 //                NField   : Number of fields in each block
+//                Stride   : Number of fields between two blocks in the target array
 //                N        : Number of blocks
 //                DataSize : Size of the data in bytes, which are followed by the indices of the target blocks (type: int)
 //-------------------------------------------------------------------------------------------------------
-void CUAPI_GhostBlock_ScatterBuffer( const int ID, const int NField, const int N, const size_t DataSize )
+void CUAPI_GhostBlock_ScatterBuffer( const int ID, const int NField, const int Stride, const int N, const size_t DataSize )
 {
 
    UseWork( ID, true );
@@ -785,7 +788,7 @@ void CUAPI_GhostBlock_ScatterBuffer( const int ID, const int NField, const int N
    CUDA_CHECK_ERROR(  cudaEventRecord( GB_BufferEvent[GB_BufferID], Stream[0] )  );
 
    CUFLU_ELBDM_GhostBlock_Scatter <<< N, 256, 0, Stream[0] >>>
-      ( (real*)GB_Select( ID ).d, (real*)d, (int*)( d + DataSize ), 0, NField, NField, GB_FIELD_SIZE( ID ) );
+      ( (real*)GB_Select( ID ).d, (real*)d, (int*)( d + DataSize ), 0, Stride, NField, GB_FIELD_SIZE( ID ) );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
@@ -1214,17 +1217,58 @@ void CUAPI_GhostBlock_AverageDens( const int N )
 
 
 
-void CUAPI_GhostBlock_Scatter( const int N, const int ID_Out, const int Offset, const int Stride, const int NField )
+// same as CUFLU_ELBDM_GhostBlock_Scatter(); source: ID_In; indices: GB_STAGEIDX
+void CUAPI_GhostBlock_Scatter( const int N, const int ID_Out, const int Offset, const int Stride, const int NField, const int ID_In )
 {
+
+   UseWork( ID_Out, true );
 
    if ( N > 0 )
    CUFLU_ELBDM_GhostBlock_Scatter <<< N, 256, 0, Stream[0] >>>
-      ( (real*)GB_Select( ID_Out ).d, (real*)GB_Select( GB_STAGE ).d, (int*)GB_Select( GB_STAGEIDX ).d, Offset, Stride, NField,
+      ( (real*)GB_Select( ID_Out ).d, (real*)GB_Select( ID_In ).d, (int*)GB_Select( GB_STAGEIDX ).d, Offset, Stride, NField,
         GB_FIELD_SIZE( ID_Out ) );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
 
 } // FUNCTION : CUAPI_GhostBlock_Scatter
+
+
+
+// correct the density of the refined patches in GB_STAGEIDX --> see GB_StoreCoveredDens()
+void CUAPI_GhostBlock_CoveredDens( const int N )
+{
+
+   if ( N > 0 )
+   CUFLU_ELBDM_GhostBlock_CoveredDens <<< N, 256, 0, Stream[0] >>>
+      ( (real (*)   [ CUBE(PS1) ])GB_Select( GB_WAVEDENS ).d,
+        (real (*)[2][ CUBE(PS1) ])GB_Select( GB_WAVEPSI  ).d,
+        (int   *                 )GB_Select( GB_STAGEIDX ).d );
+
+   CUDA_CHECK_ERROR(  cudaGetLastError()  );
+
+} // FUNCTION : CUAPI_GhostBlock_CoveredDens
+
+
+
+// rescale the patches in GB_STAGEIDX and wait for the results in the host array GB_STAGE --> see ELBDM_GhostBlock_ScalePsi()
+void CUAPI_GhostBlock_ScalePsi( const int N, const double Rescale )
+{
+
+   if ( N > 0 )
+   {
+      CUFLU_ELBDM_GhostBlock_ScalePsi <<< N, SQR(PS1), 0, Stream[0] >>>
+         ( (double (*)[2]           )GB_Select( GB_STAGE    ).d,
+           (real (*)[2][ CUBE(PS1) ])GB_Select( GB_WAVEPSI  ).d,
+           (int   *                 )GB_Select( GB_STAGEIDX ).d, Rescale );
+
+      CUDA_CHECK_ERROR(  cudaGetLastError()  );
+      CUDA_CHECK_ERROR(  cudaMemcpyAsync( CUAPI_GhostBlock_Host( GB_STAGE ), GB_Select( GB_STAGE ).d, (size_t)N*2*sizeof(double),
+                                          cudaMemcpyDeviceToHost, Stream[0] )  );
+   }
+
+   CUAPI_Synchronize();
+
+} // FUNCTION : CUAPI_GhostBlock_ScalePsi
 
 
 

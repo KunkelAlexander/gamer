@@ -18,7 +18,7 @@ void Output_DumpManually( int &Dump_global )
 
 
 // enforce NFS to flush the file information
-   system( "ls > /dev/null" );
+   Aux_ReadFolder( "." );
 
 
 // check the target file

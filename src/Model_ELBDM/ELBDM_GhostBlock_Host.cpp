@@ -28,6 +28,8 @@ static int         NPlane[2] = { -1, -1 };    // number of flux planes in the tw
 //                       the middle of a step (levels below OPT__POT_SYNC_LV only)
 //                       --> not required if this is done by GPU too (see ELBDM_GhostBlock_MidBegin())
 //                   (c) copied to the buffer patches at the periodic boundaries
+//                   --> Only (c) if GPU also takes part in the fix-up operations. The refined patches are then only stored on CPU after
+//                       the restriction --> see GB_UseFixUpGPU()
 //                2. Always check entire patch groups
 //                3. Fixed as long as no patches change --> the data in all patches must be stored on CPU before that
 //-------------------------------------------------------------------------------------------------------
@@ -49,6 +51,7 @@ const HostPatch_t &GB_GetHostPatch( const int lv )
 
 // the finer level only relies on the data on GPU --> only the patches changed by the fix-up operations are required
    const bool SlotOnGPU = GB_UseDevSlot( lv );
+   const bool FixUpGPU  = GB_GetFlag( lv ).FixUp;
 
 // different threads only write the same value
 #  pragma omp parallel for schedule( static )
@@ -58,7 +61,7 @@ const HostPatch_t &GB_GetHostPatch( const int lv )
 
       for (int s=0; s<6; s++)
       {
-         if ( Patch->flux[s] != NULL )
+         if ( Patch->flux[s] != NULL  &&  !FixUpGPU )
 #        pragma omp atomic write
          Need[PID] = 1;
 
@@ -67,7 +70,7 @@ const HostPatch_t &GB_GetHostPatch( const int lv )
          H.Flux[PID/8] = 1;
       }
 
-      if ( Patch->son == -1 )    continue;
+      if ( Patch->son == -1  ||  FixUpGPU )    continue;
 
 #     pragma omp atomic write
       Need[PID] = 1;
@@ -298,11 +301,19 @@ static void RestoreHost( const int lv, const bool Psi, const int PotSgNew, const
       if (  Kick  &&  ( Phi == NULL || Cor == NULL )  )
          Aux_Error( ERROR_INFO, "potential on GPU has been lost (lv %d) !!\n", lv );
 
+//    refined patches: already updated by the restriction, or also correct the density (see ELBDM_CoveredDensity())
+      const GhostBlockFlag_t &F = GB_GetFlag( lv );
+
 #     pragma omp parallel for schedule( static )
       for (size_t n=0; n<List.size(); n++)
       {
          const int PID = List[n];
-         real *Fluid[3];
+         real *Fluid[3], Diff[ CUBE(PS1) ] = { (real)0.0 };
+         const bool Refined = ( F.FixUp  &&  F.Son[PID] );
+
+         if ( Refined  &&  W.SonOnHost )  continue;
+         if ( Refined )                   GB_CoveredDiff( lv, PID, Diff );
+
          for (int v=0; v<3; v++)    Fluid[v] = amr->patch[FluSg][lv][PID]->fluid[v][0][0];
 
          for (int t=0; t<CUBE(PS1); t++)
@@ -311,6 +322,9 @@ static void RestoreHost( const int lv, const bool Psi, const int PotSgNew, const
             real Im = Buf[PID][1][t];
 
             Fluid[DENS][t] = SQR( Re ) + SQR( Im );
+
+            if ( Refined )
+            Fluid[DENS][t] = MAX( Fluid[DENS][t] + Diff[t], (real)0.1*Fluid[DENS][t] );
 
             if ( Kick )
             {
