@@ -161,6 +161,7 @@ struct HostPatch_t
    std::vector<char> Need;       // patches required by CPU (the same for all patches in the same patch group)
    std::vector< std::pair<int,int> > Range;   // the same patches sorted into ranges, which may include a few additional patches
    std::vector< std::pair<int,int> > Other;   // all other patches (nothing else)
+   std::vector<int>  List;       // the same patches and all buffer patches
    std::vector<char> Flux;       // patch groups at the coarse-fine boundaries: fluxes are required by the parent level
    std::vector<short> Plane;     // flux planes of each patch group required by CPU (one bit per plane)
    std::vector<char> Covered;    // patch groups that do not have to be evolved (see ELBDM_GhostBlock_GetFluidList())

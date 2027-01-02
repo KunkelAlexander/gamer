@@ -170,7 +170,7 @@ extern bool             OPT__FLAG_ENGY_DENSITY, OPT__INT_PHASE, OPT__RES_PHASE, 
 extern bool             OPT__INT_KICK_REMOVAL, OPT__ELBDM_KDK, OPT__ELBDM_KICK_CORR, OPT__ELBDM_KICK_CORR_SKIP;
 extern bool             OPT__DT_GRAVITY_LEAF, OPT__MASS_LEDGER;
 extern int              MASS_LEDGER_NSTEP;
-extern double           MassLedger_All[NLEVEL], MassLedger_Rate[NLEVEL];
+extern double           MASS_LEDGER_MAX_RATE, MassLedger_All[NLEVEL], MassLedger_Rate[NLEVEL];
 extern bool             OPT__OUTPUT_ELBDM_VEL, OPT__OUTPUT_ELBDM_Q_POT, OPT__OUTPUT_ELBDM_Q_STRESS;
 extern double           ELBDM_TAYLOR3_COEFF, ELBDM_MASS, ELBDM_PLANCK_CONST, ELBDM_ETA, MIN_DENS;
 #ifdef QUARTIC_SELF_INTERACTION

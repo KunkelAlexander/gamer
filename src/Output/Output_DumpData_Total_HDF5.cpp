@@ -3089,6 +3089,7 @@ void FillIn_InputPara( InputPara_t &InputPara, const int NFieldStored, char Fiel
    InputPara.Opt__Dt_GravityLeaf         = OPT__DT_GRAVITY_LEAF;
    InputPara.Opt__MassLedger             = OPT__MASS_LEDGER;
    InputPara.MassLedger_NStep            = MASS_LEDGER_NSTEP;
+   InputPara.MassLedger_MaxRate          = MASS_LEDGER_MAX_RATE;
    InputPara.Opt__Int_KickRemoval        = OPT__INT_KICK_REMOVAL;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    InputPara.Opt__Hybrid_Match_Phase     = ELBDM_MATCH_PHASE;
@@ -4238,6 +4239,7 @@ void GetCompound_InputPara( hid_t &H5_TypeID, const int NFieldStored )
    H5Tinsert( H5_TypeID, "Opt__Dt_GravityLeaf",     HOFFSET(InputPara_t,Opt__Dt_GravityLeaf   ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "Opt__MassLedger",         HOFFSET(InputPara_t,Opt__MassLedger       ), H5T_NATIVE_INT              );
    H5Tinsert( H5_TypeID, "MassLedger_NStep",        HOFFSET(InputPara_t,MassLedger_NStep      ), H5T_NATIVE_INT              );
+   H5Tinsert( H5_TypeID, "MassLedger_MaxRate",      HOFFSET(InputPara_t,MassLedger_MaxRate    ), H5T_NATIVE_DOUBLE           );
    H5Tinsert( H5_TypeID, "Opt__Int_KickRemoval",    HOFFSET(InputPara_t,Opt__Int_KickRemoval  ), H5T_NATIVE_INT              );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    H5Tinsert( H5_TypeID, "Opt__Hybrid_Match_Phase", HOFFSET(InputPara_t,Opt__Hybrid_Match_Phase), H5T_NATIVE_INT              );

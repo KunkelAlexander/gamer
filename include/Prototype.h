@@ -520,6 +520,7 @@ int  ELBDM_GhostBlock_RegridOldPID( const int PID );
 bool ELBDM_GhostBlock_RegridUpdate( const int lv );
 void ELBDM_GhostBlock_RegridEnd( const int FaLv );
 const char *ELBDM_GhostBlock_HostNeed( const int lv, const int Step );
+const std::vector<int> *ELBDM_GhostBlock_HostList( const int lv, const int Step );
 int  ELBDM_GhostBlock_GetFluidList( const int lv, int *PID0_List );
 void ELBDM_GhostBlock_SetOutput( const int lv, const int NPG, const int *PID0_List, const int ArrayID );
 void ELBDM_GhostBlock_UnpackFlux( const int ArrayID, real h_Flux_Array[][9][NFLUX_TOTAL][ SQR(PS2) ] );
@@ -537,7 +538,7 @@ void ELBDM_GhostBlock_MidEnd( const int lv );
 const double (*ELBDM_GhostBlock_ScalePsi( const int lv, const std::vector<int> &List, const double Rescale ))[2];
 void ELBDM_GhostBlock_RecordRestrict( const int lv );
 bool ELBDM_GhostBlock_FixUpOnGPU( const int lv );
-void ELBDM_GhostBlock_CheckParent( const int lv );
+void ELBDM_GhostBlock_CheckHost( const int lv, const bool Poisson );
 const real *ELBDM_GhostBlock_MidAverage( const int lv, const std::vector<int> &List );
 const real *ELBDM_GhostBlock_GetSlotPsi( const int lv, const double Time, const int Begin, int &NSlot, int &NAll, const int *&PID,
                                          const int *&RealPID );
@@ -902,7 +903,7 @@ void  CUAPI_GhostBlock_Copy( const int ID_Out, const int ID_In, const int Offset
                              const size_t BlockSize );
 void  CUAPI_GhostBlock_KickSource( const int NBlock, const int NPatch, const real WO, const real WN, const real AveDens,
                                    const double Const, const double dh );
-void *CUAPI_GhostBlock_Host( const int ID );
+void *CUAPI_GhostBlock_Host( const int ID, const size_t NByte=0 );
 void *CUAPI_GhostBlock_GetBuffer();
 bool  CUAPI_GhostBlock_LowMemory();
 void  CUAPI_GhostBlock_FreeMemory();

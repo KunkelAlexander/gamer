@@ -209,20 +209,28 @@ bool ELBDM_GhostBlock_FixUpOnGPU( const int lv )
 
 
 //-------------------------------------------------------------------------------------------------------
-// Function    :  ELBDM_GhostBlock_CheckParent
-// Description :  Terminate the program if CPU must prepare the ghost zones of a level but does not store the required data of the
-//                parent level
+// Function    :  ELBDM_GhostBlock_CheckHost
+// Description :  Terminate the program if CPU must replace GPU in the middle of a step but does not store all required data
 //
 // Note        :  1. Only happens when GPU memory is full --> see CUAPI_GhostBlock_LowMemory() for how to avoid that
-//                2. Without GB_UseFixUpGPU(), CPU always stores the data in the patches adjacent to the coarse-fine boundaries
+//                2. Poisson solver: also requires the data on this level, and the potential of the previous step is the initial guess
+//                3. Parent level: without GB_UseFixUpGPU(), CPU always stores the data in the patches adjacent to the coarse-fine
+//                   boundaries
+//
+// Parameter   :  lv      : Target refinement level
+//                Poisson : true/false --> Poisson solver/only the ghost zones of the wave solver
 //-------------------------------------------------------------------------------------------------------
-void ELBDM_GhostBlock_CheckParent( const int lv )
+void ELBDM_GhostBlock_CheckHost( const int lv, const bool Poisson )
 {
 
-   if ( lv > 0  &&  ELBDM_GhostBlock_HostNeed( lv-1, 2 ) != NULL  &&  ELBDM_GhostBlock_FixUpOnGPU( lv-1 ) )
+   const bool LostHere   = ( Poisson  &&  (  ELBDM_GhostBlock_HostNeed( lv, 2 ) != NULL  ||  ELBDM_GhostBlock_MidState( lv ) == 1  )  );
+   const bool LostParent = (  lv > 0  &&  (  ( Poisson  &&  ELBDM_GhostBlock_MidState( lv-1 ) == 1 )  ||
+                                             ( ELBDM_GhostBlock_HostNeed( lv-1, 2 ) != NULL  &&  ELBDM_GhostBlock_FixUpOnGPU( lv-1 ) )  )  );
+
+   if ( LostHere  ||  LostParent )
       Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> restart from the last dump with the environment variable GAMER_SKIP_HOST=0 !!\n", lv );
 
-} // FUNCTION : ELBDM_GhostBlock_CheckParent
+} // FUNCTION : ELBDM_GhostBlock_CheckHost
 
 
 

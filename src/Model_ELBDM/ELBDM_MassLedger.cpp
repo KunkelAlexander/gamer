@@ -1,4 +1,6 @@
 #include "GAMER.h"
+#include <algorithm>
+#include <vector>
 
 #if ( MODEL == ELBDM )
 
@@ -107,36 +109,52 @@ void ELBDM_MassLedger_FixUp( const int lv )
    const double Rescale = sqrt( 1.0 + Rate );
    const int    FluSg   = amr->FluSg[lv];
 
-// store the results of each patch to make the sum independent of the number of threads
-   double *Deposit = new double [NPatch];
-   double *Bound   = new double [NPatch];
+// patches with fluxes --> only depend on the distribution of patches
+   static std::vector<int> ListAll[NLEVEL];
 
-// wave function only stored on GPU --> also apply the factor there
+#  ifdef GRAVITY
+   static std::vector<int> Version( NLEVEL, -1 );
+
+   if ( Version[lv] != ELBDM_GhostBlock_GridVersion()  ||  ListAll[lv].empty() )
+#  endif
+   {
+      std::vector<char> AnyFace( NPatch, 0 );
+
+#     pragma omp parallel for schedule( static )
+      for (int PID=0; PID<NPatch; PID++)
+      for (int s=0; s<6; s++)    if ( amr->patch[0][lv][PID]->flux[s] != NULL )  AnyFace[PID] = 1;
+
+      ListAll[lv].clear();
+
+      for (int PID=0; PID<NPatch; PID++)  if ( AnyFace[PID] )  ListAll[lv].push_back( PID );
+
+#     ifdef GRAVITY
+      Version[lv] = ELBDM_GhostBlock_GridVersion();
+#     endif
+   }
+
+   const std::vector<int> &List = ListAll[lv];
+   const int NList              = List.size();
+
+// store the results of each patch to make the sum independent of the number of threads
+   double *Deposit = new double [ MAX( NList, 1 ) ];
+   double *Bound   = new double [ MAX( NList, 1 ) ];
+
+// wave function only stored on GPU --> also apply the factor there (real patches only, which are listed first)
 #  ifdef GRAVITY
    const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 1 );
+   const std::vector<int> ListReal( List.begin(), std::lower_bound( List.begin(), List.end(), NReal ) );
 
-   std::vector<int> List, Idx( NReal, -1 );
-
-   for (int PID=0; PID<NReal; PID++)
-   for (int s=0; s<6; s++)
-      if ( amr->patch[0][lv][PID]->flux[s] != NULL )
-      {
-         Idx[PID] = List.size();
-         List.push_back( PID );
-         break;
-      }
-
-   const double (*MassGPU)[2] = ELBDM_GhostBlock_ScalePsi( lv, List, Rescale );
+   const double (*MassGPU)[2] = ELBDM_GhostBlock_ScalePsi( lv, ListReal, Rescale );
 #  endif
 
 #  pragma omp parallel for schedule( dynamic, 32 )
-   for (int PID=0; PID<NPatch; PID++)
+   for (int n=0; n<NList; n++)
    {
-      double dMass   = 0.0;
-      bool   AnyFace = false;
+      const int PID = List[n];
+      double dMass  = 0.0;
 
-      Deposit[PID] = 0.0;
-      Bound  [PID] = 0.0;
+      Bound[n] = 0.0;
 
       for (int s=0; s<6; s++)
       {
@@ -147,24 +165,21 @@ void ELBDM_MassLedger_FixUp( const int lv )
          double Sum = 0.0;
 
          for (int m=0; m<PS1; m++)
-         for (int n=0; n<PS1; n++)
-            Sum += (double)FluxPtr[FLUX_DENS][m][n];
+         for (int k=0; k<PS1; k++)
+            Sum += (double)FluxPtr[FLUX_DENS][m][k];
 
-         dMass  += ( s%2 == 0 ) ? -Sum : +Sum;
-         AnyFace = true;
+         dMass += ( s%2 == 0 ) ? -Sum : +Sum;
       }
 
-      if ( !AnyFace )   continue;
-
-      Deposit[PID] = dMass*_dh*dv;
+      Deposit[n] = dMass*_dh*dv;
 
       if ( PID >= NReal )  continue;
 
 #     ifdef GRAVITY
       if ( MassGPU != NULL  &&  HostNeed != NULL  &&  !HostNeed[PID] )
       {
-         Deposit[PID] -= ( MassGPU[ Idx[PID] ][1] - MassGPU[ Idx[PID] ][0] )*dv;
-         Bound  [PID]  = MassGPU[ Idx[PID] ][1]*dv;
+         Deposit[n] -= ( MassGPU[n][1] - MassGPU[n][0] )*dv;
+         Bound  [n]  = MassGPU[n][1]*dv;
          continue;
       }
 #     endif
@@ -186,19 +201,19 @@ void ELBDM_MassLedger_FixUp( const int lv )
             Mass1  += (double)Dens[t];
          }
 
-         Deposit[PID] -= ( Mass1 - Mass0 )*dv;
-         Mass0         = Mass1;
+         Deposit[n] -= ( Mass1 - Mass0 )*dv;
+         Mass0       = Mass1;
       }
 
-      Bound[PID] = Mass0*dv;
-   } // for (int PID=0; PID<NPatch; PID++)
+      Bound[n] = Mass0*dv;
+   } // for (int n=0; n<NList; n++)
 
    Bound_Here[lv] = 0.0;
 
-   for (int PID=0; PID<NPatch; PID++)
+   for (int n=0; n<NList; n++)
    {
-      Ledger_Here[lv] += Deposit[PID];
-      Bound_Here [lv] += Bound  [PID];
+      Ledger_Here[lv] += Deposit[n];
+      Bound_Here [lv] += Bound  [n];
    }
 
    MassLedger_Rate[lv] = 0.0;
@@ -219,8 +234,6 @@ void ELBDM_MassLedger_FixUp( const int lv )
 //-------------------------------------------------------------------------------------------------------
 void ELBDM_MassLedger_Update()
 {
-
-   const double MaxRate = 1.0e-4;   // safety net
 
    double Send[2*NLEVEL], Recv[2*NLEVEL];
 
@@ -250,7 +263,7 @@ void ELBDM_MassLedger_Update()
       if ( Recv[NLEVEL+lv] > 0.0 )
       {
          Rate = Recv[lv] / ( Recv[NLEVEL+lv]*MASS_LEDGER_NSTEP );
-         Rate = MAX( -MaxRate, MIN( MaxRate, Rate ) );
+         Rate = MAX( -MASS_LEDGER_MAX_RATE, MIN( MASS_LEDGER_MAX_RATE, Rate ) );
       }
 
       if ( !Aux_IsFinite(Rate) )

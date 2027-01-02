@@ -249,12 +249,14 @@ bool ELBDM_GravityKick( const int lv, const double dt, const int SaveSg_Flu )
    const int PotSg = amr->PotSg[lv];
 
 // GPU will apply the kick at the beginning of the next step
-   const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 0 );
+   const int NReal              = amr->NPatchComma[lv][1];
+   const std::vector<int> *List = ELBDM_GhostBlock_HostList( lv, 0 );
+   const int N                  = ( List == NULL ) ? NReal : (int)List->size() - ( amr->num[lv] - NReal );   // no buffer patches
 
-#  pragma omp parallel for schedule( static )
-   for (int PID=0; PID<amr->NPatchComma[lv][1]; PID++)
+#  pragma omp parallel for schedule( static ) if( N > 32 )
+   for (int n=0; n<N; n++)
    {
-      if ( HostNeed != NULL  &&  !HostNeed[PID] )  continue;
+      const int PID = ( List == NULL ) ? n : (*List)[n];
 
       if ( SaveSg_Flu != FluSg )
          memcpy( amr->patch[SaveSg_Flu][lv][PID]->fluid, amr->patch[FluSg][lv][PID]->fluid, NCOMP_TOTAL*CUBE(PS1)*sizeof(real) );

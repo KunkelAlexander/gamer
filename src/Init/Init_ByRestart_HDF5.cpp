@@ -2424,6 +2424,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Opt__Dt_GravityLeaf",     &RS.Opt__Dt_GravityLeaf,     SID, TID, NonFatal, &RT.Opt__Dt_GravityLeaf,     1, NonFatal );
    LoadField( "Opt__MassLedger",         &RS.Opt__MassLedger,         SID, TID, NonFatal, &RT.Opt__MassLedger,         1, NonFatal );
    LoadField( "MassLedger_NStep",        &RS.MassLedger_NStep,        SID, TID, NonFatal, &RT.MassLedger_NStep,        1, NonFatal );
+   LoadField( "MassLedger_MaxRate",      &RS.MassLedger_MaxRate,      SID, TID, NonFatal, &RT.MassLedger_MaxRate,      1, NonFatal );
    LoadField( "Opt__Int_KickRemoval",    &RS.Opt__Int_KickRemoval,    SID, TID, NonFatal, &RT.Opt__Int_KickRemoval,    1, NonFatal );
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    LoadField( "Opt__Hybrid_Match_Phase", &RS.Opt__Hybrid_Match_Phase, SID, TID, NonFatal, &RT.Opt__Hybrid_Match_Phase,  1, NonFatal );

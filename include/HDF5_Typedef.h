@@ -844,6 +844,7 @@ struct InputPara_t
    int    Opt__Dt_GravityLeaf;
    int    Opt__MassLedger;
    int    MassLedger_NStep;
+   double MassLedger_MaxRate;
    int    Opt__Int_KickRemoval;
 #  if ( ELBDM_SCHEME == ELBDM_HYBRID )
    int    Opt__Hybrid_Match_Phase;

@@ -17,6 +17,7 @@ Parameters described on this page:
 [OPT__DT_GRAVITY_LEAF](#OPT__DT_GRAVITY_LEAF), &nbsp;
 [OPT__MASS_LEDGER](#OPT__MASS_LEDGER), &nbsp;
 [MASS_LEDGER_NSTEP](#MASS_LEDGER_NSTEP), &nbsp;
+[MASS_LEDGER_MAX_RATE](#MASS_LEDGER_MAX_RATE), &nbsp;
 [OPT__ELBDM_KICK_CORR](#OPT__ELBDM_KICK_CORR), &nbsp;
 [OPT__ELBDM_KICK_CORR_SKIP](#OPT__ELBDM_KICK_CORR_SKIP), &nbsp;
 [OPT__GRAMFE_UNITARY](#OPT__GRAMFE_UNITARY), &nbsp;
@@ -334,6 +335,14 @@ Has no effect on the boundaries next to fluid levels, which still use the immedi
     * **Description:**
 Number of root-level steps over which the ledger of [OPT__MASS_LEDGER](#OPT__MASS_LEDGER) is returned.
 It should be longer than the time in which the wave function changes at the boundary.
+    * **Restriction:**
+
+<a name="MASS_LEDGER_MAX_RATE"></a>
+* #### `MASS_LEDGER_MAX_RATE` &ensp; (0.0 &#8804; input &#8804; 0.1) &ensp; [1.0e-4]
+    * **Description:**
+Maximum relative change of the mass of a coarse patch in one root-level step when returning the ledger of [OPT__MASS_LEDGER](#OPT__MASS_LEDGER).
+If `Factor-1` in `Record__MassLedger` stays at this limit while the ledger keeps growing, real errors are made faster than they are returned
+(for example in fast infall with fewer than about four cells per wavelength next to the boundary).
     * **Restriction:**
 
 <a name="OPT__GHOST_BLOCK"></a>

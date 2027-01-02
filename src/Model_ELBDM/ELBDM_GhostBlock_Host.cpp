@@ -187,6 +187,10 @@ const HostPatch_t &GB_GetHostPatch( const int lv )
       GB_AddRange( L, PID0, PID0+8, ( Need[PID0] ) ? 32 : 0 );
    }
 
+   H.List.clear();
+
+   for (int PID=0; PID<amr->num[lv]; PID++)  if ( PID >= NReal  ||  Need[PID] )   H.List.push_back( PID );
+
    H.Version = GB_GridVersion;
    H.N       = NReal;
 
@@ -496,6 +500,21 @@ const char *ELBDM_GhostBlock_HostNeed( const int lv, const int Step )
 #  endif
 
 } // FUNCTION : ELBDM_GhostBlock_HostNeed
+
+
+
+// same as ELBDM_GhostBlock_HostNeed() but return the indices of these patches and all buffer patches (NULL --> all patches)
+// --> checking all patches takes longer than the calculation itself if most data are only stored on GPU
+const std::vector<int> *ELBDM_GhostBlock_HostList( const int lv, const int Step )
+{
+
+#  if ( defined GPU  &&  defined SUPPORT_GHOST_BLOCK )
+   return ( ELBDM_GhostBlock_HostNeed( lv, Step ) != NULL ) ? &GB_GetHostPatch( lv ).List : NULL;
+#  else
+   return NULL;
+#  endif
+
+} // FUNCTION : ELBDM_GhostBlock_HostList
 
 
 

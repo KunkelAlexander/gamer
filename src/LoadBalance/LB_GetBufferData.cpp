@@ -652,7 +652,7 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
       case POT_FOR_POISSON : case POT_AFTER_REFINE :
 #     endif
 //    ----------------------------------------------
-#        pragma omp parallel
+#        pragma omp parallel if( NSend_Total > 65536 )
          for (int r=0; r<MPI_NRank; r++)
          {
             real *SendPtr = SendBuf + Send_NDisp[r];
@@ -787,7 +787,7 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case DATA_AFTER_FIXUP :
 //    ----------------------------------------------
-#        pragma omp parallel
+#        pragma omp parallel if( NSend_Total > 65536 )
          for (int r=0; r<MPI_NRank; r++)
          {
             real *SendPtr = SendBuf + Send_NDisp[r];
@@ -1018,7 +1018,7 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case DATA_RESTRICT :
 //    ----------------------------------------------
-#        pragma omp parallel
+#        pragma omp parallel if( NSend_Total > 65536 )
          for (int r=0; r<MPI_NRank; r++)
          {
 #           pragma omp for schedule( static )
@@ -1088,7 +1088,7 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case COARSE_FINE_FLUX :
 //    ----------------------------------------------
-#        pragma omp parallel
+#        pragma omp parallel if( NSend_Total > 65536 )
          for (int r=0; r<MPI_NRank; r++)
          {
 #           pragma omp for schedule( static )
@@ -1195,7 +1195,7 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
       case POT_FOR_POISSON : case POT_AFTER_REFINE :
 #     endif
 //    ----------------------------------------------
-#        pragma omp parallel
+#        pragma omp parallel if( NRecv_Total > 65536 )
          for (int r=0; r<MPI_NRank; r++)
          {
             real *RecvPtr = RecvBuf + Recv_NDisp[r];
@@ -1330,7 +1330,7 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case DATA_AFTER_FIXUP :
 //    ----------------------------------------------
-#        pragma omp parallel
+#        pragma omp parallel if( NRecv_Total > 65536 )
          for (int r=0; r<MPI_NRank; r++)
          {
             real *RecvPtr = RecvBuf + Recv_NDisp[r];
@@ -1561,7 +1561,7 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case DATA_RESTRICT :
 //    ----------------------------------------------
-#        pragma omp parallel
+#        pragma omp parallel if( NRecv_Total > 65536 )
          for (int r=0; r<MPI_NRank; r++)
          {
 #           pragma omp for schedule( static )
@@ -1624,7 +1624,7 @@ void LB_GetBufferData( const int lv, const int FluSg, const int MagSg, const int
 
       case COARSE_FINE_FLUX :
 //    ----------------------------------------------
-#        pragma omp parallel
+#        pragma omp parallel if( NRecv_Total > 65536 )
          for (int r=0; r<MPI_NRank; r++)
          {
 #           pragma omp for schedule( static )

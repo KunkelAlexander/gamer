@@ -104,6 +104,7 @@ struct GB_Array_t
 {
    void  *h, *d;
    size_t Size, Used;     // allocated and required size in bytes
+   size_t HostSize;       // size of the host array
 };
 
 // arrays that only depend on the distribution of patches are stored separately for each level (OPT__GHOST_BLOCK = 3)
@@ -309,15 +310,31 @@ int CUAPI_GhostBlock_AllocVersion()  {  return AllocVersion;  }
 //
 // Note        :  Only allocated when it is used for the first time
 //                --> Use CUAPI_GhostBlock_GetBuffer() instead for sending large arrays
+//                Arrays sharing the work area: only allocate the required size since it takes ~1 s per GB and the work area is much
+//                larger than the results of the coarse levels, which are the only ones transferred through these arrays
+//
+// Parameter   :  ID    : Target array
+//                NByte : Required size for the arrays sharing the work area; 0 --> return the existing array
 //-------------------------------------------------------------------------------------------------------
-void *CUAPI_GhostBlock_Host( const int ID )
+void *CUAPI_GhostBlock_Host( const int ID, const size_t NByte=0 )
 {
 
    GB_Array_t &A = GB_Select( ID );
 
-   const size_t Size = ( !IsWork( ID ) ) ? A.Size : ( ID == GB_BLK ) ? GB_Memory[GB_WORK].Size : GB_WorkSlot;
+   const size_t Size = ( IsWork( ID ) ) ? NByte : ( A.d != NULL ) ? A.Size : 0;
 
-   if ( A.h == NULL  &&  A.d != NULL )    CUDA_CHECK_ERROR(  cudaMallocHost( &A.h, Size )  );
+   if ( Size > 0  &&  ( A.h == NULL  ||  Size > A.HostSize )  )
+   {
+      if ( A.h != NULL )
+      {
+         CUAPI_Synchronize();
+         CUDA_CHECK_ERROR(  cudaFreeHost( A.h )  );
+      }
+
+      A.HostSize = ( IsWork( ID ) ) ? Size + Size/4 : Size;
+
+      CUDA_CHECK_ERROR(  cudaMallocHost( &A.h, A.HostSize )  );
+   }
 
    return A.h;
 
@@ -459,6 +476,7 @@ void CUAPI_GhostBlock_FreeMemory()
       if ( A.d != NULL )   CUDA_CHECK_ERROR(  cudaFree    ( A.d )  );
 
       A.h    = NULL;
+      A.HostSize = 0;
       A.d    = NULL;
       A.Size = 0;
       A.Used = 0;
@@ -501,18 +519,6 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte )
          Aux_Error( ERROR_INFO, "must not increase the size of array %d on GPU !!\n", ID );
 
       if ( Grow || Slot != GB_WorkSlot )
-         for (int t=0; t<GB_NWORK; t++)
-         {
-            GB_Array_t &B = GB_Memory[ GB_WorkID[t] ];
-
-            CUAPI_Synchronize();
-
-            if ( B.h != NULL )   CUDA_CHECK_ERROR(  cudaFreeHost( B.h )  );
-
-            B.h = NULL;
-         }
-
-      if ( Grow || Slot != GB_WorkSlot )
          for (int t=0; t<3; t++)    GB_WorkUser[t] = -1;
 
       const bool Success = CUAPI_GhostBlock_Allocate( GB_WORK, Size );
@@ -538,6 +544,7 @@ bool CUAPI_GhostBlock_Allocate( const int ID, const size_t NByte )
    if ( A.d != NULL )   CUDA_CHECK_ERROR(  cudaFree    ( A.d )  );
 
    A.h    = NULL;
+   A.HostSize = 0;
    A.d    = NULL;
    A.Size = 0;
    A.Used = 0;
@@ -614,6 +621,7 @@ bool CUAPI_GhostBlock_Grow( const int ID, const size_t NByte )
       if ( A.h != NULL )   CUDA_CHECK_ERROR(  cudaFreeHost( A.h )  );
 
       A.h = NULL;
+      A.HostSize = 0;
    }
 
    A.Used = MAX( A.Used, NByte );
@@ -1579,7 +1587,7 @@ void CUAPI_GhostBlock_Poisson( const int NPG, const real Const, const bool KickC
         GhostBlock_PotPara[3], GhostBlock_PotPara[4], Const );
 
    if ( NPG > 0  &&  Download )
-   CUDA_CHECK_ERROR(  cudaMemcpyAsync( ( Result == NULL ) ? CUAPI_GhostBlock_Host( GB_NEWPOT ) : Result, d_NewPot, (size_t)8*NPG*CUBE(PS1)*sizeof(real),
+   CUDA_CHECK_ERROR(  cudaMemcpyAsync( ( Result == NULL ) ? CUAPI_GhostBlock_Host( GB_NEWPOT, (size_t)8*NPG*CUBE(PS1)*sizeof(real) ) : Result, d_NewPot, (size_t)8*NPG*CUBE(PS1)*sizeof(real),
                                        cudaMemcpyDeviceToHost, Stream[0] )  );
 
    CUDA_CHECK_ERROR(  cudaGetLastError()  );
@@ -1659,6 +1667,7 @@ void CUAPI_GhostBlock_Free()
       if ( GB_Memory[t].d != NULL )  CUDA_CHECK_ERROR(  cudaFree    ( GB_Memory[t].d )  );
 
       GB_Memory[t].h    = NULL;
+      GB_Memory[t].HostSize = 0;
       GB_Memory[t].d    = NULL;
       GB_Memory[t].Size = 0;
       GB_Memory[t].Used = 0;

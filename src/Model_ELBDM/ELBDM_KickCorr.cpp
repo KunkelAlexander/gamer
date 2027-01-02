@@ -314,6 +314,7 @@ static void SetKey( const int lv )
    S.Cr1D = new ulong [ MAX( S.N, 1 ) ];
    S.Idx  = new int   [ MAX( S.N, 1 ) ];
 
+#  pragma omp parallel for schedule( static )
    for (int PID=0; PID<S.N; PID++)
    {
       S.Cr1D[PID] = amr->patch[0][lv][PID]->PaddedCr1D;
@@ -551,20 +552,31 @@ void ELBDM_KickCorr_UpdatePhi( const int lv, const int Sg, const std::vector<int
 // Function    :  Redirect / Restore
 // Description :  Let pot[] of all patches point to a single array temporarily
 //
-// Note        :  The Poisson solver and MPI routines then work on this array directly
+// Note        :  1. The Poisson solver and MPI routines then work on this array directly
+//                2. GPU: only for the patches stored on CPU
 //-------------------------------------------------------------------------------------------------------
 static std::vector< real (*)[PS1][PS1] > PotBackup;
+static std::vector<int> RedirectList;                             // empty --> all patches
 
 static void Redirect( const int lv, const int Sg, real (*Target)[PS1][PS1][PS1] )
 {
 
-   PotBackup.assign( amr->num[lv], NULL );
+   const std::vector<int> *List = ELBDM_GhostBlock_HostList( lv, 0 );
+   const bool Part              = ( List != NULL  &&  !List->empty() );
+   const int  N                 = ( List == NULL ) ? amr->num[lv] : (int)List->size();
 
-#  pragma omp parallel for schedule( static )
-   for (int PID=0; PID<amr->num[lv]; PID++)
+   PotBackup.assign( N, NULL );
+
+   if ( Part )    RedirectList = *List;
+   else           RedirectList.clear();
+
+#  pragma omp parallel for schedule( static ) if( N > 256 )
+   for (int n=0; n<N; n++)
    {
-      PotBackup[PID] = amr->patch[Sg][lv][PID]->pot;
-      if ( PotBackup[PID] != NULL )    amr->patch[Sg][lv][PID]->pot = Target[PID];
+      const int PID = ( List == NULL ) ? n : (*List)[n];
+
+      PotBackup[n] = amr->patch[Sg][lv][PID]->pot;
+      if ( PotBackup[n] != NULL )   amr->patch[Sg][lv][PID]->pot = Target[PID];
    }
 
    ELBDM_KickCorr_Result = Target;
@@ -576,13 +588,14 @@ static void Redirect( const int lv, const int Sg, real (*Target)[PS1][PS1][PS1] 
 static void Restore( const int lv, const int Sg )
 {
 
-#  pragma omp parallel for schedule( static )
-   for (int PID=0; PID<amr->num[lv]; PID++)  amr->patch[Sg][lv][PID]->pot = PotBackup[PID];
+   const int N = PotBackup.size();
+
+#  pragma omp parallel for schedule( static ) if( N > 256 )
+   for (int n=0; n<N; n++)    amr->patch[Sg][lv][ ( RedirectList.empty() ) ? n : RedirectList[n] ]->pot = PotBackup[n];
 
    ELBDM_KickCorr_Result = NULL;
 
 } // FUNCTION : Restore
-
 
 
 
@@ -607,7 +620,7 @@ void ELBDM_KickCorr_UpdateBuffer( const int lv, const int Sg )
 
    const real _C = (real)( 1.0/Coeff[lv][Sg] );
 
-#  pragma omp parallel for schedule( static )
+#  pragma omp parallel for schedule( static ) if( amr->num[lv]-amr->NPatchComma[lv][1] > 64 )
    for (int PID=amr->NPatchComma[lv][1]; PID<amr->num[lv]; PID++)
    {
       if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
@@ -649,13 +662,13 @@ void ELBDM_KickCorr_SetTimeStep( const int lv, const double dt )
    const real dC = (real)( Coeff[lv][Sg] - CNew );
 
 // pot[] is computed on GPU if it is not stored on CPU
-   const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 1 );
-   const int   NReal    = amr->NPatchComma[lv][1];
+   const std::vector<int> *List = ELBDM_GhostBlock_HostList( lv, 1 );
+   const int N                  = ( List == NULL ) ? amr->num[lv] : (int)List->size();
 
-#  pragma omp parallel for schedule( static )
-   for (int PID=0; PID<amr->num[lv]; PID++)
+#  pragma omp parallel for schedule( static ) if( N > 64 )
+   for (int n=0; n<N; n++)
    {
-      if ( HostNeed != NULL  &&  PID < NReal  &&  !HostNeed[PID] )   continue;
+      const int PID = ( List == NULL ) ? n : (*List)[n];
 
       if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
 
@@ -1312,7 +1325,7 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 
 //    only a part of the cells in the buffer patches will be set --> see GB_FillUnset()
       if ( !Reuse )
-#     pragma omp parallel for schedule( static )
+#     pragma omp parallel for schedule( static ) if( amr->num[lv]-NReal > 256 )
       for (int PID=NReal; PID<amr->num[lv]; PID++)    memset( PhiTab[lv][Sg][PID], 0, CUBE(PS1)*sizeof(real) );
 
       if (  !ELBDM_PotSync_GetBufferPot( lv, Sg )  )
@@ -1371,7 +1384,7 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 
 // 2. base level: store Phi in PhiTab[]
 //    buffer patches: ELBDM_KickCorr_UpdateBuffer() relies on both Phi and pot[], which may only be exchanged partially
-#  pragma omp parallel for schedule( static )
+#  pragma omp parallel for schedule( static ) if( lv == 0  ||  amr->num[lv]-NReal > 256 )
    for (int PID=( (lv==0)?0:NReal ); PID<amr->num[lv]; PID++)
    {
       if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
@@ -1406,9 +1419,15 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 
       HostLost[1][lv][Sg]  = ( SkipHost  &&  OnGPU );
 
-#     pragma omp parallel for schedule( static )
-      for (int PID=0; PID<amr->num[lv]; PID++)
+//    only the patches stored on CPU if possible
+      const std::vector<int> *List = ( HostLost[1][lv][Sg] ) ? ELBDM_GhostBlock_HostList( lv, 0 ) : NULL;
+      const int N                  = ( List == NULL ) ? amr->num[lv] : (int)List->size();
+
+#     pragma omp parallel for schedule( static ) if( N > 64 )
+      for (int n=0; n<N; n++)
       {
+         const int PID = ( List == NULL ) ? n : (*List)[n];
+
          if ( amr->patch[Sg][lv][PID]->pot == NULL )  continue;
 
          const bool Need = ( PID >= NReal  ||  !SkipHost  ||  HostNeed[PID] );
@@ -1539,12 +1558,13 @@ void ELBDM_KickCorr_Solve( const int lv, const double TimeNew, const int SaveSg_
 
 
 // 4. corrected potential
-   const char *HostNeed = ELBDM_GhostBlock_HostNeed( lv, 0 );
+   const std::vector<int> *List = ELBDM_GhostBlock_HostList( lv, 0 );
+   const int N                  = ( List == NULL ) ? NReal : (int)List->size() - ( amr->num[lv] - NReal );   // no buffer patches
 
-#  pragma omp parallel for schedule( static )
-   for (int PID=0; PID<NReal; PID++)
+#  pragma omp parallel for schedule( static ) if( N > 64 )
+   for (int n=0; n<N; n++)
    {
-      if ( HostNeed != NULL  &&  !HostNeed[PID] )  continue;
+      const int PID = ( List == NULL ) ? n : (*List)[n];
 
       real *Pot = amr->patch[Sg][lv][PID]->pot[0][0];
       real *Tab = Table[lv][Sg][PID][0][0];

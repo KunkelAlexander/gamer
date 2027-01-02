@@ -204,6 +204,7 @@ For variables with `Default/Min/Max` labeled as `Depend`, click the parameter na
 
 | Name                                                                                                 |         Default |             Min |             Max | Short description |
 | :---                                                                                                 |            :--- |            :--- |            :--- | :--- |
+| [MASS_LEDGER_MAX_RATE](%5BRuntime-Parameters%5D-ELBDM#MASS_LEDGER_MAX_RATE)                          |          1.0e-4 |             0.0 |             0.1 | maximum relative change of the mass of a patch per root-level step by OPT__MASS_LEDGER (0.0 ~ 0.1) [1.0e-4] |
 | [MASS_LEDGER_NSTEP](%5BRuntime-Parameters%5D-ELBDM#MASS_LEDGER_NSTEP)                                |             200 |               1 |            None | number of root-level steps to return the mass collected by OPT__MASS_LEDGER [200] |
 | [MAX_LEVEL](%5BRuntime-Parameters%5D-Refinement#MAX_LEVEL)                                           |       TOP_LEVEL |               0 |       TOP_LEVEL | maximum refinement level (0~NLEVEL-1) [NLEVEL-1] |
 | [MG_MAX_ITER](%5BRuntime-Parameters%5D-Gravity#MG_MAX_ITER)                                          |              -1 |            None |            None | maximum number of iterations in multigrid: (<0=auto) [-1] |

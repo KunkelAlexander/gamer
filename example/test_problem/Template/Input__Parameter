@@ -312,6 +312,7 @@ OPT__ELBDM_KICK_CORR_SKIP     1           # OPT__ELBDM_KICK_CORR: only solve the
 OPT__DT_GRAVITY_LEAF          0           # ignore the cells overwritten by the next level in DT__GRAVITY (recommended only with OPT__ELBDM_KICK_CORR) [0]
 OPT__MASS_LEDGER              0           # collect the mass mismatch at the boundaries of wave levels and return it slowly (requires OPT__GRAMFE_UNITARY) [0]
 MASS_LEDGER_NSTEP             200         # number of root-level steps to return the mass collected by OPT__MASS_LEDGER [200]
+MASS_LEDGER_MAX_RATE          1.0e-4      # maximum relative change of the mass of a patch per root-level step by OPT__MASS_LEDGER (0.0 ~ 0.1) [1.0e-4]
 ELBDM_MATCH_PHASE             1           # match child phases with father phases during data restriction [1] ##ELBDM_HYBRID ONLY##
 ELBDM_FIRST_WAVE_LEVEL       -1           # level at which to switch to the wave solver (must >=1) [-1] ##ELBDM_HYBRID ONLY##
 
