@@ -1078,7 +1078,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_ScalePsi( double g_Mass[][2], real g_Psi[
    const int PID = g_List[B];
    double Sum0 = 0.0, Sum1 = 0.0;
 
-   for (int t=threadIdx.x; t<CUBE(PS1); t+=SQR(PS1))
+   for (int t=threadIdx.x; t<CUBE(PS1); t+=blockDim.x)
    {
       real Re = g_Psi[PID][0][t];
       real Im = g_Psi[PID][1][t];
@@ -1104,7 +1104,7 @@ __global__ void CUFLU_ELBDM_GhostBlock_ScalePsi( double g_Mass[][2], real g_Psi[
 
    if ( threadIdx.x == 0 )
    {
-      for (int n=1; n<SQR(PS1); n++)
+      for (int n=1; n<(int)blockDim.x; n++)
       {
          Sum0 += s_Sum[n][0];
          Sum1 += s_Sum[n][1];
