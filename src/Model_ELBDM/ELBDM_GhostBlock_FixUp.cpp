@@ -208,4 +208,22 @@ bool ELBDM_GhostBlock_FixUpOnGPU( const int lv )
 
 
 
+//-------------------------------------------------------------------------------------------------------
+// Function    :  ELBDM_GhostBlock_CheckParent
+// Description :  Terminate the program if CPU must prepare the ghost zones of a level but does not store the required data of the
+//                parent level
+//
+// Note        :  1. Only happens when GPU memory is full --> see CUAPI_GhostBlock_LowMemory() for how to avoid that
+//                2. Without GB_UseFixUpGPU(), CPU always stores the data in the patches adjacent to the coarse-fine boundaries
+//-------------------------------------------------------------------------------------------------------
+void ELBDM_GhostBlock_CheckParent( const int lv )
+{
+
+   if ( lv > 0  &&  ELBDM_GhostBlock_HostNeed( lv-1, 2 ) != NULL  &&  ELBDM_GhostBlock_FixUpOnGPU( lv-1 ) )
+      Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> restart from the last dump with the environment variable GAMER_SKIP_HOST=0 !!\n", lv );
+
+} // FUNCTION : ELBDM_GhostBlock_CheckParent
+
+
+
 #endif // #if ( MODEL == ELBDM  &&  defined GRAVITY )

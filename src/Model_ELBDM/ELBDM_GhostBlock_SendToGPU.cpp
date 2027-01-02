@@ -724,6 +724,8 @@ bool ELBDM_GhostBlock_SendToGPU( const int lv, const double PrepTime, const bool
    if ( !Success  &&  lv > 0  &&  GB_Mid[lv-1].State == 1 )
       Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", lv );
 
+   if ( !Success )   ELBDM_GhostBlock_CheckParent( lv );
+
    if ( !Success  &&  GB_SkipStale[lv] )
    {
       ELBDM_GhostBlock_SyncHost( lv );

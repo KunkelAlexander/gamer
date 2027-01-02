@@ -902,6 +902,7 @@ void Poi_MatrixSolver( const int lv, const double TimeNew, const int SaveSg_Pot,
    if ( ELBDM_GhostBlock_MidState( lv ) == 1  ||  ( lv > 0 && ELBDM_GhostBlock_MidState( lv-1 ) == 1 ) )
       Aux_Error( ERROR_INFO, "not enough GPU memory (lv %d) --> set the environment variable GAMER_DEV_MID to 0 !!\n", lv );
 
+   ELBDM_GhostBlock_CheckParent( lv );
    ELBDM_GhostBlock_CancelSkip( lv, SaveSg_Pot );
 #  endif
 

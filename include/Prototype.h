@@ -537,6 +537,7 @@ void ELBDM_GhostBlock_MidEnd( const int lv );
 const double (*ELBDM_GhostBlock_ScalePsi( const int lv, const std::vector<int> &List, const double Rescale ))[2];
 void ELBDM_GhostBlock_RecordRestrict( const int lv );
 bool ELBDM_GhostBlock_FixUpOnGPU( const int lv );
+void ELBDM_GhostBlock_CheckParent( const int lv );
 const real *ELBDM_GhostBlock_MidAverage( const int lv, const std::vector<int> &List );
 const real *ELBDM_GhostBlock_GetSlotPsi( const int lv, const double Time, const int Begin, int &NSlot, int &NAll, const int *&PID,
                                          const int *&RealPID );
