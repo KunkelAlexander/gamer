@@ -1,4 +1,5 @@
 #include "GAMER.h"
+#include <vector>
 
 #ifdef LOAD_BALANCE
 
@@ -102,9 +103,18 @@ void LB_Refine_GetNewRealPatchList( const int FaLv, int &NNew_Home, int *&NewPID
    NDel_Home         = 0;
 
 
+// find the patches to be changed in parallel
+   std::vector<char> Work( FaNReal, false );
+
+#  pragma omp parallel for schedule( static )
+   for (int FaPID=0; FaPID<FaNReal; FaPID++)
+      Work[FaPID] = (  amr->patch[0][FaLv][FaPID]->flag != ( amr->patch[0][FaLv][FaPID]->son != -1 )  );
+
 // loop over all real patches at FaLv
    for (int FaPID=0; FaPID<FaNReal; FaPID++)
    {
+      if ( !Work[FaPID] )  continue;
+
       TP = amr->patch[0][FaLv][FaPID];
 
 //    1.1 allocate list

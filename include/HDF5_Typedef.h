@@ -485,6 +485,7 @@ struct InputPara_t
    double Dt__HybridCFLInit;
    double Dt__HybridVelocity;
    double Dt__HybridVelocityInit;
+   double Dt__HybridGravity;
 #  endif
 #  endif // #if ( MODEL == ELBDM )
 #  ifdef PARTICLE

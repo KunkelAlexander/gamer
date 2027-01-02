@@ -1,4 +1,5 @@
 #include "GAMER.h"
+#include <vector>
 
 #ifdef LOAD_BALANCE
 
@@ -63,6 +64,9 @@ void LB_AllocateFluxArray( const int FaLv )
 // 1. deallocate the flux arrays allocated previously
 // ============================================================================================================
 // --> reuse the existing arrays since most patches do not change
+// --> also mark patches adjacent to refined patches whose sons are not home to speed up the next step
+   std::vector<char> SonAway( FaNReal, false );
+
 #  pragma omp parallel for schedule( dynamic, 32 )
    for (int FaPID=0; FaPID<amr->NPatchComma[FaLv][3]; FaPID++)
    {
@@ -75,6 +79,7 @@ void LB_AllocateFluxArray( const int FaLv )
             const int Sib = Patch->sibling[s];
 
             if ( Sib >= 0  &&  amr->patch[0][FaLv][Sib]->son != -1 )    Need[s] = true;   // work for the non-periodic B.C. as well
+            if ( Sib >= 0  &&  amr->patch[0][FaLv][Sib]->son <  -1 )    SonAway[FaPID] = true;
          }
 
       Patch->fupdate( Need, AUTO_REDUCE_DT );
@@ -87,6 +92,8 @@ void LB_AllocateFluxArray( const int FaLv )
    {
       for (int FaPID=0; FaPID<FaNReal; FaPID++)
       {
+         if ( !SonAway[FaPID] )  continue;
+
          SonPID = amr->patch[0][FaLv][FaPID]->son;
 
          if ( SonPID == -1 )

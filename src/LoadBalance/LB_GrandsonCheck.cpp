@@ -1,4 +1,5 @@
 #include "GAMER.h"
+#include <vector>
 
 #ifdef LOAD_BALANCE
 
@@ -49,9 +50,25 @@ void LB_GrandsonCheck( const int FaLv )
    }
 
 
+// find the patches with grandsons or with sons not home in parallel
+   std::vector<char> Work( FaNReal, false );
+
+#  pragma omp parallel for schedule( static )
+   for (int FaPID=0; FaPID<FaNReal; FaPID++)
+   {
+      const int Son = amr->patch[0][FaLv][FaPID]->son;
+
+      if ( Son < -1 )   Work[FaPID] = true;
+
+      for (int PID=Son; Son>=0 && PID<Son+8; PID++)
+         if ( amr->patch[0][SonLv][PID]->son != -1 )  {  Work[FaPID] = true;  break;  }
+   }
+
 // loop over all real patches
    for (int FaPID=0; FaPID<FaNReal; FaPID++)
    {
+      if ( !Work[FaPID] )  continue;
+
       SonPID = amr->patch[0][FaLv][FaPID]->son;
 
       if ( SonPID != -1 )

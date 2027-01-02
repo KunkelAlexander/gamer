@@ -61,9 +61,11 @@ void LB_FindFather( const int SonLv, const bool SearchAllSon, const int NInput, 
 
 // 0. initialize son and father indices
    if ( SearchAllSon )
+#  pragma omp parallel for schedule( static )
    for (int SonPID=0; SonPID<amr->num[SonLv]; SonPID++)  amr->patch[0][SonLv][SonPID]->father = -1;
 
    if ( ResetSonID )
+#  pragma omp parallel for schedule( static )
    for (int FaPID=0; FaPID<amr->num[FaLv]; FaPID++)      amr->patch[0][FaLv][FaPID]->son = -1;
 
 
@@ -102,11 +104,8 @@ void LB_FindFather( const int SonLv, const bool SearchAllSon, const int NInput, 
 
 
 // 3. store and sort the 1D corner coordinates for all target son patches with LocalID == 0
-   for (int t=0; t<NTargetSon0; t++)
-   {
-      SonPID0      = TargetSonPID0[t];
-      Cr1D_Son0[t] = amr->patch[0][SonLv][SonPID0]->PaddedCr1D;
-   }
+#  pragma omp parallel for schedule( static )
+   for (int t=0; t<NTargetSon0; t++)   Cr1D_Son0[t] = amr->patch[0][SonLv][ TargetSonPID0[t] ]->PaddedCr1D;
 
    Mis_Heapsort( NTargetSon0, Cr1D_Son0, Cr1D_Son0_IdxTable );
 
@@ -116,6 +115,7 @@ void LB_FindFather( const int SonLv, const bool SearchAllSon, const int NInput, 
 
 
 // 5. construct father <-> son relation
+#  pragma omp parallel for private( SonPID, SonPID0, FaID, FaPID ) schedule( static )
    for (int t=0; t<NTargetSon0; t++)
    {
       SonPID0 = TargetSonPID0[ Cr1D_Son0_IdxTable[t] ];

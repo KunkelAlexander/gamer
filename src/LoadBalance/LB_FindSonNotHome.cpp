@@ -1,4 +1,5 @@
 #include "GAMER.h"
+#include <vector>
 
 #ifdef LOAD_BALANCE
 
@@ -84,8 +85,33 @@ void LB_FindSonNotHome( const int FaLv, const bool SearchAllFa, const int NInput
    }
 
 // 1.2 construct the unsorted query list for different ranks
+// 1.2.1 find the patches to be checked in parallel: skip patches with sons at home and, for the Hilbert curve, real patches whose sons
+//       would be home but do not exist
+   std::vector<char> Work( NTargetFa, false );
+
+#  pragma omp parallel for schedule( static )
    for (int t=0; t<NTargetFa; t++)
    {
+      const int      PID   = TargetFaPID[t];
+      const patch_t *Patch = amr->patch[0][FaLv][PID];
+
+      if ( Patch->son >= 0 )  continue;
+
+      Work[t] = true;
+
+#     if ( LOAD_BALANCE == HILBERT )
+      const long Idx = 8*Patch->LB_Idx;
+
+      if ( Patch->son == -1  &&  PID < amr->NPatchComma[FaLv][1]  &&
+           Idx >= amr->LB->CutPoint[SonLv][MPI_Rank]  &&  Idx < amr->LB->CutPoint[SonLv][MPI_Rank+1] )   Work[t] = false;
+#     endif
+   }
+
+// 1.2.2 check the remaining patches
+   for (int t=0; t<NTargetFa; t++)
+   {
+      if ( !Work[t] )   continue;
+
       FaPID = TargetFaPID[t];
 
       if ( amr->patch[0][FaLv][FaPID]->son <= -1 )

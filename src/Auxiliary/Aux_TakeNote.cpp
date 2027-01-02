@@ -1018,6 +1018,7 @@ void Aux_TakeNote()
       fprintf( Note, "DT__HYBRID_CFL_INIT            % 14.7e\n",  DT__HYBRID_CFL_INIT         );
       fprintf( Note, "DT__HYBRID_VELOCITY            % 14.7e\n",  DT__HYBRID_VELOCITY         );
       fprintf( Note, "DT__HYBRID_VELOCITY_INIT       % 14.7e\n",  DT__HYBRID_VELOCITY_INIT    );
+      fprintf( Note, "DT__HYBRID_GRAVITY             % 14.7e\n",  DT__HYBRID_GRAVITY          );
 #     endif
 #     endif // #if ( MODEL == ELBDM )
 #     ifdef PARTICLE

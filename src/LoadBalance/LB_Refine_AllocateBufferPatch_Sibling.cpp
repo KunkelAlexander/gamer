@@ -1,4 +1,5 @@
 #include "GAMER.h"
+#include <vector>
 
 #ifdef LOAD_BALANCE
 
@@ -51,8 +52,32 @@ void LB_Refine_AllocateBufferPatch_Sibling( const int SonLv )
    int  FaPID, FaSibPID, FaSibSonPID;
    int *FaCr;
 
+// find the patch groups with any sibling patch not home in parallel
+   const int NSonPG = amr->NPatchComma[SonLv][1]/8;
+
+   std::vector<char> Work( NSonPG, false );
+
+#  pragma omp parallel for schedule( static )
+   for (int t=0; t<NSonPG; t++)
+   {
+      const int Father = amr->patch[0][SonLv][8*t]->father;
+
+      for (int s=0; s<26; s++)
+      {
+         const int FaSib = ( Father >= 0 ) ? amr->patch[0][FaLv][Father]->sibling[s] : -1;
+
+         if ( Father < 0  ||  ( FaSib >= 0 && amr->patch[0][FaLv][FaSib]->son <= SON_OFFSET_LB )  )
+         {
+            Work[t] = true;
+            break;
+         }
+      }
+   }
+
    for (int SonPID0=0; SonPID0<amr->NPatchComma[SonLv][1]; SonPID0+=8)
    {
+      if ( !Work[SonPID0/8] )    continue;
+
       FaPID = amr->patch[0][SonLv][SonPID0]->father;
 
 #     ifdef GAMER_DEBUG
@@ -118,6 +143,7 @@ void LB_Refine_AllocateBufferPatch_Sibling( const int SonLv )
    amr->LB->PaddedCr1DList_IdxTable[SonLv] = (int*  )realloc( amr->LB->PaddedCr1DList_IdxTable[SonLv],
                                                               NPatch*sizeof(int ) );
 
+#  pragma omp parallel for schedule( static )
    for (int SonPID=0; SonPID<NPatch; SonPID++)
       amr->LB->PaddedCr1DList[SonLv][SonPID] = amr->patch[0][SonLv][SonPID]->PaddedCr1D;
 

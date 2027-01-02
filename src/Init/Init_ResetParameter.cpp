@@ -194,6 +194,15 @@ void Init_ResetParameter()
 
       PRINT_RESET_PARA( DT__GRAVITY, FORMAT_REAL, "" );
    } // if ( DT__GRAVITY < 0.0 )
+
+#  if ( ELBDM_SCHEME == ELBDM_HYBRID )
+   if ( DT__HYBRID_GRAVITY < 0.0 )
+   {
+      DT__HYBRID_GRAVITY = DT__GRAVITY;
+
+      PRINT_RESET_PARA( DT__HYBRID_GRAVITY, FORMAT_REAL, "" );
+   }
+#  endif
 #  endif
 
 

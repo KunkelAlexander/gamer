@@ -295,6 +295,7 @@ void LB_AllocateBufferPatch_Father( const int SonLv, const bool SearchAllSon, co
                                                                 NP_New*sizeof(int ) );
 
 //    must re-input all PaddedCr1D in order to get the correct LB_PaddedCr1DList_IdxTable[FaLv]
+#     pragma omp parallel for schedule( static )
       for (int PID=0; PID<NP_New; PID++)
          amr->LB->PaddedCr1DList[FaLv][PID] = amr->patch[0][FaLv][PID]->PaddedCr1D;
 

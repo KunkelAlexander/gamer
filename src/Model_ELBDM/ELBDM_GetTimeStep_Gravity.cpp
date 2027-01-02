@@ -23,6 +23,8 @@ static real GetMaxPot( const int lv );
 //                   ghost zones
 //                3. Time-step is set to restrict the real-space rotation angle to be "DT__GRAVITY*2*pi"
 //                   --> dt = DT__GRAVITY*2*pi/Eta/Max(Pot)
+//                   --> Use DT__HYBRID_GRAVITY instead on levels adopting the fluid scheme, where a large rotation angle is not an issue
+//                       since the phase is evolved and interpolated directly
 //
 // Parameter   :  lv : Target refinement level
 //
@@ -38,7 +40,13 @@ double ELBDM_GetTimeStep_Gravity( const int lv )
    MaxPot = GetMaxPot( lv );
 
 // get the time-step
-   dt = DT__GRAVITY*2.0*M_PI/(ELBDM_ETA*MaxPot);
+#  if ( ELBDM_SCHEME == ELBDM_HYBRID )
+   const double Coeff = ( amr->use_wave_flag[lv] ) ? DT__GRAVITY : DT__HYBRID_GRAVITY;
+#  else
+   const double Coeff = DT__GRAVITY;
+#  endif
+
+   dt = Coeff*2.0*M_PI/(ELBDM_ETA*MaxPot);
 
    return dt;
 

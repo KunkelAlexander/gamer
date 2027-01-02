@@ -123,6 +123,7 @@ void Init_Load_Parameter()
    ReadPara->Add( "DT__HYBRID_CFL_INIT",        &DT__HYBRID_CFL_INIT,            -1.0,             NoMin_double,  NoMax_double   );
    ReadPara->Add( "DT__HYBRID_VELOCITY",        &DT__HYBRID_VELOCITY,            -1.0,             NoMin_double,  NoMax_double   );
    ReadPara->Add( "DT__HYBRID_VELOCITY_INIT",   &DT__HYBRID_VELOCITY_INIT,       -1.0,             NoMin_double,  NoMax_double   );
+   ReadPara->Add( "DT__HYBRID_GRAVITY",         &DT__HYBRID_GRAVITY,             -1.0,             NoMin_double,  NoMax_double   );
 #  endif
 #  endif // #if ( MODEL == ELBDM )
 #  ifdef PARTICLE

@@ -255,6 +255,7 @@ void LB_Refine_AllocateNewPatch( const int FaLv, int NNew_Home, int *NewPID_Home
       amr->LB->PaddedCr1DList_IdxTable[SonLv] = (int*  )realloc( amr->LB->PaddedCr1DList_IdxTable[SonLv],
                                                                  SonNReal*sizeof(int ) );
 
+#     pragma omp parallel for schedule( static )
       for (int SonPID=0; SonPID<SonNReal; SonPID++)
          amr->LB->PaddedCr1DList[SonLv][SonPID] = amr->patch[0][SonLv][SonPID]->PaddedCr1D;
 
@@ -476,6 +477,7 @@ void LB_Refine_AllocateNewPatch( const int FaLv, int NNew_Home, int *NewPID_Home
    amr->LB->IdxList_Real         [SonLv] = new long [SonNReal_New];
    amr->LB->IdxList_Real_IdxTable[SonLv] = new int  [SonNReal_New];
 
+#  pragma omp parallel for schedule( static )
    for (int SonPID=0; SonPID<SonNReal_New; SonPID++)
       amr->LB->IdxList_Real[SonLv][SonPID] = amr->patch[0][SonLv][SonPID]->LB_Idx;
 

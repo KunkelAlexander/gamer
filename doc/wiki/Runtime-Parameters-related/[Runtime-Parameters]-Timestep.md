@@ -17,6 +17,7 @@ Parameters described on this page:
 [DT__HYBRID_CFL_INIT](#DT__HYBRID_CFL_INIT), &nbsp;
 [DT__HYBRID_VELOCITY](#DT__HYBRID_VELOCITY), &nbsp;
 [DT__HYBRID_VELOCITY_INIT](#DT__HYBRID_VELOCITY_INIT), &nbsp;
+[DT__HYBRID_GRAVITY](#DT__HYBRID_GRAVITY), &nbsp;
 [OPT__DT_USER](#OPT__DT_USER), &nbsp;
 [OPT__DT_LEVEL](#OPT__DT_LEVEL), &nbsp;
 [OPT__DT_EQUAL_SUBSTEP](#OPT__DT_EQUAL_SUBSTEP), &nbsp;
@@ -196,6 +197,14 @@ useful when the first step requires a much smaller timestep.
     * **Restriction:**
 See [DT__HYBRID_VELOCITY](#DT__HYBRID_VELOCITY).
 Useless for restart.
+
+<a name="DT__HYBRID_GRAVITY"></a>
+* #### `DT__HYBRID_GRAVITY` &ensp; (&#8805;0.0; <0.0 &#8594; set to [DT__GRAVITY](#DT__GRAVITY)) &ensp; [-1.0]
+    * **Description:**
+The value of [DT__GRAVITY](#DT__GRAVITY) on levels adopting the fluid scheme.
+    * **Restriction:**
+Only applicable when adopting the compilation option
+[[--elbdm_scheme | Installation:-Option-List#--elbdm_scheme]]=`ELBDM_HYBRID`.
 
 <a name="OPT__DT_USER"></a>
 * #### `OPT__DT_USER` &ensp; (0=off, 1=on) &ensp; [0]

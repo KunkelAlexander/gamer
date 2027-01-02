@@ -1,4 +1,5 @@
 #include "GAMER.h"
+#include <vector>
 
 #ifdef LOAD_BALANCE
 
@@ -56,9 +57,22 @@ void LB_RecordExchangeRestrictDataPatchID( const int FaLv )
       LB_SendR_NList [r] = 0;
    }
 
+// find the patch groups with father patches not home in parallel
+   std::vector<char> Work( SonNReal/8, false );
+
+#  pragma omp parallel for schedule( static )
+   for (int t=0; t<SonNReal/8; t++)
+   {
+      const int Father = amr->patch[0][SonLv][8*t]->father;
+
+      Work[t] = ( Father < 0  ||  Father >= FaNReal );
+   }
+
 // loop over all "real" patches at SonLv with LocalID == 0
    for (int SonPID0=0; SonPID0<SonNReal; SonPID0+=8)
    {
+      if ( !Work[SonPID0/8] )    continue;
+
       FaPID = amr->patch[0][SonLv][SonPID0]->father;
 
 #     ifdef GAMER_DEBUG

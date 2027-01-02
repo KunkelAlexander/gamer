@@ -1,4 +1,5 @@
 #include "GAMER.h"
+#include <vector>
 
 #ifdef LOAD_BALANCE
 
@@ -7,6 +8,7 @@
 static void SetTargetSibling( int NTSib[], int* TSib_List[] );
 static void SetSiblingMask( int SibMask_Check[], int SibMask_Clear[], int SibMask_Duplicate[] );
 static void SetReceiveSibling( int* RSib_List[] );
+static bool NextToBuffer( const int Lv, const int PID );
 
 
 
@@ -141,9 +143,31 @@ void LB_RecordExchangeDataPatchID( const int Lv, const bool AfterRefine )
 
 // 2. get the sibling indices of all data to be received
 // ============================================================================================================
+// 2.0 find the patch groups adjacent to buffer patches at Lv in parallel since others do not receive any data
+   const int NSonPG = ( SonLv < NLEVEL ) ? amr->NPatchComma[SonLv][1]/8 : 0;
+
+   std::vector<char> Work( NReal/8, false ), Work_Son( NSonPG, false );
+
+#  pragma omp parallel for schedule( static )
+   for (int t=0; t<NReal/8; t++)
+   for (int PID=8*t; PID<8*(t+1); PID++)
+      if ( NextToBuffer( Lv, PID ) )   {  Work[t] = true;  break;  }
+
+#  pragma omp parallel for schedule( static )
+   for (int t=0; t<NSonPG; t++)
+   {
+      const int Father = amr->patch[0][SonLv][8*t]->father;
+
+//    all data at Lv required by a son patch group are stored in its father patch and the 26 siblings of the father patch
+      Work_Son[t] = ( Father < 0  ||  Father >= NReal  ||  NextToBuffer( Lv, Father ) );
+   }
+
+
 // 2.1 sibling patches at Lv (for fluid solver, gravity solver, and estimating time-step by gravity)
    for (int PID0=0; PID0<NReal; PID0+=8)  // loop over all "real" patches at Lv with LocalID == 0
    {
+      if ( !Work[PID0/8] )    continue;
+
       TABLE_GetSibPID_Based( Lv, PID0, SibPID0_List );
 
       for (int s=0; s<NSib_F; s++)
@@ -201,6 +225,8 @@ void LB_RecordExchangeDataPatchID( const int Lv, const bool AfterRefine )
    if ( SonLv < NLEVEL )
    for (int SonPID0=0; SonPID0<amr->NPatchComma[SonLv][1]; SonPID0+=8)  // loop over all "real" patches at SonLv
    {
+      if ( !Work_Son[SonPID0/8] )   continue;
+
       FaPID = amr->patch[0][SonLv][SonPID0]->father;
 
 #     ifdef GAMER_DEBUG
@@ -307,6 +333,8 @@ void LB_RecordExchangeDataPatchID( const int Lv, const bool AfterRefine )
    if ( SonLv < NLEVEL )
    for (int SonPID0=0; SonPID0<amr->NPatchComma[SonLv][1]; SonPID0+=8)  // loop over all "real" patches at SonLv
    {
+      if ( !Work_Son[SonPID0/8] )   continue;
+
       FaPID = amr->patch[0][SonLv][SonPID0]->father;
 
 #     ifdef GAMER_DEBUG
@@ -1628,6 +1656,29 @@ void SetTargetSibling( int NTSib[], int* TSib[] )
    TSib[25][ 6] =  0;
 
 } // FUNCTION : SetTargetSibling
+
+
+
+//-------------------------------------------------------------------------------------------------------
+// Function    :  NextToBuffer
+// Description :  Check whether any sibling of the target patch is a buffer patch
+//
+// Parameter   :  Lv  : Target refinement level
+//                PID : Target patch index
+//
+// Return      :  true/false
+//-------------------------------------------------------------------------------------------------------
+bool NextToBuffer( const int Lv, const int PID )
+{
+
+   const int NReal = amr->NPatchComma[Lv][1];
+   const int *Sib  = amr->patch[0][Lv][PID]->sibling;
+
+   for (int s=0; s<26; s++)   if ( Sib[s] >= NReal )  return true;
+
+   return false;
+
+} // FUNCTION : NextToBuffer
 
 
 

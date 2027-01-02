@@ -2078,6 +2078,7 @@ void Check_InputPara( const char *FileName, const int FormatVersion )
    LoadField( "Dt__HybridCFLInit",       &RS.Dt__HybridCFLInit,       SID, TID, NonFatal, &RT.Dt__HybridCFLInit,        1, NonFatal );
    LoadField( "Dt__HybridVelocity",      &RS.Dt__HybridVelocity,      SID, TID, NonFatal, &RT.Dt__HybridVelocity,       1, NonFatal );
    LoadField( "Dt__HybridVelocityInit",  &RS.Dt__HybridVelocityInit,  SID, TID, NonFatal, &RT.Dt__HybridVelocityInit,   1, NonFatal );
+   LoadField( "Dt__HybridGravity",       &RS.Dt__HybridGravity,       SID, TID, NonFatal, &RT.Dt__HybridGravity,        1, NonFatal );
 #  endif
 #  endif // #if ( MODEL == ELBDM )
 #  ifdef PARTICLE
